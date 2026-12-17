@@ -1038,7 +1038,7 @@ If LaBunbun Code saves you time, you can support the development. Scan a code wi
 
 MIT © 2026 zayoka. Read [LICENSE](./LICENSE).
 
-LaBunbun is free software licensed under the MIT License.
+LaBunbun Code's source code and text documentation are free software licensed under the MIT License. The LaBunbun name, wordmarks, and logo artwork (`docs/assets/labunbun-logo.png`) are not covered by the MIT License and remain © 2026 zayoka, all rights reserved. See [TRADEMARKS.md](./TRADEMARKS.md) for the brand and trademark policy.
 
 If you enjoy this software, please consider supporting organizations that help children living in war zones, people affected by disasters, persons with disabilities, and individuals coping with mental health challenges and psychological trauma. Children are the future and hope of our world, and every child deserves the chance to grow up healthy, safe, and strong. Every person, regardless of ability, mental well-being, or circumstance, deserves dignity, psychological safety, equal opportunities, and the freedom to pursue their dreams.
 
@@ -1048,6 +1048,6 @@ The world needs you to help create a better tomorrow. Whatever your dream may be
 
 We encourage you to donate through the official donation pages of [UNICEF](https://www.unicef.org/), your national Red Cross or Red Crescent society, [Doctors Without Borders](https://www.doctorswithoutborders.org/), global mental health initiatives such as [StrongMinds](https://strongminds.org/), [United for Global Mental Health](https://unitedgmh.org/), and the [World Federation for Mental Health](https://wfmh.global/), the [Heal Los Angeles Foundation](https://www.heallosangeles.org/), [Leonard Cheshire](https://www.leonardcheshire.org/get-involved/support-our-work/thank-you-visiting-us), or the [Disability Rights Fund](https://www.disabilityrightsfund.org/donate/). You can also learn more about disability-inclusive development through [CBM Global](https://cbm-global.org/).
 
-LaBunbun thanks everyone working to create a better future. You are all true heroes.
+LaBunbun thanks everyone working to create a better future. You are all true heroes. We Are The World.
 
-We Are The World.
+> **Disclaimer:** The charitable organizations and donation links listed above are independent third parties. Mentioning or linking to them is solely a personal, non-binding suggestion and does not imply any official affiliation, partnership, sponsorship, or endorsement between those organizations and LaBunbun Code or zayoka. LaBunbun Code does not collect, handle, or process any charitable funds. Any donation is strictly voluntary and is not a condition, requirement, or restriction under the [MIT License](./LICENSE).

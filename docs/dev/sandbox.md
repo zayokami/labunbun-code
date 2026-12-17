@@ -1014,4 +1014,4 @@ The 2026-10-16 CI record is the bridge row's first real-machine run, and the fai
 | `packages/tools/src/sandbox/protected-paths.ts` | The `.git` scan and its limits. |
 | `packages/tools/src/sandbox/default-writable-roots.ts` | The cache and global roots granted by default. |
 | `packages/tools/src/sandbox-denial.ts` | The keyword-and-signal read behind the Bash tool's refusal hedge. |
-| `packages/coding-agent/src/spawn-confinement.ts` | The confiner the REPL, headless and ACP hosts hand to MCP stdio servers and hook commands. |
+| `packages/coding-agent/src/spawn-confinement.ts` | The confiner the REPL, headless and ACP hosts hand to MCP stdio servers and hook commands.ozi |
