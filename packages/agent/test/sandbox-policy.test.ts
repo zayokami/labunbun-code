@@ -183,3 +183,46 @@ describe("the read-only policy permits no write, and says so", () => {
 		expect(permitsNoWrites(buildSandboxPolicy({ sandbox: "danger-full-access", workspace: WORKSPACE }))).toBe(false);
 	});
 });
+
+describe("the read-deny list becomes deny entries", () => {
+	test("workspace-write carries them after its writable and read roots", () => {
+		const policy = buildSandboxPolicy({
+			sandbox: "workspace-write",
+			workspace: WORKSPACE,
+			denyReadPaths: ["/home/u/.ssh", "/var/run/docker.sock"],
+		});
+		expect(policy.fileSystem.entries.slice(-2)).toEqual([
+			{ path: "/home/u/.ssh", access: "deny" },
+			{ path: "/var/run/docker.sock", access: "deny" },
+		]);
+	});
+
+	test("read-only carries them too", () => {
+		const policy = buildSandboxPolicy({
+			sandbox: "read-only",
+			workspace: WORKSPACE,
+			denyReadPaths: ["/home/u/.ssh"],
+		});
+		expect(policy.fileSystem.entries.at(-1)).toEqual({ path: "/home/u/.ssh", access: "deny" });
+	});
+
+	test("danger-full-access ignores them, because it has no path policy", () => {
+		const policy = buildSandboxPolicy({
+			sandbox: "danger-full-access",
+			workspace: WORKSPACE,
+			denyReadPaths: ["/home/u/.ssh"],
+		});
+		expect(policy.fileSystem.entries).toEqual([]);
+	});
+
+	test("entries are canonicalised, deduplicated, and never name the filesystem root", () => {
+		const policy = buildSandboxPolicy({
+			sandbox: "workspace-write",
+			workspace: WORKSPACE,
+			denyReadPaths: ["/home/u/.ssh", "/home/u/.ssh", "", "/"],
+		});
+		expect(policy.fileSystem.entries.filter((entry) => entry.access === "deny")).toEqual([
+			{ path: "/home/u/.ssh", access: "deny" },
+		]);
+	});
+});

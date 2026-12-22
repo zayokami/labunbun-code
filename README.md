@@ -117,6 +117,8 @@ Press Shift+Tab to go to the next mode.
 
 > **NOTE**: When the backend is selected, the kernel refuses a write outside the roots the policy grants. The mode does not narrow reads — but a container child reads only what its token can reach: System32, the program directories the system drive already exposes to application packages, the granted roots (including the staged toolchain copies), and stat/traverse on ancestor directories through the sandbox capability.
 
+> **NOTE (read-denied paths)**: In every restricted sandbox mode, confined commands cannot read or write the user's secret stores (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`) or the local Docker socket (`/var/run/docker.sock`). On macOS the deny rules are emitted after the read baseline; on Linux the directories are covered by an empty mode-000 read-only tmpfs and files or sockets by binding `/dev/null` over them. Add more paths with `permissions.denyRead` in settings (`~` expands to the session home; relative paths are ignored); a repository may add paths there because that only tightens the sandbox. `/permissions` prints the resolved list. `danger-full-access` applies none of this.
+
 > **NOTE**: MCP stdio servers and hook commands run inside the same container when the backend is selected: `confineSpawn` hands the caller a relay process that starts the real command with `spawnConfined` and pipes stdio both ways.
 
 Inside the workspace, the agent cannot write to `.git/`. This rule applies in every mode. It also applies to a nested repository. It also applies to a symbolic link that refers to a `.git` directory. Reading git data is not restricted.
@@ -787,7 +789,7 @@ A project file is controlled by its repository. The tool does not read these key
 
 A repository must not choose its own model. A repository must not choose its own confinement. A repository must not approve its own tool calls. A repository must not turn the network off.
 
-The tool reads `permissions.deny` from every tier. It reads `theme`, `vimMode`, `emacsMode`, and `tokenUnit` from a project file.
+The tool reads `permissions.deny`, `permissions.ask`, and `permissions.denyRead` from every tier. It reads `theme`, `vimMode`, `emacsMode`, and `tokenUnit` from a project file.
 
 The tool writes the keys that it ignored to the output at startup.
 
@@ -837,6 +839,7 @@ A headless run has no dialog. The tool does not load the definitions of an unapp
 | `permissions.deny` | An array of rules | Any |
 | `permissions.ask` | An array of rules | Any |
 | `permissions.additionalDirectories` | An array of paths | User |
+| `permissions.denyRead` | An array of paths confined commands cannot read or write, in addition to the sensitive-path defaults (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `/var/run/docker.sock`) | Any |
 
 The key `tokenUnit` changes the unit of the token counts in the interface. The value `k` is the default and writes `1.2k`. The value `mtok` writes counts of one million and above as `849.9 MTok`, the unit model prices are quoted in. Below one million the counts keep the `k` form. The `/cost` and `/cache` reports keep every digit below one million.
 

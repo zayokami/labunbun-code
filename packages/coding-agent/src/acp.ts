@@ -1099,6 +1099,7 @@ class AcpAgent {
 			spillDir: toolSpillDir(cwd),
 			home,
 			writableRoots: settings.permissions.additionalDirectories,
+			denyReadPaths: settings.permissions.denyRead,
 		});
 		// No subagent tools are built here — an editor session has no `Task` — so
 		// this host writes no `subagent_start`/`subagent_end` entries for anything
@@ -1166,6 +1167,7 @@ class AcpAgent {
 			network: () => liveRef.current?.network ?? effectiveNetwork,
 			home,
 			writableRoots: settings.permissions.additionalDirectories,
+			denyReadPaths: settings.permissions.denyRead,
 		});
 		const hooksRuntime = snapshotHooks(settings.hooks, spawnConfine);
 		const hookContext: string[] = [];

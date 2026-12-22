@@ -96,6 +96,7 @@ import {
 	ChildProcessExecOperations,
 	createAllTools,
 	defaultOperations,
+	describeDeniedReadPaths,
 	describeSandboxBackend,
 	describeWritableRoots,
 	detectRuntime,
@@ -769,6 +770,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// — the usability defect these roots exist to close.
 		home,
 		writableRoots: settings.permissions.additionalDirectories,
+		denyReadPaths: settings.permissions.denyRead,
 	});
 	// Best effort, and before anything can spill: an expired file is one the
 	// context cannot be pointing at, since nothing has run yet this session.
@@ -1208,6 +1210,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		network: () => sessionRef?.network ?? effectiveNetwork,
 		home,
 		writableRoots: settings.permissions.additionalDirectories,
+		denyReadPaths: settings.permissions.denyRead,
 	});
 
 	// ---- user hooks (snapshotted at startup against mid-session injection) ----
@@ -1357,6 +1360,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		network: () => sessionRef?.network ?? effectiveNetwork,
 		home,
 		writableRoots: settings.permissions.additionalDirectories,
+		denyReadPaths: settings.permissions.denyRead,
 	});
 	/**
 	 * How hard the model should think, seeded from settings and moved by
@@ -4453,6 +4457,12 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 					home: ctx.home,
 					configured: ctx.settings.permissions.additionalDirectories,
 					sandbox: session.sandbox,
+				}),
+				// The read side of the same boundary: what the kernel refuses even
+				// when a command asks for it.
+				describeDeniedReadPaths({
+					home: ctx.home,
+					configured: ctx.settings.permissions.denyRead,
 				}),
 				`Rules (${rules.length}):`,
 				...rules.map(

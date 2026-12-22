@@ -70,6 +70,15 @@ commands, and SHA-256 checksums.
   the conversation while the call is running and remains after success; a
   failed call shows the error instead of a diff that did not land.
 
+- **Confined commands cannot read secret stores by default.** macOS seatbelt
+  profiles deny reads and writes under `~/.ssh`, `~/.aws`, `~/.gnupg`,
+  `~/.kube`, and `/var/run/docker.sock` after the read baseline; Linux bwrap
+  masks existing directories with an empty mode-000 read-only tmpfs and files
+  or sockets with `/dev/null` (after resolving symlinks), stripping
+  `--ro-bind` for deny entries. Add paths with `permissions.denyRead`
+  (`~` expands against the session home; relative paths are ignored), shown
+  by `/permissions`. `danger-full-access` applies none of it.
+
 - **The Windows AppContainer sandbox is complete enough to select on a real
   machine.** A toolchain root whose DACL the user cannot rewrite (such as an
   elevated `D:\Program Files`) is staged once into a user-owned cache under

@@ -67,6 +67,10 @@ export interface FridaToolOptions {
 	env?: NodeJS.ProcessEnv;
 	/** An explicit `frida` CLI path, for tests and unusual installs. */
 	enginePath?: string;
+	/** The home directory the read-deny policy resolves its sensitive defaults against. */
+	home?: string;
+	/** Extra read-deny paths from `permissions.denyRead`. */
+	denyReadPaths?: readonly string[];
 }
 
 interface FridaProcessRow {
@@ -105,7 +109,12 @@ export function createListFridaTargetsTool(cwd: string, ops: Operations, options
 			parts.push("-j", "-e");
 			if (input.device !== undefined) parts.push("-D", quoteToken(assertCommandSafe(input.device, "Frida device")));
 
-			const policy = await workspacePolicy(cwd, { sandbox: ctx.sandbox, network: ctx.network });
+			const policy = await workspacePolicy(cwd, {
+				sandbox: ctx.sandbox,
+				network: ctx.network,
+				home: options.home,
+				denyReadPaths: options.denyReadPaths,
+			});
 			const run = await runEngineCommand({
 				ops,
 				command: parts.join(" "),
@@ -250,6 +259,8 @@ export function createInstrumentWithFridaTool(cwd: string, ops: Operations, opti
 				const policy = await workspacePolicy(cwd, {
 					sandbox: ctx.sandbox,
 					network: ctx.network,
+					home: options.home,
+					denyReadPaths: options.denyReadPaths,
 					writableRoots: [
 						{ path: workspace.root, kind: "data" },
 						...resolveWritableRoots({ tempDir: options.tempDir }),

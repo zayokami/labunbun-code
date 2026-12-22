@@ -5,6 +5,14 @@
 import { canWrite, type SandboxPolicy } from "@labunbun/agent";
 import { type UnixBridge, wrapWithBridge } from "./bridge.ts";
 
+/** What the bwrap translator needs to know about one denied read path, answered by an injected filesystem probe. */
+export interface DeniedPathInfo {
+	/** Whether the resolved path is a directory (masked with an empty tmpfs) or anything else (masked with /dev/null). */
+	readonly isDirectory: boolean;
+	/** Where the path really lives after symlinks; bwrap refuses to mount onto a symlink. */
+	readonly canonicalPath: string;
+}
+
 // Long-form design notes: docs/dev/sandbox.md
 /** Build the `bwrap` argument vector for `policy`, wrapping `command`. */
 export function buildBwrapArgs(
@@ -13,6 +21,8 @@ export function buildBwrapArgs(
 	exists: (path: string) => boolean = () => true,
 	bridge?: UnixBridge,
 	seccompFd?: number,
+	inspectDeniedPath: (path: string) => DeniedPathInfo | null = (path) =>
+		exists(path) ? { isDirectory: true, canonicalPath: path } : null,
 ): string[] {
 	// The bridge only ever wraps a command the namespace is about to cut off.
 	// On an open axis there is no namespace and nothing to bridge; with no
@@ -32,11 +42,12 @@ export function buildBwrapArgs(
 	}
 
 	const writable = policy.fileSystem.entries.filter((entry) => canWrite(entry.access));
-	const denied = policy.fileSystem.entries.filter((entry) => entry.access === "deny").map((e) => e.path);
-	// **`denied` is weaker here than on the other two backends.** Bubblewrap has
-	// no deny rule — it is purely constructive — so `--ro-bind` is the strongest
-	// thing it can say and it leaves the path readable.
-	// Long-form design notes: docs/dev/sandbox.md
+	// Bubblewrap is purely constructive: it has no deny rule, so a read deny is
+	// a mount that hides the path. Directories become an empty mode-000 tmpfs
+	// remounted read-only; files and sockets get /dev/null bound over them.
+	// Both land after every bind/protection so they shadow whatever would have
+	// made the path reachable, the writable roots included.
+	const readDenies = readDenyArgs(policy, inspectDeniedPath);
 	const protectedPaths = policy.protected;
 
 	return [
@@ -57,14 +68,14 @@ export function buildBwrapArgs(
 		// an earlier one at the same path, and this is the ordering that protects
 		// `.git`. See the file header.
 		...writable.flatMap((entry) => ["--bind", entry.path, entry.path]),
-		// Readable, not hidden — see the note on `denied` above. This is the
-		// strongest thing bubblewrap can say, and it is not what `deny` means.
-		...denied.flatMap((path) => ["--ro-bind", path, path]),
 		// **No ancestor mount here, and the file header says why at length.** No
 		// mount arrangement both refuses the rename and keeps the workspace
 		// writable, so the relocation bypass stands as a measured gap.
 		// Long-form design notes: docs/dev/sandbox.md
 		...protectedPaths.flatMap((path) => readOnlyPathArgs(path, exists)),
+		// Last of the filesystem mounts, so a denied path under a writable root
+		// or a protected directory is still hidden.
+		...readDenies,
 		...namespaceArgs(policy.network),
 		"--cap-drop",
 		"ALL",
@@ -89,6 +100,50 @@ export function buildBwrapArgs(
 function readOnlyPathArgs(path: string, exists: (path: string) => boolean): string[] {
 	if (exists(path)) return ["--ro-bind", path, path];
 	return ["--perms", "555", "--tmpfs", path, "--remount-ro", path];
+}
+
+/**
+ * The mounts that hide every denied read path that exists. Paths are resolved
+ * through symlinks before mounting (bwrap refuses a symlink destination), one
+ * mount per resolved location, and a path already hidden under an earlier
+ * directory mask is dropped rather than mounted inside that empty tmpfs.
+ */
+function readDenyArgs(policy: SandboxPolicy, inspectDeniedPath: (path: string) => DeniedPathInfo | null): string[] {
+	const paths = policy.fileSystem.entries.filter((entry) => entry.access === "deny").map((entry) => entry.path);
+	if (paths.length === 0) return [];
+	const targets: Array<{ path: string; isDirectory: boolean }> = [];
+	const seen = new Set<string>();
+	for (const path of paths) {
+		const info = inspectDeniedPath(path);
+		if (info === null) continue;
+		const canonical = info.canonicalPath.replace(/\\/g, "/").replace(/\/+$/, "");
+		if (canonical === "" || canonical === "/") continue;
+		if (seen.has(canonical)) continue;
+		seen.add(canonical);
+		targets.push({ path: canonical, isDirectory: info.isDirectory });
+	}
+	// Shallowest first so a parent directory's tmpfs rounds up its descendants
+	// before they are considered; lexicographic tie-break keeps the argv stable.
+	targets.sort((a, b) => a.path.split("/").length - b.path.split("/").length || (a.path < b.path ? -1 : 1));
+	const maskedDirs: string[] = [];
+	const args: string[] = [];
+	for (const target of targets) {
+		if (maskedDirs.some((dir) => isAtOrBelow(target.path, dir))) continue;
+		if (target.isDirectory) {
+			maskedDirs.push(target.path);
+			// --perms 000 on the tmpfs, then --remount-ro: a bare --tmpfs is
+			// writable inside the namespace, and the empty dir must be neither
+			// readable nor writable.
+			args.push("--perms", "000", "--tmpfs", target.path, "--remount-ro", target.path);
+		} else {
+			args.push("--ro-bind", "/dev/null", target.path);
+		}
+	}
+	return args;
+}
+
+function isAtOrBelow(candidate: string, root: string): boolean {
+	return candidate === root || candidate.startsWith(root.endsWith("/") ? root : `${root}/`);
 }
 
 /**

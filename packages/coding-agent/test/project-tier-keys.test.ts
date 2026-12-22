@@ -68,12 +68,13 @@ describe("the project tier's key policy", () => {
 		// Read off a parsed default rather than the schema's internals: the keys a
 		// settings file can hold are the keys the parse produces.
 		const subKeys = Object.keys(SettingsSchema.parse({}).permissions);
-		expect([...subKeys].sort()).toEqual(["additionalDirectories", "allow", "ask", "deny"]);
+		expect([...subKeys].sort()).toEqual(["additionalDirectories", "allow", "ask", "deny", "denyRead"]);
 		expect(Object.keys(PROJECT_TIER_PERMISSION_KEY_POLICY).sort()).toEqual([...subKeys].sort());
-		// Tightening is always safe; both widening keys are not. Ask sits on the
-		// tightening side: a rule that can only add a question never runs a call.
+		// Tightening is always safe; both widening keys are not. Ask and denyRead sit
+		// on the tightening side: neither can grant a call or a path.
 		expect(PROJECT_TIER_PERMISSION_KEY_POLICY.deny).toBe("repo");
 		expect(PROJECT_TIER_PERMISSION_KEY_POLICY.ask).toBe("repo");
+		expect(PROJECT_TIER_PERMISSION_KEY_POLICY.denyRead).toBe("repo");
 		expect(PROJECT_TIER_PERMISSION_KEY_POLICY.allow).toBe("denied");
 		expect(PROJECT_TIER_PERMISSION_KEY_POLICY.additionalDirectories).toBe("denied");
 	});

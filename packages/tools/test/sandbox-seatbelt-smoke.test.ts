@@ -38,7 +38,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -366,6 +366,40 @@ smoke("a restricted profile with the proxy's ports reaches the proxy and nothing
 		await proxy.close();
 		control.close();
 	}
+});
+
+smoke("a denied read path is refused by the kernel, and its sibling stays readable", () => {
+	const { workspace, git } = workspaceFixture();
+	const secretDir = join(workspace, "secrets");
+	mkdirSync(secretDir, { recursive: true });
+	writeFileSync(join(secretDir, "key.txt"), "directory-secret\n");
+	const readable = join(workspace, "notes.txt");
+	writeFileSync(readable, "public-notes\n");
+	const policy: SandboxPolicy = {
+		fileSystem: {
+			kind: "restricted",
+			entries: [
+				{ path: workspace, access: "write" },
+				{ path: secretDir, access: "deny" },
+			],
+		},
+		network: "enabled",
+		networkRules: [],
+		protected: [git],
+	};
+	const command = [
+		`if cat ${JSON.stringify(join(secretDir, "key.txt"))} 2>/dev/null; then echo DIR-READ; else echo DIR-BLOCKED; fi`,
+		`cat ${JSON.stringify(readable)}`,
+	].join("; ");
+	const run = runUnder(policy, ["/bin/sh", "-c", command]);
+	expect(run.status, `sandbox-exec refused the profile: ${run.stderr.slice(0, 400)}`).toBe(0);
+	expect(run.stdout).toContain("DIR-BLOCKED");
+	expect(run.stdout).toContain("public-notes");
+	expect(run.stdout).not.toContain("directory-secret");
+	// CONTROL: outside the profile the same file is readable.
+	const bare = spawnSync("/bin/cat", [join(secretDir, "key.txt")], { encoding: "utf8" });
+	expect(bare.status).toBe(0);
+	expect(bare.stdout).toContain("directory-secret");
 });
 
 smoke("CONTROL: outside the profile the same probe reaches both listeners", async () => {

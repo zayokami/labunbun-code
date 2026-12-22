@@ -60,6 +60,8 @@ export function createBashTool(
 		home?: string;
 		tempDir?: string;
 		writableRoots?: readonly string[];
+		/** Extra read-deny paths from `permissions.denyRead`; the sensitive defaults are added by the policy resolver. */
+		denyReadPaths?: readonly string[];
 		spillDir?: string;
 		/** The shell `ops` runs; its grammar shapes the description and prompt. */
 		shell?: { command: string; kind?: ShellKind };
@@ -156,8 +158,11 @@ export function createBashTool(
 			const policy = await workspacePolicy(cwd, {
 				sandbox: ctx.sandbox,
 				network: ctx.network,
-				// The policy needs the per-user roots, and `home`/`tempDir` are
-				// arguments and not reads of the process.
+				// The policy needs the per-user roots and the default read-deny
+				// list, and `home`/`tempDir` are arguments and not reads of the
+				// process.
+				home: options?.home,
+				denyReadPaths: options?.denyReadPaths,
 				// Long-form design notes: docs/dev/tools.md
 				writableRoots: resolveWritableRoots({
 					home: options?.home,

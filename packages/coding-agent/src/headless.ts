@@ -425,6 +425,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 		// — the usability defect these roots exist to close.
 		home,
 		writableRoots: settings.permissions.additionalDirectories,
+		denyReadPaths: settings.permissions.denyRead,
 	});
 	// ---- session persistence: resume, continue, or new ----
 	// The same three-way choice the REPL makes at startup, from the same
@@ -567,6 +568,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 		network: () => effectiveNetwork,
 		home,
 		writableRoots: settings.permissions.additionalDirectories,
+		denyReadPaths: settings.permissions.denyRead,
 	});
 
 	// ---- user hooks (snapshotted at startup against mid-session injection) ----

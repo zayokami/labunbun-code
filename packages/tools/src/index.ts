@@ -102,6 +102,10 @@ export { provisionWindowsSandboxAccess, sandboxCapabilitySid } from "./sandbox/a
 // `sandbox/bridge.ts` for what tells the two shapes apart.
 export { runBridge } from "./sandbox/bridge.ts";
 export {
+	describeDeniedReadPaths,
+	resolveDeniedReadPaths,
+} from "./sandbox/default-read-denied.ts";
+export {
 	describeWritableRoots,
 	resolveWritableRoots,
 	type WritableRootOptions,
@@ -213,6 +217,8 @@ export interface CreateAllToolsOptions {
 	tempDir?: string;
 	/** Extra roots the session configuration asked for, on top of the defaults. */
 	writableRoots?: readonly string[];
+	/** Extra read-deny paths from `permissions.denyRead`, added to the sensitive-path defaults. */
+	denyReadPaths?: readonly string[];
 	/**
 	 * The session's repository map, shared with `/map` and the startup prompt
 	 * section so all three read one cache. Absent, the RepoMap tool builds its
@@ -256,6 +262,7 @@ export function createAllTools(cwd: string, options: CreateAllToolsOptions = {})
 			home: options.home,
 			tempDir: options.tempDir,
 			writableRoots: options.writableRoots,
+			denyReadPaths: options.denyReadPaths,
 			spillDir: options.spillDir,
 			shell,
 		}),
@@ -300,10 +307,30 @@ export function createAllTools(cwd: string, options: CreateAllToolsOptions = {})
 		// probes, as one block: detection first (the only read-only member), then
 		// the static engines, then the dynamic ones.
 		createDetectReverseEnginesTool(),
-		createAnalyzeWithIdaTool(cwd, ops, { tempDir: options.tempDir }),
-		createAnalyzeWithGhidraTool(cwd, ops, { tempDir: options.tempDir }),
-		createListFridaTargetsTool(cwd, ops, { tempDir: options.tempDir }),
-		createInstrumentWithFridaTool(cwd, ops, { tempDir: options.tempDir }),
-		createDebugWithX64dbgTool(cwd, ops, { tempDir: options.tempDir }),
+		createAnalyzeWithIdaTool(cwd, ops, {
+			tempDir: options.tempDir,
+			home: options.home,
+			denyReadPaths: options.denyReadPaths,
+		}),
+		createAnalyzeWithGhidraTool(cwd, ops, {
+			tempDir: options.tempDir,
+			home: options.home,
+			denyReadPaths: options.denyReadPaths,
+		}),
+		createListFridaTargetsTool(cwd, ops, {
+			tempDir: options.tempDir,
+			home: options.home,
+			denyReadPaths: options.denyReadPaths,
+		}),
+		createInstrumentWithFridaTool(cwd, ops, {
+			tempDir: options.tempDir,
+			home: options.home,
+			denyReadPaths: options.denyReadPaths,
+		}),
+		createDebugWithX64dbgTool(cwd, ops, {
+			tempDir: options.tempDir,
+			home: options.home,
+			denyReadPaths: options.denyReadPaths,
+		}),
 	];
 }

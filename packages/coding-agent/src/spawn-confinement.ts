@@ -32,6 +32,8 @@ export function createSpawnConfiner(opts: {
 	/** The root inputs the Bash tool is built with (`home`, `permissions.additionalDirectories`), so all paths resolve the same writable roots. */
 	home?: string;
 	writableRoots?: readonly string[];
+	/** Extra read-deny paths from `permissions.denyRead`; the sensitive defaults come from the policy resolver. */
+	denyReadPaths?: readonly string[];
 }): SpawnConfiner {
 	return async (spawn: SpawnSpec): Promise<SpawnSpec> => {
 		// The presence check comes first: a caller's own executor (tests, embeds)
@@ -47,6 +49,8 @@ export function createSpawnConfiner(opts: {
 		const policy = await workspacePolicy(opts.cwd, {
 			sandbox: opts.sandbox(),
 			network: opts.network(),
+			home: opts.home,
+			denyReadPaths: opts.denyReadPaths,
 			writableRoots: resolveWritableRoots({ home: opts.home, configured: opts.writableRoots }),
 		});
 		// Property call, not a destructured one: the implementation reads its own

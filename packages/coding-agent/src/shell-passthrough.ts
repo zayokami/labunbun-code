@@ -46,6 +46,8 @@ export function createShellPassthrough(opts: {
 	 */
 	home?: string;
 	writableRoots?: readonly string[];
+	/** Extra read-deny paths from `permissions.denyRead`; the sensitive defaults come from the policy resolver. */
+	denyReadPaths?: readonly string[];
 }): ShellPassthrough {
 	let seq = 0;
 
@@ -80,6 +82,8 @@ export function createShellPassthrough(opts: {
 			const policy = await workspacePolicy(opts.cwd, {
 				sandbox: opts.sandbox(),
 				network: opts.network(),
+				home: opts.home,
+				denyReadPaths: opts.denyReadPaths,
 				writableRoots: resolveWritableRoots({ home: opts.home, configured: opts.writableRoots }),
 			});
 

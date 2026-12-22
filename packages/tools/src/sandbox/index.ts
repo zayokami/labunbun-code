@@ -2,7 +2,7 @@
 // not two, because collapsing them is how a build starts describing a tool-layer
 // check as a sandbox — and the sentence a user reads is derived, not carried here.
 // Long-form design notes: docs/dev/sandbox.md
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import {
 	buildSandboxPolicy,
@@ -16,7 +16,7 @@ import {
 import { canonicalPathForChild, isWithinRoot } from "./appcontainer.ts";
 import { type ProbeShell, probeAppContainerSelection } from "./appcontainer-probe.ts";
 import type { UnixBridge } from "./bridge.ts";
-import { buildBwrapArgs } from "./bwrap.ts";
+import { buildBwrapArgs, type DeniedPathInfo } from "./bwrap.ts";
 import { buildSeatbeltArgs } from "./seatbelt.ts";
 import { SIMULATED_SANDBOX_DISCLAIMER } from "./simulated.ts";
 import type { ToolchainRewrite } from "./toolchain-roots.ts";
@@ -161,6 +161,24 @@ export interface ResolveSandboxOptions {
 	 * neither being a translator that stops being pure is a cost worth paying twice.
 	 */
 	exists?: (path: string) => boolean;
+	/**
+	 * How the Linux bwrap translator classifies a denied read path: whether it
+	 * is there, whether it is a directory, and where it resolves through
+	 * symlinks. Injected for the same reason as `exists`; the default reads the
+	 * real filesystem.
+	 */
+	inspectDeniedPath?: (path: string) => DeniedPathInfo | null;
+}
+
+/** Whether a denied read path exists, what it is, and where it resolves; missing paths answer null. */
+function defaultInspectDeniedPath(path: string): DeniedPathInfo | null {
+	try {
+		const canonicalPath = realpathSync(path);
+		const stats = statSync(canonicalPath);
+		return { isDirectory: stats.isDirectory(), canonicalPath };
+	} catch {
+		return null;
+	}
 }
 
 /** Build the policy for a mode. Exported so callers and tests share one answer. */
@@ -172,6 +190,8 @@ export function policyFor(options: {
 	// Long-form design notes: docs/dev/sandbox.md
 	/** Directories the policy may write, each tagged; only a `project` root derives a `.git`. */
 	writableRoots?: WritableRoot[];
+	/** Paths no confined command may read or write (the sensitive-path defaults plus configured extras). */
+	denyReadPaths?: readonly string[];
 	/** The network axis. Both halves, or the caller has to say why it has none. */
 	network?: NetworkAxis;
 }): SandboxPolicy {
@@ -187,6 +207,7 @@ export function policyFor(options: {
 		// was not. The type kept accepting the argument the whole time, which is
 		// why no error ever pointed at it.
 		writableRoots: options.writableRoots,
+		denyReadPaths: options.denyReadPaths,
 		network: options.network?.access,
 		networkRules: options.network?.domains,
 	});
@@ -471,10 +492,11 @@ export function resolveSandboxExecution(options: ResolveSandboxOptions): Sandbox
 	// is named here and nowhere else. Absolute for `sandbox-exec`.
 	// Long-form design notes: docs/dev/sandbox.md
 	const program = nativeSandboxProgram(platform);
+	const inspectDeniedPath = options.inspectDeniedPath ?? defaultInspectDeniedPath;
 	const args =
 		platform === "darwin"
 			? buildSeatbeltArgs(present, options.command, options.networkPorts)
-			: buildBwrapArgs(present, options.command, exists, options.networkBridge, options.seccompFd);
+			: buildBwrapArgs(present, options.command, exists, options.networkBridge, options.seccompFd, inspectDeniedPath);
 
 	return { kind: "native", execution: { argv: [program, ...args], simulated: false }, program };
 }

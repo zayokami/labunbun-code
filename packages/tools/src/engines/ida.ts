@@ -98,6 +98,10 @@ export interface AnalyzeWithIdaOptions {
 	env?: NodeJS.ProcessEnv;
 	/** An explicit engine executable, for tests and unusual layouts. */
 	enginePath?: string;
+	/** The home directory the read-deny policy resolves its sensitive defaults against. */
+	home?: string;
+	/** Extra read-deny paths from `permissions.denyRead`. */
+	denyReadPaths?: readonly string[];
 }
 
 interface IdaFunctionRow {
@@ -238,6 +242,8 @@ export function createAnalyzeWithIdaTool(cwd: string, ops: Operations, options: 
 				const policy = await workspacePolicy(cwd, {
 					sandbox: ctx.sandbox,
 					network: ctx.network,
+					home: options.home,
+					denyReadPaths: options.denyReadPaths,
 					writableRoots: [
 						{ path: workspace.root, kind: "data" },
 						...resolveWritableRoots({ tempDir: options.tempDir }),

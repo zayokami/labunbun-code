@@ -57,6 +57,10 @@ export interface DebugWithX64dbgOptions {
 	env?: NodeJS.ProcessEnv;
 	/** An explicit x64dbg install directory or executable, for tests and unusual installs. */
 	enginePath?: string;
+	/** The home directory the read-deny policy resolves its sensitive defaults against. */
+	home?: string;
+	/** Extra read-deny paths from `permissions.denyRead`. */
+	denyReadPaths?: readonly string[];
 }
 
 interface PeHeader {
@@ -221,6 +225,8 @@ export function createDebugWithX64dbgTool(cwd: string, ops: Operations, options:
 				const policy = await workspacePolicy(cwd, {
 					sandbox: ctx.sandbox,
 					network: ctx.network,
+					home: options.home,
+					denyReadPaths: options.denyReadPaths,
 					writableRoots: [
 						{ path: workspace.root, kind: "data" },
 						...resolveWritableRoots({ tempDir: options.tempDir }),

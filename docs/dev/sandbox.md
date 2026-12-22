@@ -948,6 +948,44 @@ The tests hold each piece still: `parseBridgeArgs` reads socket/port pairs in th
 
 The 2026-10-16 CI record is the bridge row's first real-machine run, and the failure it produced was the row's own harness: the upstream server stands in the test process, `spawnSync` froze the event loop that had to accept and answer the bridge's connection, and the run measured exactly that deadlock — bun's 5000 ms watchdog killed `bwrap` as a dangling process with both streams empty. The bridge was never in question, and the reproduction that settled it ran in WSL: bubblewrap 0.9.0 extracted from its own `.deb` (no root, user-namespace mode), bun 1.3.5, and the argv generated verbatim from these two modules. The same driver with the synchronous spawn reproduced the CI shape to the byte (15018 ms, `ETIMEDOUT`, both streams empty), and with an asynchronous spawn the same argv answered `PING` in 73 ms. The row now spawns asynchronously (`packages/tools/test/sandbox-bwrap-smoke.test.ts:733`), with its own 15 s kill budget inside a 25 s test budget, so the kill lands inside the row and the assertions get to report what happened (`packages/tools/test/sandbox-bwrap-smoke.test.ts:769`) — the wrapper's two changes from the same record, stderr attached and the post-failure state line, are what would have made the original failure readable.
 
+### 2026-12-22: sensitive-path read denial
+
+Learning from Anthropic's `sandbox-runtime` (`denyRead`): the policy already
+carried a `deny` access mode and seatbelt/simulated already honoured it, but
+nothing emitted default entries and bwrap treated a `deny` entry as a bare
+`--ro-bind`, which leaves the path readable.
+
+- `packages/tools/src/sandbox/default-read-denied.ts` resolves the list:
+  home-relative defaults `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube` (only when
+  a home was supplied), the machine-wide `/var/run/docker.sock`, then
+  `permissions.denyRead` additions. `~` expands against the session home;
+  relative paths, the filesystem root, and a bare drive root are dropped;
+  results are canonical `/` paths, deduplicated case-insensitively.
+- `workspacePolicy` calls the resolver and passes `denyReadPaths` through
+  `policyFor` to `buildSandboxPolicy`, which appends `{ access: "deny" }`
+  entries in both `workspace-write` and `read-only`; `danger-full-access`
+  produces an unrestricted policy with no entries. `permissions.denyRead` is
+  parsed in settings, allowed from project tier (tightening only), wired into
+  the REPL, headless, ACP, Bash, the spawn confiner, the shell passthrough and
+  the reverse-engineering engine tools, and printed by `/permissions`.
+- **macOS**: `buildSeatbeltArgs` already emitted
+  `(deny file-read* file-write* (subpath (param "DENIED_n")))` after
+  `(allow file-read*)` with both literal and realpath spellings; default and
+  configured entries now flow into it.
+- **Linux**: `buildBwrapArgs` replaced the readable `--ro-bind <path> <path>`
+  with real masks, emitted after every writable bind and protected-path bind
+  so they win: an existing directory gets `--perms 000 --tmpfs <dir>
+  --remount-ro <dir>` (a bare tmpfs is writable in the namespace), and an
+  existing file or socket gets `--ro-bind /dev/null <path>`. Paths are
+  inspected through an injected probe (production uses `realpathSync` +
+  `statSync`), so missing paths emit nothing, symlinks are masked where they
+  resolve, duplicate resolved locations collapse, and a path under an already
+  masked directory is skipped. `/` is never masked.
+- **Not ported from srt**: `allowRead` carve-outs, glob `denyRead`, credential
+  file masking, and moving the AF_UNIX seccomp gate inside the bridge after
+  setup. The Docker socket mask already closes the common escape; the
+  post-bridge seccomp step remains a future hardening.
+
 ### 2026-12-22: finishing the Windows backend
 
 Measured on Windows 11 (build 26200, non-elevated) while completing the gaps the earlier sections list:
@@ -1025,6 +1063,7 @@ Measured on Windows 11 (build 26200, non-elevated) while completing the gaps the
 | `packages/tools/src/sandbox/relay.ts` | The Windows container relay that lets MCP stdio servers and hook commands spawn confined through a plain `child_process` spec. |
 | `packages/tools/src/sandbox/relay-main.ts` | The source-checkout entry the relay spec starts; a compiled build reaches the same code through `__relay`. |
 | `packages/tools/src/sandbox/simulated.ts` | The tool-layer path decision and its one-line description. |
+| `packages/tools/src/sandbox/default-read-denied.ts` | The default sensitive read-deny list plus `permissions.denyRead`, resolved from `home` and configured paths. |
 | `packages/tools/src/sandbox/proxy.ts` | The two proxy listeners, the request handlers, and the SOCKS5 codec. |
 | `packages/tools/src/sandbox/workspace-policy.ts` | The per-session workspace policy and `protectedFor`. |
 | `packages/tools/src/sandbox/protected-paths.ts` | The `.git` scan and its limits. |

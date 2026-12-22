@@ -2,6 +2,7 @@
 // and the file tools so both ask the same question and get the same answer.
 // Long-form design notes: docs/dev/sandbox.md
 import type { NetworkAxis, SandboxMode, SandboxPolicy, WritableRoot } from "@labunbun/agent";
+import { resolveDeniedReadPaths } from "./default-read-denied.ts";
 import { policyFor } from "./index.ts";
 import { findProtectedPaths } from "./protected-paths.ts";
 
@@ -41,6 +42,14 @@ export interface WorkspacePolicyOptions {
 	 * in `default-writable-roots.ts` is what fills this in for the shell.
 	 */
 	writableRoots?: WritableRoot[];
+	/**
+	 * The home directory this session serves. The default read-deny list is
+	 * home-relative (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`), so without it
+	 * only the machine-wide entries and the configured ones are denied.
+	 */
+	home?: string;
+	/** Extra read-deny paths from `permissions.denyRead`, added to the defaults. */
+	denyReadPaths?: readonly string[];
 	// Long-form design notes: docs/dev/sandbox.md
 	/** The network axis, read per call. Optional, because the read policy below is built without a session. */
 	network?: NetworkAxis;
@@ -73,6 +82,7 @@ export async function workspacePolicy(workspace: string, options: WorkspacePolic
 		protectedPaths: derive ? await protectedPathsFor(workspace) : [],
 		readOnlyRoots: options.readOnlyRoots,
 		writableRoots: options.writableRoots,
+		denyReadPaths: resolveDeniedReadPaths({ home: options.home, configured: options.denyReadPaths }),
 		network: options.network,
 	});
 }

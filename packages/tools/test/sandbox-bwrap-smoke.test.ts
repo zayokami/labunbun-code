@@ -61,7 +61,17 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -166,9 +176,26 @@ function policyFor(workspace: string, protectedPaths: string[]): SandboxPolicy {
 	};
 }
 
+/** The production classifier for denied read paths: exists, kind, and symlink-resolved canonical path. */
+function inspectDeniedPath(path: string): { isDirectory: boolean; canonicalPath: string } | null {
+	try {
+		const canonicalPath = realpathSync(path);
+		return { isDirectory: statSync(canonicalPath).isDirectory(), canonicalPath };
+	} catch {
+		return null;
+	}
+}
+
 /** Run `command` — a shell command string — under the argv the translator produces. */
 function runUnder(policy: SandboxPolicy, command: string): { status: number | null; stdout: string; stderr: string } {
-	const argv = buildBwrapArgs(policy, ["/bin/sh", "-c", command], (path) => existsSync(path));
+	const argv = buildBwrapArgs(
+		policy,
+		["/bin/sh", "-c", command],
+		(path) => existsSync(path),
+		undefined,
+		undefined,
+		inspectDeniedPath,
+	);
 	const result = spawnSync("bwrap", argv, { encoding: "utf8" });
 	return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
@@ -903,6 +930,55 @@ smoke("the executor's pipe carries the filter to bwrap", async () => {
 	const control = await run(false);
 	expect(control.status, `control probe failed: ${control.stderr.slice(0, 300)}`).toBe(0);
 	expect(control.stdout).toContain("Seccomp:\t0");
+});
+
+smoke("a denied read directory is hidden and a denied read file is masked", () => {
+	const { workspace } = workspaceFixture();
+	const secretDir = join(workspace, "secrets");
+	const secretFile = join(workspace, "token.txt");
+	mkdirSync(secretDir, { recursive: true });
+	writeFileSync(join(secretDir, "key.txt"), "directory-secret\n");
+	writeFileSync(secretFile, "file-secret\n");
+	const policy: SandboxPolicy = {
+		fileSystem: {
+			kind: "restricted",
+			entries: [
+				{ path: workspace, access: "write" },
+				{ path: secretDir, access: "deny" },
+				{ path: secretFile, access: "deny" },
+			],
+		},
+		network: "enabled",
+		networkRules: [],
+		protected: [],
+	};
+	const command = [
+		`if cat ${JSON.stringify(join(secretDir, "key.txt"))} 2>/dev/null; then echo DIR-READ; else echo DIR-BLOCKED; fi`,
+		`if echo x > ${JSON.stringify(join(secretDir, "new.txt"))} 2>/dev/null; then echo DIR-WRITTEN; else echo DIR-WRITE-BLOCKED; fi`,
+		`content=$(cat ${JSON.stringify(secretFile)} 2>/dev/null); if [ "$content" = "file-secret" ]; then echo FILE-READ; else echo FILE-MASKED; fi`,
+		`cat ${JSON.stringify(join(workspace, ".git", "HEAD"))} >/dev/null 2>&1 && echo CONTROL-OK || echo CONTROL-FAILED`,
+	].join("; ");
+	const run = runUnder(policy, command);
+	expect(run.status, `bwrap refused the argv: ${run.stderr.slice(0, 400)}`).toBe(0);
+	expect(run.stdout).toContain("DIR-BLOCKED");
+	expect(run.stdout).toContain("DIR-WRITE-BLOCKED");
+	expect(run.stdout).toContain("FILE-MASKED");
+	expect(run.stdout).toContain("CONTROL-OK");
+	expect(run.stdout).not.toContain("directory-secret");
+	expect(run.stdout).not.toContain("file-secret");
+});
+
+smoke("CONTROL: outside the sandbox the denied read paths are readable", () => {
+	const { workspace } = workspaceFixture();
+	const secretDir = join(workspace, "secrets");
+	const secretFile = join(workspace, "token.txt");
+	mkdirSync(secretDir, { recursive: true });
+	writeFileSync(join(secretDir, "key.txt"), "directory-secret\n");
+	writeFileSync(secretFile, "file-secret\n");
+	const run = runUnconfined(`cat ${JSON.stringify(join(secretDir, "key.txt"))} ${JSON.stringify(secretFile)}`);
+	expect(run.status).toBe(0);
+	expect(run.stdout).toContain("directory-secret");
+	expect(run.stdout).toContain("file-secret");
 });
 
 test("where bwrap is installed, this file does not skip", () => {

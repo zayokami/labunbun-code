@@ -765,19 +765,155 @@ describe("buildBwrapArgs", () => {
 		expect(defeated).toEqual([]);
 	});
 
-	test("a path nothing may read is bound read-only, after the root that allows it", () => {
+	test("a denied file is masked with /dev/null, after the root that allows it", () => {
 		const entries: FileSystemSandboxEntry[] = [
 			{ path: WORKSPACE, access: "write" },
 			{ path: "/w/repo/.env", access: "deny" },
 		];
-		const mounts = mountsOf(
-			buildBwrapArgs({ ...POLICY, fileSystem: { kind: "restricted", entries }, protected: [] }, COMMAND),
+		const argv = buildBwrapArgs(
+			{ ...POLICY, fileSystem: { kind: "restricted", entries }, protected: [] },
+			COMMAND,
+			undefined,
+			undefined,
+			undefined,
+			(path) => (path === "/w/repo/.env" ? { isDirectory: false, canonicalPath: path } : null),
 		);
-		const env = mounts.filter((mount) => mount.source === "/w/repo/.env");
-		const repo = mounts.find((mount) => mount.flag === "--bind" && mount.source === WORKSPACE);
+		const mask = argv.findIndex((arg, index) => arg === "--ro-bind" && argv[index + 1] === "/dev/null");
+		const repo = argv.indexOf(WORKSPACE);
 
-		expect(env.map((mount) => mount.flag)).toEqual(["--ro-bind"]);
-		expect(env[0].index).toBeGreaterThan(repo?.index ?? -1);
+		expect(mask).toBeGreaterThanOrEqual(0);
+		expect(argv.slice(mask, mask + 3)).toEqual(["--ro-bind", "/dev/null", "/w/repo/.env"]);
+		expect(mask).toBeGreaterThan(repo);
+		// The path is no longer bound read-only from itself: /dev/null shadows it.
+		expect(argv.includes("/w/repo/.env")).toBe(true);
+		expect(mountsOf(argv).some((mount) => mount.source === "/w/repo/.env")).toBe(false);
+	});
+
+	test("a denied directory becomes an empty read-only tmpfs, after every allow bind", () => {
+		const entries: FileSystemSandboxEntry[] = [
+			{ path: WORKSPACE, access: "write" },
+			{ path: "/w/repo/.secrets", access: "deny" },
+		];
+		const argv = buildBwrapArgs(
+			{ ...POLICY, fileSystem: { kind: "restricted", entries }, protected: [] },
+			COMMAND,
+			undefined,
+			undefined,
+			undefined,
+			(path) => (path === "/w/repo/.secrets" ? { isDirectory: true, canonicalPath: path } : null),
+		);
+		const perms = argv.indexOf("--perms");
+
+		expect(argv.slice(perms, perms + 6)).toEqual([
+			"--perms",
+			"000",
+			"--tmpfs",
+			"/w/repo/.secrets",
+			"--remount-ro",
+			"/w/repo/.secrets",
+		]);
+		expect(perms).toBeGreaterThan(argv.indexOf(WORKSPACE));
+		// No /dev/null mask for a directory.
+		expect(argv.includes("/dev/null")).toBe(false);
+	});
+
+	test("a denied directory lands after a protected path it contains", () => {
+		const entries: FileSystemSandboxEntry[] = [
+			{ path: WORKSPACE, access: "write" },
+			{ path: "/w/repo/.git", access: "deny" },
+		];
+		const argv = buildBwrapArgs(
+			{ ...POLICY, fileSystem: { kind: "restricted", entries }, protected: [GIT] },
+			COMMAND,
+			undefined,
+			undefined,
+			undefined,
+			(path) => (path === GIT ? { isDirectory: true, canonicalPath: path } : null),
+		);
+		const gitMount = mountsOf(argv).find((mount) => mount.source === GIT);
+		expect(gitMount?.flag).toBe("--ro-bind");
+		expect(argv.indexOf("--tmpfs")).toBeGreaterThan(gitMount?.index ?? -1);
+	});
+
+	test("a denied path that does not exist produces no mount", () => {
+		const entries: FileSystemSandboxEntry[] = [
+			{ path: WORKSPACE, access: "write" },
+			{ path: "/w/repo/missing", access: "deny" },
+		];
+		const withoutDeny = buildBwrapArgs(
+			{ ...POLICY, fileSystem: { kind: "restricted", entries: [{ path: WORKSPACE, access: "write" }] }, protected: [] },
+			COMMAND,
+		);
+		const withDeny = buildBwrapArgs(
+			{ ...POLICY, fileSystem: { kind: "restricted", entries }, protected: [] },
+			COMMAND,
+			undefined,
+			undefined,
+			undefined,
+			() => null,
+		);
+		expect(withDeny).toEqual(withoutDeny);
+	});
+
+	test("a symlinked deny path is mounted where it resolves, not on the link", () => {
+		const entries: FileSystemSandboxEntry[] = [
+			{ path: WORKSPACE, access: "write" },
+			{ path: "/w/repo/link", access: "deny" },
+		];
+		const argv = buildBwrapArgs(
+			{ ...POLICY, fileSystem: { kind: "restricted", entries }, protected: [] },
+			COMMAND,
+			undefined,
+			undefined,
+			undefined,
+			(path) => (path === "/w/repo/link" ? { isDirectory: true, canonicalPath: "/var/secret" } : null),
+		);
+		expect(argv).toContain("/var/secret");
+		expect(argv).not.toContain("/w/repo/link");
+	});
+
+	test("a denied path beneath a denied directory is hidden by that directory alone", () => {
+		const entries: FileSystemSandboxEntry[] = [
+			{ path: WORKSPACE, access: "write" },
+			{ path: "/w/repo/secrets/key", access: "deny" },
+			{ path: "/w/repo/secrets", access: "deny" },
+		];
+		const argv = buildBwrapArgs(
+			{ ...POLICY, fileSystem: { kind: "restricted", entries }, protected: [] },
+			COMMAND,
+			undefined,
+			undefined,
+			undefined,
+			(path) => ({ isDirectory: path === "/w/repo/secrets", canonicalPath: path }),
+		);
+		expect(argv.filter((arg) => arg === "--tmpfs")).toHaveLength(1);
+		expect(argv.includes("/dev/null")).toBe(false);
+		expect(argv.includes("/w/repo/secrets/key")).toBe(false);
+	});
+
+	test("the filesystem root and duplicate resolved paths are never mounted", () => {
+		const entries: FileSystemSandboxEntry[] = [
+			{ path: WORKSPACE, access: "write" },
+			{ path: "/w/repo/root-link", access: "deny" },
+			{ path: "/w/repo/a", access: "deny" },
+			{ path: "/w/repo/b", access: "deny" },
+		];
+		const argv = buildBwrapArgs(
+			{ ...POLICY, fileSystem: { kind: "restricted", entries }, protected: [] },
+			COMMAND,
+			undefined,
+			undefined,
+			undefined,
+			(path) => {
+				if (path === "/w/repo/root-link") return { isDirectory: true, canonicalPath: "/" };
+				if (path === "/w/repo/a" || path === "/w/repo/b") {
+					return { isDirectory: false, canonicalPath: "/var/run/docker.sock" };
+				}
+				return null;
+			},
+		);
+		expect(argv.filter((arg) => arg === "--tmpfs")).toHaveLength(0);
+		expect(argv.filter((arg) => arg === "/var/run/docker.sock")).toHaveLength(1);
 	});
 
 	test("a read-only entry produces no mount, because the baseline is already readable", () => {
@@ -1116,5 +1252,17 @@ describe("policyFor carries what it is given", () => {
 		// failure this single `NetworkAxis` field exists to make impossible.
 		expect(policy.network).toBe("restricted");
 		expect(policy.networkRules).toEqual([{ pattern: "x.test", permission: "allow" }]);
+	});
+
+	test("the read-deny list reaches the policy as deny entries", () => {
+		const policy = policyFor({
+			sandbox: "workspace-write",
+			workspace: WORKSPACE,
+			denyReadPaths: ["/home/u/.ssh", "/var/run/docker.sock", "/home/u/.ssh"],
+		});
+		expect(policy.fileSystem.entries.filter((entry) => entry.access === "deny")).toEqual([
+			{ path: "/home/u/.ssh", access: "deny" },
+			{ path: "/var/run/docker.sock", access: "deny" },
+		]);
 	});
 });

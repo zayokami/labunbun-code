@@ -94,6 +94,13 @@ export interface BuildSandboxPolicyOptions {
 	writableRoots?: WritableRoot[];
 	/** Outside the workspace, readable but not writable (the tool-output spill dir). */
 	readOnlyRoots?: string[];
+	/**
+	 * Paths no confined command may read (or write): the sensitive-path defaults,
+	 * plus whatever the user configured. Emitted as `deny` entries after the
+	 * mode's own roots; absent or empty on an unrestricted policy, which has no
+	 * path policy at all.
+	 */
+	denyReadPaths?: readonly string[];
 	// Long-form design notes: docs/dev/sandbox.md
 	/** The network axis, which is **not** derived from `sandbox`. Defaults to `enabled`. */
 	network?: NetworkSandboxPolicy;
@@ -141,6 +148,7 @@ export function buildSandboxPolicy(options: BuildSandboxPolicyOptions): SandboxP
 		for (const root of options.readOnlyRoots ?? []) {
 			entries.push({ path: canonicalPolicyPath(root), access: "read", missingPathBehavior: "skip" });
 		}
+		entries.push(...deniedEntries(options.denyReadPaths));
 		return {
 			fileSystem: { kind: "restricted", entries },
 			network: options.network ?? "enabled",
@@ -172,6 +180,7 @@ export function buildSandboxPolicy(options: BuildSandboxPolicyOptions): SandboxP
 		// layer has no "readable by default" and needs the list to answer at all.
 		entries.push({ path: canonicalPolicyPath(root), access: "read", missingPathBehavior: "skip" });
 	}
+	entries.push(...deniedEntries(options.denyReadPaths));
 
 	return {
 		fileSystem: { kind: "restricted", entries },
@@ -188,6 +197,21 @@ export function buildSandboxPolicy(options: BuildSandboxPolicyOptions): SandboxP
 			...writableRoots.filter((root) => root.kind === "project").map((root) => root.path),
 		]),
 	};
+}
+
+// Long-form design notes: docs/dev/sandbox.md
+/** The `deny` entries for the read-deny list, canonicalised and deduplicated. */
+function deniedEntries(paths: readonly string[] | undefined): FileSystemSandboxEntry[] {
+	const entries: FileSystemSandboxEntry[] = [];
+	const seen = new Set<string>();
+	for (const path of paths ?? []) {
+		const canonical = canonicalPolicyPath(path);
+		if (canonical === "" || canonical === "/") continue;
+		if (seen.has(canonical)) continue;
+		seen.add(canonical);
+		entries.push({ path: canonical, access: "deny" });
+	}
+	return entries;
 }
 
 // Long-form design notes: docs/dev/sandbox.md

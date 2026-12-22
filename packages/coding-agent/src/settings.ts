@@ -316,8 +316,15 @@ export const SettingsSchema = z.object({
 			 */
 			ask: z.array(z.string()).default([]),
 			additionalDirectories: z.array(z.string()).default([]),
+			/**
+			 * Paths confined commands must not read (or write), on top of the
+			 * built-in sensitive-path defaults (`~/.ssh`, `~/.aws`, `~/.gnupg`,
+			 * `~/.kube`, `/var/run/docker.sock`). `~` expands against the session's
+			 * home; relative paths are ignored.
+			 */
+			denyRead: z.array(z.string()).default([]),
 		})
-		.default({ allow: [], deny: [], ask: [], additionalDirectories: [] }),
+		.default({ allow: [], deny: [], ask: [], additionalDirectories: [], denyRead: [] }),
 	// Long-form design notes: docs/dev/migration-framework.md
 	/** The DualShock 4: whether one is read, and what its buttons do. */
 	gamepad: z
@@ -612,6 +619,9 @@ export const PROJECT_TIER_PERMISSION_KEY_POLICY: Record<keyof Settings["permissi
 	// often has constrained what the session does on its own behalf, not widened
 	// anything it does.
 	ask: "repo",
+	// Tightening, like `deny` and `ask`: adding a path to the read-deny list only
+	// removes access a confined command never needed.
+	denyRead: "repo",
 };
 
 /**
