@@ -7,8 +7,8 @@
 		".": "./src/index.ts"
 	},
 	"dependencies": {
-		"@anthropic-ai/sdk": "^1.6.0",
-		"openai": "^7.5.0"
+		"@anthropic-ai/sdk": "^1.24.0",
+		"openai": "^7.80.0"
 	},
 	"license": "MIT"
 }

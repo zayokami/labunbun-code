@@ -16,10 +16,10 @@
 		"@labunbun/gamepad": "workspace:*",
 		"ink": "^8.0.0",
 		"react": "^19.3.1",
-		"react-devtools-core": "^8.0.0"
+		"react-devtools-core": "^8.0.1"
 	},
 	"devDependencies": {
-		"@types/react": "^19.3.0",
+		"@types/react": "^19.3.4",
 		"ink-testing-library": "^4.0.0"
 	},
 	"license": "MIT"

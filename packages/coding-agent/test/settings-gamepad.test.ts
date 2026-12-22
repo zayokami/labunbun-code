@@ -165,7 +165,7 @@ describe("padConfigFrom", () => {
 
 describe("what the user is told when the pad does not come up", () => {
 	test("a missing optional dependency is named, and not dressed as a search", () => {
-		const notice = padStartupNotice({ phase: "off", detail: "node-hid is not installed — run `pnpm add …`" });
+		const notice = padStartupNotice({ phase: "off", detail: "node-hid is not installed — run `bun add …`" });
 		expect(notice).toContain("node-hid is not installed");
 		expect(notice).not.toContain("looking again");
 	});

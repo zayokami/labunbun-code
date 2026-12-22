@@ -67,7 +67,7 @@ const DS4_INPUT_USAGE = { page: 0x01, usage: 0x05 };
 
 /** Shown when the optional dependency is missing. Not an error: a supported way to run. */
 export const NODE_HID_MISSING =
-	"node-hid is not installed — run `pnpm add --optional node-hid -F @labunbun/gamepad` to read a controller";
+	"node-hid is not installed — run `bun add --optional node-hid -F @labunbun/gamepad` to read a controller";
 
 /**
  * The device as this package wants to see it. A device the OS lists without a

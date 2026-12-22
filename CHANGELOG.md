@@ -3,6 +3,35 @@
 What changed in each release. Release pages carry the download links, install
 commands, and SHA-256 checksums.
 
+## Unreleased
+
+### Changed
+
+- **The workspace runs on Bun instead of pnpm.** `packageManager` is now
+  `bun@1.5.0`, dependencies resolve from `bun.lock` (migrated from the pnpm
+  lockfile with the same pinned versions), and `pnpm-workspace.yaml` and
+  `pnpm-lock.yaml` are gone. CI installs with `bun install --frozen-lockfile`
+  through `oven-sh/setup-bun@v2` alone, which reads the version from
+  `packageManager`. The missing-`node-hid` hint now points at `bun add`, and
+  the README install and gate commands use `bun`.
+
+- **Bun 1.5.0.** The runtime, `@types/bun`, the `engines.bun` floor, the README
+  requirement, and every CI job move from 1.4.4 to 1.5.0.
+
+- **Dependencies brought to their latest in-range versions.** `zod` moves from
+  4.4.3 to 4.6.7 in every package that uses it; `@anthropic-ai/sdk` 1.6.0 →
+  1.24.0 and `openai` 7.5.0 → 7.80.0; `@agentclientprotocol/sdk` 2.4.0 →
+  2.15.0; `@modelcontextprotocol/sdk` 1.32.2 → 1.32.3; `web-tree-sitter`
+  0.27.2 → 0.27.3; `react-devtools-core` 8.0.0 → 8.0.1; `@types/react`
+  19.3.0 → 19.3.4; and the optional `node-hid` 3.4.0 → 3.5.0. Each
+  `package.json` range moved with its lock entry.
+
+- **Three transitive advisories fixed.** `bun audit fix` moves `cross-spawn`
+  7.0.6 → 7.1.1 (the critical Windows batch-file command injection and two
+  Windows argument-injection advisories) and `ws` 7.5.13 → 7.5.14 (the
+  unbounded automatic pong response memory-exhaustion advisory). `bun audit`
+  reports no vulnerabilities.
+
 ## 0.1.0.5 (Alpha) — 2026-11-16
 
 A drop-in replacement for 0.1.0.3, and the largest release so far. The prompt

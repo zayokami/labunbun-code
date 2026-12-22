@@ -1,12 +1,12 @@
 name: CI
 
 # The three gates package.json declares, run on every push and every pull
-# request, plus a compile on all three platforms. `pnpm lint` is
-# `biome check --error-on-warnings .`, `pnpm typecheck` is `tsc -p
-# tsconfig.check.json`, `pnpm test` is `bun test` — the same three commands a
-# developer runs, not a paraphrase of them. A separate ubuntu `coverage` leg
-# runs that same suite under Bun's instrumentation and uploads lcov; it is not
-# one of the three gates and does not change them.
+# request, plus a compile on all three platforms. `bun run lint` is
+# `biome check --error-on-warnings .`, `bun run typecheck` is `tsc -p
+# tsconfig.check.json`, `bun run test` is `bun test --timeout=30000` — the same
+# three commands a developer runs, not a paraphrase of them. A separate
+# ubuntu `coverage` leg runs that same suite under Bun's instrumentation and
+# uploads lcov; it is not one of the three gates and does not change them.
 #
 # No secrets, deliberately. The suite claims in README that it needs no network
 # and no key, and a repository secret would turn that from a property into an
@@ -34,10 +34,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# One shell everywhere. Two reasons: the compile command is then byte-identical
-# across the matrix, so only the outfile string differs; and on Windows it
-# sidesteps the pwsh ExecutionPolicy failure on pnpm's .ps1 shim, which is the
-# most common way a Windows leg breaks for a reason that is not the code.
+# One shell everywhere: the compile command is then byte-identical across the
+# matrix, so only the outfile string differs.
 defaults:
   run:
     shell: bash
@@ -67,22 +65,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      # No `version`: the action reads packageManager from package.json, which
-      # keeps one source of truth. Pinning it here too would let the two drift
-      # silently — pnpm 10.33 and 10.99 both read lockfileVersion 9.0, so a
+      # No `bun-version` or `bun-version-file`: setup-bun reads the
+      # `packageManager` field from package.json, which keeps one source of
+      # truth. Pinning it here too would let the two drift silently, and a
       # stale pin would keep passing --frozen-lockfile after a real bump.
-      - uses: pnpm/action-setup@v6
-        with:
-          cache: true
       - uses: oven-sh/setup-bun@v2
-        with:
-          # Pinned, unlike pnpm: there is no exact bun version in the repo to
-          # derive from (packageManager is pnpm, engines.bun is a range), so
-          # omitting this would resolve to whatever is newest on the day. A
-          # floating Bun means a red run with no commit to blame.
-          bun-version: 1.4.4
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
 
   typecheck:
     name: typecheck
@@ -90,14 +79,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          cache: true
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
 
   # The only place three platforms earn their keep: the suite has 16 explicit
   # process.platform gates, path-normalization cases, and the homedir() split
@@ -114,19 +98,15 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          cache: true
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm test
+      - run: bun install --frozen-lockfile
+      - run: bun run test
 
   # One coverage leg, on the platform that already runs the suite. Coverage
   # measures the code, not the host, so a second platform would upload a second
-  # lcov for the same intent. This job deliberately does not change `pnpm test`:
-  # the three `test` legs stay a plain suite, and instrumentation lives here.
+  # lcov for the same intent. This job deliberately does not change
+  # `bun run test`: the three `test` legs stay a plain suite, and
+  # instrumentation lives here.
   #
   # **No coverage threshold.** The repository has no measured full-suite
   # baseline, and deriving one from a scoped run would be an invented number.
@@ -146,14 +126,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          cache: true
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-      - run: pnpm install --frozen-lockfile
-      # Bun 1.4.4 writes the text table to stderr and lcov to
+      - run: bun install --frozen-lockfile
+      # Bun 1.5.0 writes the text table to stderr and lcov to
       # `coverage/lcov.info` (verified against this version's `--help`, which
       # documents `--coverage-reporter=text|lcov`; `--coverage` is explicit for
       # readability even though the reporter flag implies it). `tee` keeps the
@@ -162,14 +137,14 @@ jobs:
       - name: test with coverage
         run: |
           set -o pipefail
-          pnpm test:coverage 2>&1 | tee coverage-output.txt
+          bun run test:coverage 2>&1 | tee coverage-output.txt
       # `always()` because a failing suite still produces a coverage table and
       # an lcov file, and both are most useful on the run that went red.
       - name: write coverage summary
         if: always()
         run: |
           {
-            echo "## Coverage (ubuntu-latest, Bun 1.4.4)"
+            echo "## Coverage (ubuntu-latest, Bun 1.5.0)"
             echo
             if grep -q '^File[[:space:]]*[|][[:space:]]*% Funcs' coverage-output.txt 2>/dev/null; then
               echo '```'
@@ -179,7 +154,7 @@ jobs:
               echo "No coverage table was produced; see the test step log."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-      # Presence, not a percentage: Bun 1.4.4 exposes no coverage threshold
+      # Presence, not a percentage: Bun 1.5.0 exposes no coverage threshold
       # flag, and an empty lcov file would otherwise upload as a green artifact.
       - name: coverage report is real
         run: |
@@ -216,13 +191,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          cache: true
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: install bubblewrap
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
       # Ubuntu 24.04 sets kernel.apparmor_restrict_unprivileged_userns=1, and the
@@ -253,7 +223,7 @@ jobs:
       # nothing, and the exact failure this leg exists to prevent.
       - name: bwrap can create a namespace here
         run: bwrap --unshare-user --unshare-pid --ro-bind / / -- /bin/echo ok
-      - run: pnpm test
+      - run: bun run test
 
   # All three, because "this compiles into a standalone binary on each of them"
   # is a claim the repo has only ever verified on Windows: README says the
@@ -282,14 +252,9 @@ jobs:
           - { os: macos-latest, outfile: dist/labunbun-macOS }
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          cache: true
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-      - run: pnpm install --frozen-lockfile
-      # Not `pnpm bin:build`: that script hardcodes dist/labunbun-x64.exe,
+      - run: bun install --frozen-lockfile
+      # Not `bun run bin:build`: that script hardcodes dist/labunbun-x64.exe,
       # which is the Windows path README documents and would produce a .exe on
       # Linux and macOS. Calling bun directly is the only way to name the
       # artifact per runner without changing a script meant for local Windows.

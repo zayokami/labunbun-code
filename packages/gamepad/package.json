@@ -7,7 +7,7 @@
 		".": "./src/index.ts"
 	},
 	"optionalDependencies": {
-		"node-hid": "^3.4.0"
+		"node-hid": "^3.5.0"
 	},
 	"license": "MIT"
 }

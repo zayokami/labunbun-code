@@ -2,9 +2,9 @@
 	"name": "labunbun",
 	"private": true,
 	"type": "module",
-	"packageManager": "pnpm@10.33.2",
+	"packageManager": "bun@1.5.0",
 	"engines": {
-		"bun": ">=1.4.4"
+		"bun": ">=1.5.0"
 	},
 	"scripts": {
 		"dev": "bun run packages/coding-agent/src/main.ts",
@@ -22,7 +22,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.6",
-		"@types/bun": "^1.4.4",
+		"@types/bun": "^1.5.0",
 		"typescript": "^6.0.3"
 	},
 	"license": "MIT",

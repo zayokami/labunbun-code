@@ -11,14 +11,14 @@
 		".": "./src/index.ts"
 	},
 	"dependencies": {
-		"@agentclientprotocol/sdk": "^2.4.0",
+		"@agentclientprotocol/sdk": "^2.15.0",
 		"@labunbun/agent": "workspace:*",
 		"@labunbun/ai": "workspace:*",
 		"@labunbun/gamepad": "workspace:*",
 		"@labunbun/mcp": "workspace:*",
 		"@labunbun/tools": "workspace:*",
 		"@labunbun/tui": "workspace:*",
-		"zod": "^4.4.3"
+		"zod": "^4.6.7"
 	},
 	"license": "MIT"
 }

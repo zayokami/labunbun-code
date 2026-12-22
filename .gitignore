@@ -6,7 +6,7 @@ dist/
 CLAUDE.md
 AGENT.md
 
-# `pnpm test:coverage` writes the lcov report here.
+# `bun run test:coverage` writes the lcov report here.
 /coverage/
 
 # `bun build --compile` writes a hidden scratch file next to its output and

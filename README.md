@@ -569,8 +569,7 @@ The keys `rumble` and `lightbar` both have the value `true` by default. Set a ke
 ### Requirements
 
 - The tool does not use Node.js.
-- Bun 1.4.4 or later
-- pnpm 10.33.2 or later
+- Bun 1.5.0 or later
 - An API key for one provider
 
 ### Procedure
@@ -578,7 +577,7 @@ The keys `rumble` and `lightbar` both have the value `true` by default. Set a ke
 1. Install the packages.
 
    ```bash
-   pnpm install
+   bun install
    ```
 
 2. Set an API key.
@@ -977,10 +976,10 @@ The report names each file that ends with a credential in it.
 ### Gates
 
 ```bash
-pnpm typecheck        # tsc over all packages
-pnpm test             # bun test, no network
-pnpm lint             # biome check
-pnpm bin:build        # make a standalone executable with bun build --compile
+bun run typecheck     # tsc over all packages
+bun run test          # bun test, no network
+bun run lint          # biome check
+bun run bin:build     # make a standalone executable with bun build --compile
 ```
 
 The tool runs these gates on Linux, Windows, and macOS. The tool requires all of them for each pull request.

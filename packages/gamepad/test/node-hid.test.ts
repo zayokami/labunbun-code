@@ -154,7 +154,7 @@ describe("without the module", () => {
 		expect(source.list()).toEqual([]);
 		await source.warmUp();
 		expect(source.unavailable()).toBe(NODE_HID_MISSING);
-		expect(NODE_HID_MISSING).toContain("pnpm add");
+		expect(NODE_HID_MISSING).toContain("bun add");
 		expect(source.list()).toEqual([]);
 		expect(() => source.open(A_PAD)).toThrow(NODE_HID_MISSING);
 	});

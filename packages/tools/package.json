@@ -10,8 +10,8 @@
 		"@labunbun/agent": "workspace:*",
 		"@labunbun/ai": "workspace:*",
 		"@vscode/tree-sitter-wasm": "^0.3.1",
-		"web-tree-sitter": "^0.27.2",
-		"zod": "^4.4.3"
+		"web-tree-sitter": "^0.27.3",
+		"zod": "^4.6.7"
 	},
 	"license": "MIT"
 }
