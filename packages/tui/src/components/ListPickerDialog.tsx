@@ -374,7 +374,7 @@ export function ListPickerDialog({
 				)}
 			</Box>
 			{previewOpen ? (
-				<Box flexDirection="column" marginTop={1} borderStyle="single" borderColor={theme.border} paddingX={1}>
+				<Box flexDirection="column" marginTop={1}>
 					<Text color={theme.accent} bold>
 						{previewContent?.title ?? "Preview"}
 					</Text>
@@ -393,15 +393,15 @@ export function ListPickerDialog({
 						))
 					)}
 					{previewContent?.notice ? <Text dimColor>{previewContent.notice}</Text> : null}
-					<Text dimColor>Esc closes preview</Text>
 				</Box>
 			) : null}
 			<Box marginTop={1}>
 				{/* The pad's two answers, named next to the keyboard's: a picker opened
 				    by a controller is a picker a controller has to be able to leave. */}
 				<Text dimColor>
-					{loadPreview && !query ? (previewOpen ? "space close preview · " : "space preview · ") : ""}
-					type to filter · ↑/↓ select · Enter choose · {previewOpen ? "Esc closes preview" : "Esc cancel"}
+					{previewOpen
+						? "space close preview · Esc close preview"
+						: `type to filter · ${loadPreview && !query ? "space preview · " : ""}↑↓ select · Enter choose · Esc cancel`}
 					{pad ? " · ✕ choose · ○ cancel" : ""}
 				</Text>
 			</Box>

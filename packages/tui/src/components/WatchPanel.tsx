@@ -166,7 +166,7 @@ export function jumpWatchSelection(shells: UiBackgroundShell[], n: number): Watc
  * and the panel is where the question gets asked: a key that changes what is
  * on screen should say on the screen that it exists.
  */
-const POLL_NOTE = "as of last poll (2s) · ctrl+v cycles";
+const POLL_NOTE = "Updates every 2s · Ctrl+V switches";
 
 /**
  * The panel. Handed the published rows, the selection, and nothing else.

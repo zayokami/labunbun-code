@@ -44,9 +44,9 @@ describe("the queued-message preview", () => {
 		// Enter means different things depending on whether the turn will call the
 		// model again; naming both would leave the user to guess which one is live.
 		expect(queuedHint(true)).toContain("Enter steer");
-		expect(queuedHint(true)).toContain("next tool");
+		expect(queuedHint(true)).not.toContain("next tool");
 		expect(queuedHint(false)).toContain("Enter queue");
-		expect(queuedHint(false)).toContain("turn ends");
+		expect(queuedHint(false)).not.toContain("turn ends");
 	});
 
 	test("in vim the hint stops promising that Escape sends", () => {
@@ -54,7 +54,7 @@ describe("the queued-message preview", () => {
 		// that kept the "& send" half would be describing a key that does not exist.
 		// Tab is the prompt legend's clause, one row below; repeating it here made
 		// two versions of the same key row back to back.
-		expect(queuedHint(true, true)).toBe("Enter steer (at the next tool) · Esc interrupt");
+		expect(queuedHint(true, true)).toBe("Enter steer · Esc interrupt");
 		expect(queuedHint(false, true)).not.toContain("send");
 		expect(queuedHint(true, false)).toContain("Esc interrupt & send");
 	});

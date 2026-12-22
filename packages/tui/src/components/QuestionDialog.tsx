@@ -224,7 +224,12 @@ export function QuestionDialog({ questions, resolve, pad }: QuestionDialogState 
 								{marker}
 								{option.label}
 							</Text>
-							{isCursor && option.description && <Text dimColor> {option.description}</Text>}
+							{isCursor && option.description && (
+								<Text dimColor>
+									{" ".repeat(marker.length)}
+									{option.description}
+								</Text>
+							)}
 						</Box>
 					);
 				})}
@@ -247,7 +252,7 @@ export function QuestionDialog({ questions, resolve, pad }: QuestionDialogState 
 			) : (
 				<Box marginTop={1}>
 					<Text dimColor>
-						{multi ? "↑/↓ move · Space select · Enter confirm · Esc cancel" : "↑/↓ select · Enter confirm · Esc cancel"}
+						{multi ? "Space toggle · Enter confirm · Esc cancel" : "Enter confirm · Esc cancel"}
 						{/* □ is the pad's space bar, and it is worth naming for the same reason
 						    the permission dialog names its hold: a multi-select whose ticks a
 						    controller could not make would answer with the highlighted option

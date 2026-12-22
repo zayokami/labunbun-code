@@ -183,12 +183,12 @@ export function PlanReviewDialog({ plan, resolve, pad }: PlanReviewDialogState &
 		}
 	});
 
-	const options = ["Yes, implement this plan", "No, keep planning", "Send feedback to the planner"];
+	const options = ["Implement plan", "Keep planning", "Send feedback"];
 
 	return (
 		<Box flexDirection="column" borderStyle="single" borderColor={theme.accent} paddingX={1} marginBottom={1}>
 			<Text color={theme.accent} bold>
-				Plan for your approval
+				Review plan
 			</Text>
 			<Box flexDirection="column" marginTop={1}>
 				<Text>{shown}</Text>
@@ -198,7 +198,7 @@ export function PlanReviewDialog({ plan, resolve, pad }: PlanReviewDialogState &
 			</Box>
 			{feedbackMode ? (
 				<Box flexDirection="column" marginTop={1}>
-					<Text color={theme.textMuted}>Feedback for the planner (it will revise the plan):</Text>
+					<Text color={theme.textMuted}>Feedback for the planner:</Text>
 					<Text color={theme.selection}>
 						{feedback}
 						{"▌"}
@@ -216,9 +216,7 @@ export function PlanReviewDialog({ plan, resolve, pad }: PlanReviewDialogState &
 			)}
 			<Box marginTop={1}>
 				<Text dimColor>
-					{feedbackMode
-						? "Type feedback · Backspace delete · Enter send · Esc back"
-						: "↑/↓ select · Enter confirm · 1-3 or y/n answer · Esc cancel"}
+					{feedbackMode ? "Enter send · Esc back" : "Enter confirm · Esc cancel"}
 					{pad ? (feedbackMode ? " · ✕ send · ○ back" : " · ✕ confirm · ○ cancel") : ""}
 				</Text>
 			</Box>

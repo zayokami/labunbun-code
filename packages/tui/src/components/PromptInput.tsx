@@ -215,7 +215,7 @@ export function modeBadgeColor(label: string, theme: Theme): string {
 export function PromptInput({
 	onSubmit,
 	disabled = false,
-	placeholder = 'Try "fix the failing test" — / for commands',
+	placeholder = "Type a message, or / for commands",
 	commandSuggestions = [],
 	completeFiles,
 	vim = false,
@@ -912,7 +912,7 @@ export function PromptInput({
 								</Text>
 							);
 						})}
-					<Text dimColor>{matches.length === 0 ? "no match" : "↑/↓ or Ctrl+R older · Enter use · Esc cancel"}</Text>
+					<Text dimColor>{matches.length === 0 ? "No matches" : "↑↓ select · Enter use · Esc cancel"}</Text>
 				</Box>
 			)}
 			{(slashActive || fileSuggestions.length > 0 || fileListingFailed) && (
@@ -955,11 +955,11 @@ export function PromptInput({
 						);
 					})}
 					{fileSuggestions.length > 0 ? (
-						<Text dimColor>↑/↓ select · Tab complete · Esc dismiss</Text>
+						<Text dimColor>↑↓ select · Tab complete · Esc close</Text>
 					) : fileListingFailed ? (
-						<Text color={theme.textMuted}>file listing failed — try again or check the directory</Text>
+						<Text color={theme.textMuted}>Couldn't list files</Text>
 					) : suggestions.length > 0 ? (
-						<Text dimColor>Tab cycle · Enter run</Text>
+						<Text dimColor>↑↓ select · Enter run · Esc close</Text>
 					) : null}
 				</Box>
 			)}

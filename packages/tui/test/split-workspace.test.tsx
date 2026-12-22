@@ -400,7 +400,7 @@ describe("the split frame", () => {
 		expect(rows[0]).toContain("╮ ┌");
 		expect(frame).toContain("Conversation");
 		expect(frame).toContain("PgUp/PgDn scroll");
-		expect(frame).toContain("ctrl+v cycles");
+		expect(frame).toContain("Ctrl+V switches");
 		expect(frame).toContain("VITE v5 ready");
 	});
 
@@ -420,7 +420,7 @@ describe("the split frame", () => {
 		const rows = frame.split("\n").filter((line) => line.length > 0);
 		expect(rows).toHaveLength(WORKSPACE_MIN_HEIGHT);
 		for (const row of rows) expect(displayWidth(row)).toBeLessThanOrEqual(WORKSPACE_MIN_COLUMNS);
-		expect(frame).toContain("ctrl+v cycles");
+		expect(frame).toContain("Ctrl+V switches");
 		expect(frame).toContain("The fixed panel keeps");
 	});
 

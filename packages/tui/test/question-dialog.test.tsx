@@ -95,7 +95,7 @@ describe("QuestionDialog", () => {
 		const d = open(MULTI);
 		await delay(30);
 		expect(d.frame()).toContain("[ ] TUI");
-		expect(d.frame()).toContain("Space select");
+		expect(d.frame()).toContain("Space toggle");
 		d.unmount();
 	});
 

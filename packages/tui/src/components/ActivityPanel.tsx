@@ -385,7 +385,7 @@ export function ActivityPanel({
 				<Report report={report} width={width} now={now} range={range} />
 			)}
 			<Box marginTop={1}>
-				<Text dimColor>r range · Esc to close</Text>
+				<Text dimColor>r range · Esc close</Text>
 			</Box>
 		</Box>
 	);

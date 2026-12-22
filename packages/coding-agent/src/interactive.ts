@@ -2894,7 +2894,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	 * Tail lines republished per shell on every tick.
 	 *
 	 * A budget, not a taste: the watch panel may draw twelve rows, of which two
-	 * are its border, one is the honest "as of last poll" line and one is the
+	 * are its border, one is the "Updates every 2s" line and one is the
 	 * shell's own header — eight lines of output for the shell on screen. This
 	 * is deliberately per shell and not per selected shell: which one is being
 	 * watched is the panel's decision, and handing it a fresh tail for the one
@@ -2935,7 +2935,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	 * The watch panel's other two stops, on the same cadence: the subagent
 	 * listing and the session facts. Same interval as the shells because the
 	 * panel is one reader — three stops that refreshed on three schedules would
-	 * make "as of last poll" a different age per screen, and the note is one
+	 * make the poll age differ per stop, and the note is one
 	 * number.
 	 *
 	 * Built here, not in the panel, because this is where the registry and the

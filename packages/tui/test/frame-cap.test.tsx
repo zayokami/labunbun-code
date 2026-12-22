@@ -154,7 +154,7 @@ describe("a frame taller than the terminal", () => {
 		// box's own padding and border.
 		for (const [needle, ended] of [
 			["Type exactly: I only live once", "│"],
-			["The phrase is case-sensitive.", "│"],
+			["Sandbox: workspace-write", "│"],
 			["Deny rules", "│"],
 		] as const) {
 			const line = lines.find((candidate) => candidate.includes(needle));
@@ -162,11 +162,11 @@ describe("a frame taller than the terminal", () => {
 			expect(restOfLine(line ?? "", needle), `nothing is left over after "${needle}"`).toBe(ended);
 		}
 		expect(lines.some((line) => line.includes("ruless"))).toBe(false);
-		expect(lines.some((line) => line.includes("case-sensitive.e"))).toBe(false);
+		expect(lines.some((line) => line.includes("workspace-writee"))).toBe(false);
 
 		// The prompt's three rows stay three rows: border, the placeholder (which
 		// the squeezed box lost), and the border under it.
-		const placeholder = lines.findIndex((line) => line.includes('> Try "fix the failing test" — / for commands'));
+		const placeholder = lines.findIndex((line) => line.includes("> Type a message, or / for commands"));
 		expect(placeholder).toBeGreaterThan(0);
 		expect(lines[placeholder - 1].trimStart().startsWith("╭")).toBe(true);
 		expect(lines[placeholder + 1].trimStart().startsWith("╰")).toBe(true);

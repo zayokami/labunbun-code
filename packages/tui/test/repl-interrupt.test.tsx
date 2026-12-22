@@ -285,8 +285,8 @@ describe("the @-list says why it is empty", () => {
 		// The listing runs behind the same debounce as the success path, on timers
 		// the whole test runner shares: wait for the line rather than betting on a
 		// duration.
-		await waitFor(() => h.frame().includes("file listing failed"));
-		expect(h.frame()).toContain("file listing failed");
+		await waitFor(() => h.frame().includes("Couldn't list files"));
+		expect(h.frame()).toContain("Couldn't list files");
 		h.unmount();
 	}, 20_000);
 });
@@ -310,11 +310,11 @@ describe("the ? key list", () => {
 
 		h.stdin.write("?");
 		await delay(40);
-		expect(h.frame()).toContain("Keyboard shortcuts");
+		expect(h.frame()).toContain("Shortcuts");
 
 		h.stdin.write("\x1b");
 		await delay(40);
-		expect(h.frame()).not.toContain("Keyboard shortcuts");
+		expect(h.frame()).not.toContain("Shortcuts");
 		expect(h.session.isInterrupted).toBe(false); // the turn is still there
 
 		// With the overlay gone, Escape means what it always did.
@@ -332,11 +332,11 @@ describe("the ? key list", () => {
 		await delay(40);
 		h.stdin.write("?");
 		await delay(40);
-		expect(h.frame()).toContain("Keyboard shortcuts");
+		expect(h.frame()).toContain("Shortcuts");
 
 		h.stdin.write("?");
 		await delay(40);
-		expect(h.frame()).not.toContain("Keyboard shortcuts");
+		expect(h.frame()).not.toContain("Shortcuts");
 		expect(h.frame()).not.toContain("?"); // not left in the prompt either
 		h.unmount();
 	}, 20_000);
@@ -425,11 +425,11 @@ describe("the status card and the host", () => {
 
 		h.store.set((s) => ({ ...s, statusCard: card }));
 		await delay(40);
-		expect(h.frame()).toContain("Esc to dismiss");
+		expect(h.frame()).toContain("Esc close");
 
 		h.stdin.write("\x1b");
 		await delay(40);
-		expect(h.frame()).not.toContain("Esc to dismiss");
+		expect(h.frame()).not.toContain("Esc close");
 		expect(h.session.isInterrupted).toBe(false);
 
 		// With the card gone, Escape means what it always did.
@@ -447,11 +447,11 @@ describe("the status card and the host", () => {
 		await delay(40);
 		h.store.set((s) => ({ ...s, statusCard: card }));
 		await delay(40);
-		expect(h.frame()).toContain("Esc to dismiss");
+		expect(h.frame()).toContain("Esc close");
 
 		await submit(h.stdin, "hello");
 		await delay(60);
-		expect(h.frame()).not.toContain("Esc to dismiss");
+		expect(h.frame()).not.toContain("Esc close");
 
 		h.release.resolve();
 		await delay(150);

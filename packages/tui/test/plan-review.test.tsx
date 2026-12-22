@@ -79,11 +79,11 @@ describe("PlanReviewDialog", () => {
 		const d = open();
 		await delay(30);
 		const frame = d.frame();
-		expect(frame).toContain("Plan for your approval");
+		expect(frame).toContain("Review plan");
 		expect(frame).toContain("Add a cache.");
-		expect(frame).toContain("1. Yes, implement this plan");
-		expect(frame).toContain("2. No, keep planning");
-		expect(frame).toContain("3. Send feedback to the planner");
+		expect(frame).toContain("1. Implement plan");
+		expect(frame).toContain("2. Keep planning");
+		expect(frame).toContain("3. Send feedback");
 		expect(d.answers).toEqual([]);
 		d.unmount();
 	});
@@ -193,7 +193,7 @@ describe("PlanReviewDialog", () => {
 		d.stdin.write("\x1b");
 		await delay(30);
 		expect(d.answers).toEqual([]);
-		expect(d.frame()).toContain("2. No, keep planning");
+		expect(d.frame()).toContain("2. Keep planning");
 
 		// A second Esc, now on the option list, cancels the review itself.
 		d.stdin.write("\x1b");
@@ -285,7 +285,7 @@ describe("PlanReviewDialog and the pad", () => {
 		// ○ backs out to the answers; the same answer is still there.
 		await press(pad, padAction("cancel", { button: "circle" }));
 		expect(d.answers).toEqual([]);
-		expect(d.frame()).toContain("2. No, keep planning");
+		expect(d.frame()).toContain("2. Keep planning");
 
 		// ✕ on the third row again, then ✕ in the input: a controller cannot type,
 		// so sending the empty sentence is still a plain "keep planning".

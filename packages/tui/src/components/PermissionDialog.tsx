@@ -236,8 +236,7 @@ export function PermissionDialog({
 	return (
 		<Box flexDirection="column" borderStyle="single" borderColor={theme.permission} paddingX={1} marginBottom={1}>
 			<Text color={theme.permission} bold>
-				Permission required
-				{queueLength !== undefined && queueLength > 1 ? ` (+${queueLength - 1} more waiting)` : ""}
+				Allow {toolName}?{queueLength !== undefined && queueLength > 1 ? ` (+${queueLength - 1} waiting)` : ""}
 			</Text>
 			{source ? (
 				// The label stays dim and the source wears the agent token, as
@@ -250,13 +249,6 @@ export function PermissionDialog({
 					<Text color={theme.agent}>{source}</Text>
 				</Text>
 			) : null}
-			<Text>
-				Tool{" "}
-				<Text color={theme.toolName} bold>
-					{toolName}
-				</Text>{" "}
-				wants to:
-			</Text>
 			{diff && !expanded ? (
 				<Box flexDirection="column">
 					{diff.lines.map((line, i) => (
@@ -291,15 +283,15 @@ export function PermissionDialog({
 					<Text color={theme.permission}>Tell the model what to do differently:</Text>
 					<Text color={theme.toolArgs}>{feedback.length > 0 ? feedback : " "}</Text>
 					<Text dimColor>
-						Enter submit{feedback.trim() ? "" : " (empty = plain deny)"} · Esc back
-						{pad ? " · ✕ plain deny · ○ back" : ""}
+						Enter send{feedback.trim() ? "" : " (empty = deny)"} · Esc back
+						{pad ? " · ✕ deny · ○ back" : ""}
 					</Text>
 				</Box>
 			) : (
 				<Box marginTop={1}>
 					<Text dimColor>
-						↑/↓ select · Enter confirm · Esc deny · y allow{standing >= 0 ? " · a always" : ""}
-						{inputFull ? ` · Ctrl+A ${expanded ? "collapse" : "show full input"}` : ""}
+						↑↓ select · Enter confirm · Esc deny
+						{inputFull ? ` · Ctrl+A ${expanded ? "collapse" : "full input"}` : ""}
 						{/* The pad's answers, named next to the keyboard's the way the wheel
 						    and the on-screen keyboard name them. The hold is the part that has
 						    to be said out loud: nobody holds a button by accident, so the one

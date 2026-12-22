@@ -436,37 +436,30 @@ describe("StatusLine", () => {
 		unmount();
 	});
 
-	test("a long thought climbs the ladder, on its own clock", () => {
-		// Two numbers, two spans: the parenthesis keeps counting the turn, the
-		// label counts the thinking run inside it.
+	test("a long thought keeps the plain label and the turn clock", () => {
 		const { lastFrame, unmount } = render(
-			withTheme(<StatusLine phase="thinking" modelName="test-model" elapsedMs={60_000} thinkingMs={50_000} />),
+			withTheme(<StatusLine phase="thinking" modelName="test-model" elapsedMs={60_000} />),
 		);
 		const frame = flatFrame(lastFrame() ?? "");
-		expect(frame).toContain("Deep in the groove");
-		expect(frame).not.toContain("Thinking…");
+		expect(frame).toContain("Thinking…");
+		expect(frame).not.toContain("Deep in the groove");
 		expect(frame).toContain("1m 00s");
 		unmount();
 	});
 
-	test("a thought under the first threshold — or without a clock at all — reads the base word", () => {
-		const young = render(
-			withTheme(<StatusLine phase="thinking" modelName="test-model" elapsedMs={2_000} thinkingMs={9_999} />),
-		);
+	test("the thinking phase always reads the base word", () => {
+		const young = render(withTheme(<StatusLine phase="thinking" modelName="test-model" elapsedMs={2_000} />));
 		expect(flatFrame(young.lastFrame() ?? "")).toContain("Thinking…");
 		young.unmount();
-		const missing = render(withTheme(<StatusLine phase="thinking" modelName="test-model" elapsedMs={2_000} />));
-		expect(flatFrame(missing.lastFrame() ?? "")).toContain("Thinking…");
-		missing.unmount();
 	});
 
-	test("the ladder is the thinking label's alone", () => {
+	test("other phases keep their own label", () => {
 		const { lastFrame, unmount } = render(
-			withTheme(<StatusLine phase="tools" modelName="test-model" elapsedMs={60_000} thinkingMs={50_000} />),
+			withTheme(<StatusLine phase="tools" modelName="test-model" elapsedMs={60_000} />),
 		);
 		const frame = flatFrame(lastFrame() ?? "");
 		expect(frame).toContain("Running tools…");
-		expect(frame).not.toContain("Deep in the groove");
+		expect(frame).not.toContain("Thinking…");
 		unmount();
 	});
 
@@ -513,14 +506,14 @@ describe("background shell row", () => {
 
 	test("counts only the running ones, and points at both commands", () => {
 		const row = backgroundShellRow([shell("shell_1", "running"), shell("shell_2", "completed")]);
-		expect(row).toContain("1 background shell running");
-		expect(row).toContain("/ps to view");
-		expect(row).toContain("/stop to close");
+		expect(row).toContain("1 background shell");
+		expect(row).toContain("/ps view");
+		expect(row).toContain("/stop close");
 	});
 
 	test("one shell is singular, two are plural", () => {
 		expect(backgroundShellRow([shell("shell_1", "running"), shell("shell_2", "running")])).toContain(
-			"2 background shells running",
+			"2 background shells",
 		);
 	});
 });
@@ -552,7 +545,7 @@ describe("StatusCard", () => {
 			expect(frame).toContain(text);
 		}
 		expect(frame).toContain("38% used");
-		expect(frame).toContain("Esc to dismiss");
+		expect(frame).toContain("Esc close");
 	});
 
 	test("before anything is measured it says so instead of drawing an empty bar", () => {
@@ -612,11 +605,11 @@ describe("ShortcutOverlay", () => {
 	test("lists the keys and what they do, commands included", () => {
 		const { lastFrame } = render(withTheme(<ShortcutOverlay groups={groups()} columns={100} />));
 		const frame = lastFrame() ?? "";
-		expect(frame).toContain("Keyboard shortcuts");
+		expect(frame).toContain("Shortcuts");
 		expect(frame).toContain("Enter");
 		expect(frame).toContain("send");
 		expect(frame).toContain("/status");
-		expect(frame).toContain("Esc or ? to close");
+		expect(frame).toContain("Esc close");
 	});
 
 	test("a narrow terminal stacks the groups instead of wrapping them", () => {
@@ -658,7 +651,7 @@ describe("PermissionDialog", () => {
 			),
 		);
 		await delay(30);
-		expect(lastFrame()).toContain("Permission required");
+		expect(lastFrame()).toContain("Allow Bash?");
 		expect(lastFrame()).toContain("rm -rf /");
 
 		stdin.write("\r");
@@ -964,7 +957,7 @@ describe("PermissionDialog", () => {
 			),
 		);
 		await delay(30);
-		expect(flatFrame(lastFrame() ?? "")).toContain("Ctrl+A show full input");
+		expect(flatFrame(lastFrame() ?? "")).toContain("Ctrl+A full input");
 		expect(flatFrame(lastFrame() ?? "")).not.toContain("--reporter=dot");
 
 		stdin.write("\x01"); // Ctrl+A

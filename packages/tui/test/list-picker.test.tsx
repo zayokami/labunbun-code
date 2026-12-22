@@ -523,7 +523,7 @@ describe("ListPickerDialog preview panel", () => {
 		expect(p.requests).toEqual([0]);
 		const frame = p.frame();
 		expect(frame).toContain("Session 0");
-		expect(frame).toContain("Esc closes preview");
+		expect(frame).toContain("Esc close preview");
 		// The panel's Esc and the footer's Esc are the same key: while the preview
 		// is open the first press closes it, so the footer must not still promise
 		// that Esc leaves the list.

@@ -27,7 +27,7 @@ export function ShortcutOverlay({
 	return (
 		<Box flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1} marginBottom={1}>
 			<Text color={theme.accent} bold>
-				Keyboard shortcuts
+				Shortcuts
 			</Text>
 			<Box flexDirection="row">
 				{layout.map((column, i) => (
@@ -39,7 +39,7 @@ export function ShortcutOverlay({
 					</Box>
 				))}
 			</Box>
-			<Text dimColor>Esc or ? to close</Text>
+			<Text dimColor>Esc close</Text>
 		</Box>
 	);
 }

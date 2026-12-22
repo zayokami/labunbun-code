@@ -30,7 +30,7 @@ export function CommandWheel({ entries, index, padHints = false }: CommandWheelP
 				Commands
 			</Text>
 			{entries.length === 0 ? (
-				<Text dimColor>Nothing to offer — no commands, no phrases</Text>
+				<Text dimColor>No commands or phrases</Text>
 			) : (
 				<Box flexDirection="column">
 					{rows.map((entry, row) => {

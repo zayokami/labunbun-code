@@ -185,10 +185,13 @@ describe("prompt input", () => {
 		unmount();
 	});
 
-	test("without vim the hint is always the interrupt", async () => {
+	test("without vim the idle legend names send and the lists, not interrupt", async () => {
 		const { lastFrame, unmount } = render(withTheme(<PromptInput onSubmit={() => {}} />));
 		await delay(30);
-		expect(flat(lastFrame())).toContain("Esc interrupt");
+		const frame = flat(lastFrame());
+		expect(frame).toContain("Enter send");
+		expect(frame).toContain("/help");
+		expect(frame).not.toContain("Esc interrupt");
 		unmount();
 	});
 
@@ -220,7 +223,7 @@ describe("prompt input", () => {
 		stdin.write("?");
 		await delay(30);
 		expect(asked).toBe(1);
-		expect(flat(lastFrame())).toContain("Try"); // still the placeholder
+		expect(flat(lastFrame())).toContain("Type a message"); // still the placeholder
 		unmount();
 	});
 
@@ -248,16 +251,16 @@ describe("prompt input", () => {
 
 		stdin.write("r"); // normal mode: redo, and there is nothing to redo
 		await delay(30);
-		expect(flat(lastFrame())).toContain("Try"); // still the placeholder
+		expect(flat(lastFrame())).toContain("Type a message"); // still the placeholder
 
 		rerender(withTheme(<PromptInput onSubmit={() => {}} />));
 		await delay(30);
 		expect(flat(lastFrame())).not.toContain("[NORMAL]");
-		expect(flat(lastFrame())).toContain("Esc interrupt");
+		expect(flat(lastFrame())).toContain("Enter send");
 
 		stdin.write("r");
 		await delay(30);
-		expect(flat(lastFrame())).not.toContain("Try"); // the letter landed
+		expect(flat(lastFrame())).not.toContain("Type a message"); // the letter landed
 		unmount();
 	});
 });
@@ -920,7 +923,7 @@ describe("reverse history search", () => {
 		await delay(30);
 		stdin.write("zzz");
 		await delay(30);
-		expect(flat(lastFrame())).toContain("no match");
+		expect(flat(lastFrame())).toContain("No matches");
 		unmount();
 	});
 

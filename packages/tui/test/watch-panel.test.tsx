@@ -220,7 +220,7 @@ describe("the source ring", () => {
 describe("the panel", () => {
 	test("says the read is a poll snapshot, not a live one", () => {
 		const view = render(<WatchPanel shells={[shell("shell_1")]} />);
-		expect(rows(view).join("\n")).toContain("as of last poll (2s)");
+		expect(rows(view).join("\n")).toContain("Updates every 2s");
 		view.unmount();
 	});
 
@@ -387,7 +387,7 @@ describe("the panel", () => {
 describe("the panel's other stops", () => {
 	test("the note row names the cycle key — it is the one row that is never cut", () => {
 		const view = render(<WatchPanel shells={[shell("shell_1")]} />);
-		expect(view.lastFrame()).toContain("ctrl+v cycles");
+		expect(view.lastFrame()).toContain("Ctrl+V switches");
 		view.unmount();
 	});
 
@@ -696,7 +696,7 @@ describe("the split view at the REPL", () => {
 			// Both panes in one frame, and the prompt is still the prompt: the split
 			// adds columns, it does not take the keyboard.
 			expect(h.frame()).toContain("Conversation");
-			expect(h.frame()).toContain("ctrl+v cycles");
+			expect(h.frame()).toContain("Ctrl+V switches");
 			expect(h.frame()).toContain("VITE v5 ready");
 			await h.write("a draft");
 			expect(h.frame()).toContain("a draft");
@@ -713,7 +713,7 @@ describe("the split view at the REPL", () => {
 			const h = replSetup();
 			await h.write(CTRL_T);
 			expect(h.frame()).toContain("VITE v5 ready");
-			expect(h.frame()).toContain("ctrl+v cycles");
+			expect(h.frame()).toContain("Ctrl+V switches");
 			expect(h.frame()).not.toContain("Conversation");
 			h.finish();
 		});
@@ -742,7 +742,7 @@ describe("the split view at the REPL", () => {
 			// wide shape, not a third screen with its own vocabulary.
 			await h.write("\x1b");
 			expect(h.frame()).not.toContain("Conversation");
-			expect(h.frame()).not.toContain("ctrl+v cycles");
+			expect(h.frame()).not.toContain("Ctrl+V switches");
 			h.finish();
 		});
 	}, 20_000);
@@ -853,7 +853,7 @@ describe("the split view at the REPL", () => {
 			expect(h.frame()).toContain("first");
 			expect(h.frame()).not.toContain("Conversation");
 			// The ordinary layout is what took its place: the band, not a blank.
-			expect(h.frame()).toContain("ctrl+v cycles");
+			expect(h.frame()).toContain("Ctrl+V switches");
 
 			h.store.set((s) => ({ ...s, queued: [] }));
 			await delay(30);
@@ -872,14 +872,14 @@ describe("Ctrl+V at the REPL", () => {
 		// absence cannot pass on a frame that failed to render anything.
 		await h.write(CTRL_V);
 		expect(h.frame()).toContain("a draft");
-		expect(h.frame()).not.toContain("ctrl+v cycles");
+		expect(h.frame()).not.toContain("Ctrl+V switches");
 
 		// One shell, so the automatic stop is its tail; the first press steps to
 		// the listing, the second to the facts, the third wraps back to the tail.
 		await h.write(CTRL_T);
 		expect(h.frame()).toContain("VITE v5 ready");
 		await h.write(CTRL_V);
-		expect(h.frame()).toContain("ctrl+v cycles");
+		expect(h.frame()).toContain("Ctrl+V switches");
 		expect(h.frame()).not.toContain("VITE v5 ready");
 		await h.write(CTRL_V);
 		expect(h.frame()).not.toContain("VITE v5 ready");
@@ -999,7 +999,7 @@ describe("Alt+1..9 at the REPL", () => {
 		expect(h.frame()).toContain("a draft");
 		await h.write(alt(1));
 		expect(h.frame()).toContain("a draft");
-		expect(h.frame()).not.toContain("ctrl+v cycles");
+		expect(h.frame()).not.toContain("Ctrl+V switches");
 		// Alt+digit is not a digit: nothing was inserted either, because a meta
 		// key is not text the prompt takes.
 		expect(h.frame()).not.toContain("a draft1");

@@ -29,7 +29,7 @@ export function TaskStrip({ tasks }: { tasks: UiTask[] }) {
 	const allDone = tasks.length > 0 && completed === tasks.length;
 
 	return (
-		<Box flexDirection="column" marginBottom={1} borderStyle="single" borderColor={theme.toolBorder} paddingX={1}>
+		<Box flexDirection="column" marginBottom={1}>
 			<Text color={allDone ? theme.success : active ? theme.accent : theme.textMuted}>
 				Tasks {completed}/{tasks.length}
 			</Text>

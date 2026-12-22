@@ -20,32 +20,33 @@ import {
 } from "../src/shortcuts.ts";
 
 describe("hintLine", () => {
-	test("drops clauses as the terminal narrows, never wrapping", () => {
+	test("folds to the short legend as the terminal narrows, never wrapping", () => {
 		const wide = hintLine(120, { editor: "none", vimMode: "insert" });
-		const medium = hintLine(70, { editor: "none", vimMode: "insert" });
 		const narrow = hintLine(HINT_SHORT_MIN_COLUMNS - 20, { editor: "none", vimMode: "insert" });
-		expect(wide.length).toBeGreaterThan(medium.length);
-		expect(medium.length).toBeGreaterThan(narrow.length);
+		expect(wide.length).toBeGreaterThan(narrow.length);
 		expect(narrow).toContain("Enter send");
 		expect(narrow).toContain("/help");
+		expect(wide).toContain("? keys");
+		expect(narrow).not.toContain("? keys");
 	});
 
-	test("always says what Escape is about to do", () => {
+	test("names Escape at rest only where vim gives it a mode meaning", () => {
 		expect(hintLine(120, { editor: "vim", vimMode: "normal" })).toContain("Esc interrupt");
 		expect(hintLine(120, { editor: "vim", vimMode: "insert" })).toContain("Esc normal");
 		expect(hintLine(120, { editor: "vim", vimMode: "visual" })).toContain("Esc cancel");
+		expect(hintLine(120, { editor: "none", vimMode: "insert" })).not.toContain("Esc");
+		expect(hintLine(120, { editor: "emacs", vimMode: "insert" })).not.toContain("Esc");
 	});
 
-	// The overlay's Ctrl+R row had the bug first, and the hint is the same lie in
-	// a smaller font: under emacs `C-r` starts an incremental search instead of
-	// history search, so the history clause stays out. The other two editors keep
-	// the clause, because for them the key is history search.
-	test("drops ctrl+r under emacs, where the key is incremental search", () => {
-		for (const columns of [120, HINT_SHORT_MIN_COLUMNS]) {
-			expect(hintLine(columns, { editor: "emacs", vimMode: "insert" })).not.toContain("ctrl+r");
+	// History, newline and search keys live in the `?` overlay; the prompt's
+	// legend keeps only the send key and the two ways to find the rest.
+	test("leaves the secondary keys to the overlay", () => {
+		for (const editor of ["none", "vim", "emacs"] as const) {
+			const legend = hintLine(120, { editor, vimMode: "insert" });
+			expect(legend).not.toContain("ctrl+r");
+			expect(legend).not.toContain("history");
+			expect(legend).not.toContain("Shift+Enter");
 		}
-		expect(hintLine(120, { editor: "none", vimMode: "insert" })).toContain("ctrl+r search");
-		expect(hintLine(120, { editor: "vim", vimMode: "insert" })).toContain("ctrl+r search");
 	});
 
 	// Enter does not send during a run: it queues the buffer, or steers it into

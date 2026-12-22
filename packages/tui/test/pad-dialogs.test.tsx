@@ -380,7 +380,7 @@ describe("PermissionDialog and the pad", () => {
 		view.stdin.write("4");
 		await delay(40);
 		expect(frame()).toContain("Tell the model what to do differently:");
-		expect(frame()).toContain("✕ plain deny · ○ back");
+		expect(frame()).toContain("✕ deny · ○ back");
 
 		await press(pad, padAction("cancel", { button: "circle" }));
 		expect(answers).toEqual([]);
@@ -405,7 +405,7 @@ describe("PermissionDialog and the pad", () => {
 			/>,
 		);
 		const frame = () => (view.lastFrame() ?? "").replace(/\s+/g, " ");
-		expect(frame()).toContain("Permission required");
+		expect(frame()).toContain("Allow Bash?");
 		// Nothing on screen is about a controller nobody has.
 		expect(frame()).not.toContain("pad");
 
@@ -473,7 +473,7 @@ describe("QuestionDialog and the pad", () => {
 		// promise about their keyboard that is not true.
 		const bare = await show(<QuestionDialog questions={[MULTI_QUESTION]} resolve={() => {}} />);
 		const bareFrame = (bare.lastFrame() ?? "").replace(/\s+/g, " ");
-		expect(bareFrame).toContain("Space select");
+		expect(bareFrame).toContain("Space toggle");
 		expect(bareFrame).not.toContain("□");
 		expect(bareFrame).not.toContain("✕");
 		bare.unmount();

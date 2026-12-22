@@ -81,7 +81,7 @@ describe("the background shell row in the REPL", () => {
 		}));
 		await delay(30);
 		const running = view.lastFrame() ?? "";
-		expect(running).toContain("1 background shell running · /ps to view · /stop to close");
+		expect(running).toContain("1 background shell · /ps view · /stop close");
 
 		// The poll publishes the same list with the shell now finished; the row is
 		// what the user reads to know the port is free again.

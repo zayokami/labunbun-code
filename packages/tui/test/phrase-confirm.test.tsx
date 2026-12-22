@@ -56,7 +56,7 @@ describe("the phrase confirmation", () => {
 		expect(frame).toContain("Deny rules");
 		expect(frame).toContain("workspace-write");
 		expect(frame).toContain(PHRASE);
-		expect(frame).toContain("case-sensitive");
+		expect(frame).not.toContain("case-sensitive");
 		expect(frame).toContain("next decision");
 		h.unmount();
 	});
@@ -103,7 +103,7 @@ describe("the phrase confirmation", () => {
 		await h.enter();
 
 		expect(h.answers).toEqual([]);
-		expect(h.frame()).toContain("That is not the phrase");
+		expect(h.frame()).toContain("Doesn't match");
 
 		// Still usable: deleting the field and typing the exact phrase answers.
 		for (let i = 0; i < "i only live once".length; i++) h.type("\x7f");
@@ -130,7 +130,7 @@ describe("the phrase confirmation", () => {
 			await lower.type(wrongCase);
 			await lower.enter();
 			expect(lower.answers).toEqual([]);
-			expect(lower.frame()).toContain("That is not the phrase");
+			expect(lower.frame()).toContain("Doesn't match");
 			lower.unmount();
 
 			const noStop = phrase.slice(0, -1);
@@ -155,7 +155,7 @@ describe("the phrase confirmation", () => {
 		await delay(30);
 		await h.enter();
 		expect(h.answers).toEqual([]);
-		expect(h.frame()).toContain("That is not the phrase");
+		expect(h.frame()).toContain("Doesn't match");
 		h.unmount();
 	});
 

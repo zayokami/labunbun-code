@@ -15,8 +15,6 @@ export interface ShortcutGroup {
 	rows: Array<[keys: string, what: string]>;
 }
 
-/** Above this the hint can afford the full clause list. */
-export const HINT_FULL_MIN_COLUMNS = 90;
 /** Below this only what a first-time user needs survives. */
 export const HINT_SHORT_MIN_COLUMNS = 60;
 /** Above this the `?` overlay lays its groups out in two columns. */
@@ -40,9 +38,9 @@ export function escapeHint(editor: EditorKind, vimMode: VimMode): string {
 }
 
 /**
- * The prompt's key hint, folded to what fits. Three tiers rather than wrapping:
+ * The prompt's key hint, folded to what fits: one row, never wrapping, because
  * a hint that spills onto a second line pushes the prompt up and down as the
- * user resizes, and the terminal is the one place it cannot be reflowed later.
+ * user resizes. The rest of the key list lives in the `?` overlay.
  *
  * While a turn is running the key meanings change, so the legend does too:
  * Enter no longer sends a new turn, it queues the buffer (or steers it into the
@@ -66,17 +64,13 @@ export function hintLine(
 		if (columns >= HINT_SHORT_MIN_COLUMNS) return `${enter}${tab} · ${esc}`;
 		return `${enter} · ${esc}`;
 	}
-	// Under emacs `C-r` starts an incremental search backward, not history
-	// search — the overlay's Ctrl+R row names the search the key starts, and the
-	// hint must not claim the history clause in the smaller font. The other two
-	// editors keep the clause: with no editor the host owns the key, and with vim
-	// it is search in insert mode (redo lives in the overlay's Vim group).
-	const search = opts.editor === "emacs" ? "" : " · ctrl+r search";
-	if (columns >= HINT_FULL_MIN_COLUMNS) {
-		return `Enter send · Shift+Enter newline · ↑↓ history${search} · ${esc} · /help`;
-	}
-	if (columns >= HINT_SHORT_MIN_COLUMNS) return `Enter send · ↑↓ history${search} · ${esc} · /help`;
-	return `Enter send · ${esc} · /help`;
+	// The rest of the key list lives in the `?` overlay; the prompt's legend
+	// keeps only what sends the buffer and where the two lists are. Escape is
+	// named here only when vim gives it a mode meaning — at rest the other
+	// editors have nothing for it to interrupt.
+	const escClause = opts.editor === "vim" ? ` · ${esc}` : "";
+	if (columns >= HINT_SHORT_MIN_COLUMNS) return `Enter send${escClause} · ? keys · /help`;
+	return `Enter send${escClause} · /help`;
 }
 
 /**

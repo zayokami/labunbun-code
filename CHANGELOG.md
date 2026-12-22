@@ -32,6 +32,18 @@ commands, and SHA-256 checksums.
   unbounded automatic pong response memory-exhaustion advisory). `bun audit`
   reports no vulnerabilities.
 
+- **The interface is flatter and quieter.** The first screen is the bun mascot
+  beside three plain lines — name and version, model, workspace — with no
+  border, slogan or tips column; the mascot drops on narrow or short terminals.
+  The prompt placeholder is `Type a message, or / for commands`,
+  and the legend under it keeps only `Enter send · ? keys · /help` (or the
+  mid-run `Enter steer · Tab queue · Esc interrupt`). The thinking word ladder
+  and done-verb flavor are gone: `Thinking…` and `Done in 12s`. Dialog titles
+  ask one question (`Allow Bash?`, `Review plan`), option wording and footers
+  are shorter, and the picker preview is no longer a box inside a box. The
+  task strip loses its border, overlays say `Esc close`, and the watch note is
+  `Updates every 2s · Ctrl+V switches`. See `docs/dev/ui-design.md`.
+
 ## 0.1.0.5 (Alpha) — 2026-11-16
 
 A drop-in replacement for 0.1.0.3, and the largest release so far. The prompt

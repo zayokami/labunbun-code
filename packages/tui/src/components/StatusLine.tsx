@@ -3,7 +3,7 @@ import { batteryFull, type PadBattery, type PadServiceStatus, padBatteryLow } fr
 import { Text } from "ink";
 import { useEffect, useState } from "react";
 import { formatElapsed } from "../elapsed.ts";
-import { thinkingWord } from "../flavor.ts";
+import { THINKING_LABEL } from "../flavor.ts";
 import { contextPercentUsed, formatTokens } from "../format.ts";
 import { useTheme } from "../theme.ts";
 import type { PendingTool, StatusPhase, UiBackgroundShell, UiRetry } from "../ui-state.ts";
@@ -71,9 +71,7 @@ function BatterySegment({ pad }: { pad: PadServiceStatus | undefined }) {
 
 const PHASE_LABEL: Record<StatusPhase, string> = {
 	idle: "",
-	// The base rung of the word ladder — flavor.ts owns the wording, and the
-	// thinking label itself goes through `thinkingWord` so the row can climb.
-	thinking: thinkingWord(0),
+	thinking: THINKING_LABEL,
 	responding: "Responding…",
 	tools: "Running tools…",
 };
@@ -106,7 +104,7 @@ export function toolSummary(tools: PendingTool[]): string {
 export function backgroundShellRow(shells: UiBackgroundShell[]): string | null {
 	const running = shells.filter((shell) => shell.status === "running").length;
 	if (running === 0) return null;
-	return `${running} background shell${running === 1 ? "" : "s"} running · /ps to view · /stop to close`;
+	return `${running} background shell${running === 1 ? "" : "s"} · /ps view · /stop close`;
 }
 
 export function StatusLine({
@@ -120,7 +118,6 @@ export function StatusLine({
 	activitySince,
 	activityCancellable,
 	retry,
-	thinkingMs,
 	pad,
 }: {
 	phase: StatusPhase;
@@ -162,13 +159,6 @@ export function StatusLine({
 	 * really a scheduled retry reads as one instead of as a hang.
 	 */
 	retry?: UiRetry;
-	/**
-	 * How long the current thinking span has run, for the word ladder. Only the
-	 * thinking label climbs it, and only while no `activity` holds the label —
-	 * a compaction is not a thought, however long it takes. Absent means the
-	 * span just started: the base word.
-	 */
-	thinkingMs?: number;
 	/** The controller's status, when there is a controller. */
 	pad?: PadServiceStatus;
 }) {
@@ -255,10 +245,9 @@ export function StatusLine({
 	// for Esc. Once the wait is up the attempt word stays until the stream
 	// actually resumes, because "retrying" is still true then.
 	const retryRemaining = retry === undefined ? 0 : Math.max(0, Math.ceil((retry.untilMs - Date.now()) / 1000));
-	// The thinking label climbs the word ladder; every other phase has one word.
 	const label = retry
 		? `retrying attempt ${retry.attempt}${retryRemaining > 0 ? ` · ${retryRemaining}s` : ""}`
-		: (activityLabel ?? (phase === "thinking" ? thinkingWord(thinkingMs ?? 0) : PHASE_LABEL[phase]));
+		: (activityLabel ?? PHASE_LABEL[phase]);
 	return (
 		<Text color={theme.accent}>
 			{FRAMES[frame]} {label}{" "}

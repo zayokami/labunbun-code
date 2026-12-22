@@ -39,10 +39,9 @@ export function PhraseConfirmDialog({
 			resolve(true);
 			return;
 		}
-		// The dialog stays up. The sentence names the one thing that is most
-		// likely wrong — the capitalisation — because the phrase is displayed and
-		// "wrong" alone would send the user hunting for a typo they cannot see.
-		setError(`That is not the phrase. Type it exactly, capitalisation included: ${phrase}`);
+		// The dialog stays up. The phrase is displayed above the field; the error
+		// only has to say the typed text did not match it.
+		setError("Doesn't match. Type it exactly.");
 	};
 
 	usePadAction(pad, (action) => {
@@ -109,7 +108,7 @@ export function PhraseConfirmDialog({
 				))}
 			</Box>
 			<Text color={theme.textMuted}>
-				Sandbox: <Text color={theme.accent}>{sandbox}</Text> — the sandbox is now the only automatic containment.
+				Sandbox: <Text color={theme.accent}>{sandbox}</Text>
 			</Text>
 			{note ? <Text color={theme.textMuted}>{note}</Text> : null}
 			<Box flexDirection="column" marginTop={1}>
@@ -119,7 +118,6 @@ export function PhraseConfirmDialog({
 						{phrase}
 					</Text>
 				</Text>
-				<Text dimColor>The phrase is case-sensitive.</Text>
 			</Box>
 			{/* The same marker and block caret the prompt draws, for the same
 			    reason: a field without a cursor looks like a label. The phrase is

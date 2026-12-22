@@ -126,7 +126,7 @@ async function press(pad: FakePad, action: PadAction): Promise<void> {
 }
 
 /** The permission dialog, on screen. The text a press has to find there. */
-const permissionDialog = (h: ReturnType<typeof setup>) => h.frame().includes("Permission required");
+const permissionDialog = (h: ReturnType<typeof setup>) => h.frame().includes("Allow Bash?");
 
 /**
  * Put a permission dialog up, and wait until it is really answering.
@@ -699,7 +699,7 @@ describe("hints wait for a controller", () => {
 		expect(h.frame()).not.toContain("✕ confirm");
 		// The plan dialog is still on screen, so the legend going is the only
 		// change — the dialogs themselves were never the pad's to keep.
-		expect(h.frame()).toContain("Plan for your approval");
+		expect(h.frame()).toContain("Review plan");
 
 		h.unmount();
 	}, 20_000);

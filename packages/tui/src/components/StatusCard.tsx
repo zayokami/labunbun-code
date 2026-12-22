@@ -75,7 +75,7 @@ export function StatusCard({ data }: { data: StatusCardData }) {
 				)}
 			</Box>
 			<Box marginTop={1}>
-				<Text dimColor>Esc to dismiss</Text>
+				<Text dimColor>Esc close</Text>
 			</Box>
 		</Box>
 	);
