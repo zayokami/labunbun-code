@@ -17,15 +17,18 @@
  * and mtime of each resolved program under it so an upgraded toolchain is
  * copied again instead of running stale binaries.
  *
- * Only the execution surface is copied. What fails inside the container on its
- * own terms — the msys shell family, which needs BaseNamedObjects — still fails
- * on the staged copy exactly as it does on the original; staging changes where
- * the files are, never what the container lets a process do.
+ * A fresh copy is also patched in place before it is published: relocatable PE
+ * images gain DYNAMIC_BASE so parent and forked child share image bases under
+ * the container's mandatory ASLR, and a known msys-2.0.dll build gets the
+ * container compatibility fixes in msys-runtime.ts. The source installation is
+ * never modified. The stage manifest version is bumped whenever the patch set
+ * changes, so an older unpatched cache is rebuilt instead of reused.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { grantAllApplicationPackagesReadExecute } from "./appcontainer.ts";
+import { patchStagedToolchain } from "./msys-runtime.ts";
 import { isFileSync, type ToolchainRewrite } from "./toolchain-roots.ts";
 
 /** Written at the top of every staged root; its absence makes the copy stale. */
@@ -39,7 +42,7 @@ interface StageAnchor {
 }
 
 interface StageManifest {
-	version: 1;
+	version: 2;
 	source: string;
 	anchors: StageAnchor[];
 }
@@ -103,7 +106,7 @@ function anchorsFor(root: string, programs: readonly string[]): StageAnchor[] {
 function readManifest(dest: string): StageManifest | null {
 	try {
 		const parsed = JSON.parse(readFileSync(join(dest, STAGE_MANIFEST_NAME), "utf8")) as Partial<StageManifest>;
-		if (parsed.version !== 1 || typeof parsed.source !== "string" || !Array.isArray(parsed.anchors)) return null;
+		if (parsed.version !== 2 || typeof parsed.source !== "string" || !Array.isArray(parsed.anchors)) return null;
 		const anchors: StageAnchor[] = [];
 		for (const anchor of parsed.anchors) {
 			if (typeof anchor?.path !== "string" || typeof anchor.size !== "number" || typeof anchor.mtimeMs !== "number") {
@@ -111,7 +114,7 @@ function readManifest(dest: string): StageManifest | null {
 			}
 			anchors.push({ path: anchor.path, size: anchor.size, mtimeMs: anchor.mtimeMs });
 		}
-		return { version: 1, source: parsed.source, anchors };
+		return { version: 2, source: parsed.source, anchors };
 	} catch {
 		return null;
 	}
@@ -121,18 +124,16 @@ function isFreshCopy(dest: string, root: string, anchors: readonly StageAnchor[]
 	const manifest = readManifest(dest);
 	if (manifest === null) return false;
 	if (manifest.source.toLowerCase() !== root.toLowerCase()) return false;
-	if (manifest.anchors.length !== anchors.length) return false;
-	for (let index = 0; index < anchors.length; index += 1) {
-		const expected = anchors[index] as StageAnchor;
-		const recorded = manifest.anchors[index];
-		if (recorded === undefined) return false;
-		if (
-			recorded.path.toLowerCase() !== expected.path.toLowerCase() ||
-			recorded.size !== expected.size ||
-			recorded.mtimeMs !== expected.mtimeMs
-		) {
-			return false;
-		}
+	// Callers stage the same root for different shells, so the anchor set can
+	// be a subset of what an earlier caller recorded. Compare by path and
+	// require every requested anchor to match, rather than by position, so an
+	// extra anchor from another shell does not force a fresh copy each probe.
+	const recorded = new Map<string, StageAnchor>();
+	for (const anchor of manifest.anchors) recorded.set(anchor.path.toLowerCase(), anchor);
+	for (const expected of anchors) {
+		const entry = recorded.get(expected.path.toLowerCase());
+		if (entry === undefined) return false;
+		if (entry.size !== expected.size || entry.mtimeMs !== expected.mtimeMs) return false;
 		const stagedProgram = join(dest, expected.path);
 		if (!isFileSync(stagedProgram)) return false;
 		try {
@@ -172,7 +173,8 @@ export function stageToolchainRoot(
 	const tmp = `${dest}.tmp-${process.pid}-${randomBytes(4).toString("hex")}`;
 	try {
 		cpSync(root, tmp, { recursive: true, verbatimSymlinks: true });
-		const manifest: StageManifest = { version: 1, source: root, anchors };
+		patchStagedToolchain(tmp);
+		const manifest: StageManifest = { version: 2, source: root, anchors };
 		writeFileSync(join(tmp, STAGE_MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 		rmSync(dest, { recursive: true, force: true });
 		renameSync(tmp, dest);

@@ -57,6 +57,15 @@ describe("the probe script", () => {
 			'[Console]::WriteLine("LBB-PROBE-SHELL"); [Console]::WriteLine("LBB-PROBE-DONE")',
 		);
 	});
+
+	test("bash's script single-quotes Windows program paths so backslashes survive", () => {
+		// The whole script is wrapped in double quotes by the Windows command
+		// line; inner double quotes would terminate it early, and bash would eat
+		// the backslashes of an unquoted Windows path.
+		expect(probeCommandLine(["C:\\Tools\\git.exe"], "bash")).toBe(
+			"echo LBB-PROBE-SHELL && 'C:\\Tools\\git.exe' --version && echo LBB-PROBE-OK-0 && echo LBB-PROBE-DONE",
+		);
+	});
 });
 
 describe("reading the one probe run", () => {
@@ -79,7 +88,7 @@ describe("reading the one probe run", () => {
 			expect(verdict.ok).toBe(false);
 			if (verdict.ok) return;
 			expect(verdict.reason).toContain("0xC0000142");
-			expect(verdict.reason).toContain("BaseNamedObjects");
+			expect(verdict.reason).toContain("STATUS_DLL_INIT_FAILED");
 			// The reason carries the way out, or it is a dead end for the reader.
 			expect(verdict.reason).toContain("LBB_SHELL_PATH");
 		}
@@ -91,15 +100,15 @@ describe("reading the one probe run", () => {
 		if (verdict.ok) return;
 		expect(verdict.reason).toContain("0xC0000135");
 		expect(verdict.reason).toContain("STATUS_DLL_NOT_FOUND");
-		expect(verdict.reason).not.toContain("BaseNamedObjects");
+		expect(verdict.reason).not.toContain("STATUS_DLL_INIT_FAILED");
 	});
 
 	test("a program that died at process start blames the program, not the shell that ran it", () => {
 		// `cmd` propagates the child's exit code, so 0xC0000142 can arrive with
-		// the shell marker already printed — a msys-based `git.exe` under a
-		// granted root dies exactly this way. Reading the code before the
-		// markers would tell a cmd-shell user their shell died at startup and
-		// send them to `LBB_BASH_PATH`, which changes nothing they have.
+		// the shell marker already printed — a program whose runtime dies at
+		// process start ends this way. Reading the code before the markers
+		// would tell a cmd-shell user their shell died at startup and send them
+		// to `LBB_BASH_PATH`, which changes nothing they have.
 		const verdict = classifyProbeRun({ exitCode: 0xc0000142, stdout: "LBB-PROBE-SHELL\n", stderr: "" }, programs);
 		expect(verdict.ok).toBe(false);
 		if (verdict.ok) return;
@@ -203,14 +212,14 @@ describeWindows("the probe against this machine", () => {
 		expect(calls[0].timeoutMs).toBeGreaterThan(0);
 	});
 
-	test("a fake run that died of BaseNamedObjects declines with that reason, and nothing else", () => {
+	test("a fake run that died at startup declines with that reason, and nothing else", () => {
 		const declined = probeAppContainerSelection(
 			cmdShell,
 			toolchainFree,
 			seam({ exitCode: 0xc0000142, stdout: "", stderr: "" }, []),
 		);
 		expect(declined.available).toBe(false);
-		expect(declined.reason).toContain("BaseNamedObjects");
+		expect(declined.reason).toContain("STATUS_DLL_INIT_FAILED");
 		// A decline carries no roots: they are the grant a selection promised,
 		// and there is no selection.
 		expect(declined.executableRoots).toEqual([]);
@@ -234,22 +243,27 @@ describeWindows("the probe against this machine", () => {
 		"D:\\Program Files\\Git\\usr\\bin\\bash.exe",
 	].find((candidate) => existsSync(candidate));
 
-	test.skipIf(gitBash === undefined)("the machine's own msys shell declines, with a reason a reader can act on", () => {
-		// No fake here either. Two measured ending shapes, and the row accepts
-		// both because both are honest: where the toolchain root cannot be
-		// reached (a `D:\Program Files` ACL the user cannot rewrite), the grant
-		// itself fails and the spawn never happens; where the root is reachable
-		// (the system drive's own program directory), the spawn happens and the
-		// msys runtime dies on BaseNamedObjects. Which one this machine gives
-		// is the machine's answer, not the test's.
-		const result = probeAppContainerSelection(
-			{ command: gitBash as string, args: (cmd) => ["-lc", cmd] },
-			toolchainFree,
-		);
-		expect(result.available).toBe(false);
-		expect(result.reason ?? "").toMatch(/SetNamedSecurityInfoW|BaseNamedObjects/);
-		expect(result.executableRoots).toEqual([]);
-	});
+	test.skipIf(gitBash === undefined)(
+		"the machine's own msys shell is staged with its container patches and selected",
+		() => {
+			// The msys runtime is always staged: the copy carries the PE
+			// dynamic-base bit, the default-DACL and LOCAL-pipe patches, and the
+			// CreateProcessW mitigation hook. The probe must then get through the
+			// shell and the toolchain check in a real container spawn.
+			const result = probeAppContainerSelection(
+				{ command: gitBash as string, args: (cmd) => ["-lc", cmd] },
+				toolchainFree,
+			);
+			expect(result.available, result.reason).toBe(true);
+			const expectedRoot = (gitBash as string).replace(/[\\/](?:usr[\\/])?bin[\\/]bash\.exe$/i, "");
+			const rewrite = result.toolchainRewrites.find((entry) => entry.from.toLowerCase() === expectedRoot.toLowerCase());
+			expect(rewrite).toBeDefined();
+			if (rewrite === undefined) return;
+			expect(result.executableRoots).toContain(rewrite.to);
+			expect(existsSync(join(rewrite.to, "usr", "bin", "msys-2.0.dll"))).toBe(true);
+		},
+		120_000,
+	);
 
 	test("the default executor's answer and the runtime's are one answer, probe included", () => {
 		// The production shape: a bare `ChildProcessExecOperations` resolves
@@ -269,5 +283,5 @@ describeWindows("the probe against this machine", () => {
 			// Declined: the reason is the probe's own, not a placeholder.
 			expect(ops.appContainerReason ?? "").not.toBe("");
 		}
-	});
+	}, 120_000);
 });

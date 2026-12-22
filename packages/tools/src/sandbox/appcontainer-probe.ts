@@ -7,10 +7,9 @@
  * outside the container whatever the container's own token could do with it,
  * so path arithmetic proves nothing; and the profile, the ACLs and the spawn
  * machinery can all succeed while the shell itself dies at process start —
- * measured: the msys family dies with `0xC0000142` (its runtime needs
- * `BaseNamedObjects`, which the container denies and no grant restores). The
- * one question — "would this session's commands run confined on this
- * machine?" — is answered the way production answers it: grant what
+ * which is why the staged msys runtime is patched for the container before it
+ * is probed. The one question — "would this session's commands run confined on
+ * this machine?" — is answered the way production answers it: grant what
  * production grants (the workspace and the toolchain roots), then run the
  * session's shell, one real spawn, and classify what came back.
  *
@@ -21,7 +20,7 @@
  * every run — nothing accumulates.
  */
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ShellKind, shellKindOf } from "../shell-kind.ts";
@@ -43,7 +42,7 @@ import {
 	resolveToolchainPrograms,
 	type ToolchainRewrite,
 } from "./toolchain-roots.ts";
-import { stageToolchainRoot } from "./toolchain-stage.ts";
+import { STAGE_MANIFEST_NAME, stageToolchainRoot } from "./toolchain-stage.ts";
 
 /** What the probe needs from a shell: how to name it, how to make it run one command. */
 export interface ProbeShell {
@@ -106,7 +105,14 @@ export function probeCommandLine(programs: readonly string[], kind: ShellKind = 
 	}
 	const steps = [`echo ${SHELL_MARKER}`];
 	programs.forEach((program, index) => {
-		steps.push(`"${program}" --version`);
+		if (kind === "bash") {
+			// Single quotes keep Windows backslashes literal; the outer Windows
+			// command line wraps the whole script in double quotes, so inner
+			// double quotes would terminate it early.
+			steps.push(`'${program.replace(/'/g, "'\\''")}' --version`);
+		} else {
+			steps.push(`"${program}" --version`);
+		}
 		steps.push(`echo ${okMarker(index)}`);
 	});
 	steps.push(`echo ${DONE_MARKER}`);
@@ -141,16 +147,13 @@ export function classifyProbeRun(run: ProbeRun, programs: readonly string[]): Pr
 		// index — and so does the exit code beside it. `cmd` propagates its
 		// child's code, so the same 0xC0000142 that means "the shell died at
 		// startup" when no marker was printed means "this program's own
-		// runtime died at process start" when one was (measured: a msys-based
-		// program under a granted root dies exactly this way). Programs can
-		// also fail on a dependency the grant does not cover, which is why
-		// every one of them runs for real.
+		// runtime died at process start" when one was. Programs can also fail
+		// on a dependency the grant does not cover, which is why every one of
+		// them runs for real.
 		for (let index = 0; index < programs.length; index += 1) {
 			if (!output.includes(okMarker(index))) {
 				const startupDeath =
-					unsigned === 0xc0000142
-						? " — its own runtime died at process start inside the container (0xC0000142), the same wall the msys family hits"
-						: "";
+					unsigned === 0xc0000142 ? " — its own runtime died at process start inside the container (0xC0000142)" : "";
 				const detail = output.length > 0 ? `: ${output.slice(-300)}` : "";
 				return {
 					ok: false,
@@ -166,7 +169,8 @@ export function classifyProbeRun(run: ProbeRun, programs: readonly string[]): Pr
 			ok: false,
 			reason:
 				"the session's shell dies inside the container at startup (0xC0000142, STATUS_DLL_INIT_FAILED): " +
-				"the msys-based shells need BaseNamedObjects, which the container denies and no grant restores. " +
+				"its runtime could not initialize inside the container (for an msys/Git Bash shell, the staged runtime " +
+				"must carry the container compatibility patches). " +
 				"Point the session's shell at one the container can run — LBB_SHELL_PATH to cmd.exe under System32 — " +
 				"and the container is selected; until then the session's commands run outside it",
 		};
@@ -252,6 +256,29 @@ export function probeAppContainerSelection(
 	let profile: ReturnType<typeof acquireWorkspaceGrant>["profile"];
 	const rewrites: ToolchainRewrite[] = [];
 	const stagingPrograms = resolveToolchainPrograms(shell.command, env);
+	// MSYS/Cygwin runtimes need container compatibility patches (their fork and
+	// spawn assume fixed image bases and object DACLs a restricted token cannot
+	// use). Those patches apply to the staged copy, so any root that carries an
+	// msys-2.0.dll is staged even when its ACL could be granted in place.
+	const msysRoots = roots.filter(
+		(root) => existsSync(join(root, "usr", "bin", "msys-2.0.dll")) && !existsSync(join(root, STAGE_MANIFEST_NAME)),
+	);
+	for (const root of msysRoots) {
+		const staged = stageToolchainRoot(root, stagingPrograms, { env });
+		if (staged.staged === undefined) {
+			return {
+				available: false,
+				reason: `staging the MSYS runtime in ${root} failed: ${staged.error ?? "unknown error"}`,
+				executableRoots: [],
+				toolchainRewrites: [],
+			};
+		}
+		const copy = staged.staged;
+		if (copy.toLowerCase() !== root.toLowerCase()) {
+			roots = roots.map((candidate) => (candidate === root ? copy : candidate));
+			rewrites.push({ from: root, to: copy });
+		}
+	}
 	for (let attempt = 0; ; attempt += 1) {
 		const grant = acquireWorkspaceGrant(workspace, true, [], roots);
 		if (grant.error === undefined && grant.profile !== undefined) {

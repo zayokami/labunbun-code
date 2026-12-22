@@ -2685,8 +2685,14 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 					repoMapText = (await repoMap.promptSection())?.text;
 					sessionRef?.setSystemPrompt(buildPrompt(memoryText));
 				},
-				sandboxBackend: ops.sandboxBackend,
-				appContainerReason: ops.appContainerReason,
+				// Read on demand: the Windows selection probe runs on first read, and
+				// startup paths that never inspect the backend should not pay for it.
+				get sandboxBackend() {
+					return ops.sandboxBackend;
+				},
+				get appContainerReason() {
+					return ops.appContainerReason;
+				},
 				spawnConfine,
 				home,
 				costTracker,

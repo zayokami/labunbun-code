@@ -1328,7 +1328,14 @@ export function defaultOperations(exec: ChildProcessExecOperations = new ChildPr
 		networkEnvFor: (policy) => exec.networkEnvFor(policy),
 		networkPortsFor: (policy) => exec.networkPortsFor(policy),
 		networkBridgeFor: (policy) => exec.networkBridgeFor(policy),
-		sandboxBackend: exec.sandboxBackend,
-		appContainerReason: exec.appContainerReason,
+		// Forwarded as getters so constructing the default bundle stays lazy:
+		// reading either one is what triggers the Windows selection probe, and
+		// callers that never inspect the backend should not pay for it.
+		get sandboxBackend() {
+			return exec.sandboxBackend;
+		},
+		get appContainerReason() {
+			return exec.appContainerReason;
+		},
 	};
 }

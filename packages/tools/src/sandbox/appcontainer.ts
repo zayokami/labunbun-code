@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { killProcessTreeSync } from "../process-tree.ts";
+import { prepareMsysForSpawn } from "./msys-runtime.ts";
 
 /** `S-1-15-2-…`, 40 bytes on x64 — the shape the kernel checks per file access. */
 export interface AppContainerProfile {
@@ -465,6 +466,8 @@ const PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002;
 const PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY = 0x0002000e;
 /** WinBase.h PROCESS_CREATION_CHILD_PROCESS_OVERRIDE — the value this launch policy takes. */
 const PROCESS_CREATION_CHILD_PROCESS_OVERRIDE = 0x02;
+const PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY = 0x00020007;
+const HIGH_ENTROPY_OFF = 0x00200000n;
 /**
  * The poll slice both runners wait on: short enough that an abort's latency
  * stays imperceptible, long enough that a fast command does not spin the loop.
@@ -1390,13 +1393,23 @@ function spawnConfinedRaw(
 	const { caps, attrs } = buildSecurityCapabilities(sidAddr, spawnRids, spawnCapabilities);
 	void attrs;
 
+	// MSYS/Cygwin runtimes expect their shared object directories to exist under
+	// BaseNamedObjects and the session directory; the container cannot create
+	// those itself, so the host creates them (and holds their handles) before
+	// any child that may be an msys binary starts. An msys *command* also gets
+	// HighEntropy ASLR turned off for its own stack: its fixed arenas live
+	// inside the high-entropy stack range.
+	const msysCommand = prepareMsysForSpawn(commandLine, options.env, sandboxCapabilitySid());
+	const mitigationPolicy = msysCommand ? new BigUint64Array([HIGH_ENTROPY_OFF]) : null;
+
 	const sizeOut = new BigUint64Array(1);
 	// Three attributes: the container capabilities; a handle list that lets
 	// exactly the std handles through (a plain `bInheritHandles: TRUE`
 	// without the list hands the sandbox every inheritable handle this
 	// process holds); and the child-process policy that lets the confined
-	// child spawn programs of its own at all.
-	const attrCount = 3;
+	// child spawn programs of its own at all. msys commands add a fourth
+	// mitigation-policy attribute.
+	const attrCount = msysCommand ? 4 : 3;
 	lib.symbols.InitializeProcThreadAttributeList(null, attrCount, 0, sizeOut);
 	const attrList = new Uint8Array(Number(sizeOut[0]));
 	if (lib.symbols.InitializeProcThreadAttributeList(ptr(attrList), attrCount, 0, sizeOut) === 0) {
@@ -1420,6 +1433,23 @@ function spawnConfinedRaw(
 
 	// The kernel reads lpValue at creation time, so the buffer stays a local
 	// until CreateProcessW returns, like `caps` above.
+	if (msysCommand && mitigationPolicy !== null) {
+		if (
+			lib.symbols.UpdateProcThreadAttribute(
+				attrAddr,
+				0,
+				PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+				ptr(mitigationPolicy),
+				mitigationPolicy.byteLength,
+				null,
+				null,
+			) === 0
+		) {
+			lib.symbols.DeleteProcThreadAttributeList(attrAddr);
+			return { error: `UpdateProcThreadAttribute(mitigation) failed (${lib.symbols.GetLastError()})` };
+		}
+	}
+
 	const childProcessPolicy = new Uint32Array([PROCESS_CREATION_CHILD_PROCESS_OVERRIDE]);
 	if (
 		lib.symbols.UpdateProcThreadAttribute(
@@ -1523,6 +1553,9 @@ function spawnConfinedRaw(
 		ptr(siex),
 		pi,
 	);
+	// The kernel reads lpValue at creation time, so the buffer stays a local
+	// until CreateProcessW returns.
+	void mitigationPolicy;
 	// The parent's copies of the write ends must close or the read loops below
 	// would wait for a writer that is already gone. The read end of the child's
 	// stdin closes here too — this one close covers both outcomes below — because
