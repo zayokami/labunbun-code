@@ -25,7 +25,7 @@ import { createPhraseConfirmSlot } from "./phrase-confirm-slot.ts";
 import { createPlanReviewSlot } from "./plan-review-slot.ts";
 import { createQuestionSlot } from "./question-slot.ts";
 import { createStore, type Store, useStore } from "./store.ts";
-import { enterRawModeEarly } from "./terminal-input.ts";
+import { enterRawModeEarly, normalizeKeypadInput } from "./terminal-input.ts";
 import { createTextPromptSlot } from "./text-prompt-slot.ts";
 import { DARK_THEME, DEFAULT_THEME, LIGHT_THEME, type Theme, ThemeContext } from "./theme.ts";
 import {
@@ -537,6 +537,7 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 	// The query goes out from Ink's constructor, before raw mode is on. A terminal
 	// that answers at once (iTerm2) would have the answer echoed as `^[[?0u`.
 	enterRawModeEarly(process.stdin);
+	const keypadInput = normalizeKeypadInput(process.stdin);
 	const instance = render(
 		<ThemedTree store={store}>
 			<REPL
@@ -560,6 +561,7 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 			/>
 		</ThemedTree>,
 		{
+			stdin: keypadInput,
 			exitOnCtrlC: false,
 			kittyKeyboard: { mode: "auto" },
 			// Only the lines that changed are rewritten, instead of erasing the

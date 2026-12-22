@@ -413,6 +413,9 @@ describe("slash command suggestions", () => {
 		["division slash", "∕"],
 		["fraction slash", "⁄"],
 		["big solidus", "⧸"],
+		["middle dot", "·"],
+		["katakana middle dot", "・"],
+		["Chinese full stop", "。"],
 	])("a slash lookalike from a Chinese IME (%s) still opens the command list", async (_label, lookalike) => {
 		// A Chinese input method translates the `/` key before the terminal sees
 		// it: U+FF0F under full-width punctuation, U+3001 under Microsoft Pinyin.
@@ -426,7 +429,22 @@ describe("slash command suggestions", () => {
 		await delay(30);
 		const frame = flat(lastFrame());
 		expect(frame).toContain("/think");
-		expect(frame).not.toContain(lookalike);
+		expect(frame).toContain("> /");
+		expect(frame).not.toContain(`> ${lookalike}`);
+		unmount();
+	});
+
+	test("a lookalike committed in one chunk with following keys still opens the command list", async () => {
+		const { stdin, lastFrame, unmount } = render(
+			withTheme(<PromptInput onSubmit={() => {}} commandSuggestions={COMMANDS} />),
+		);
+		await delay(30);
+		stdin.write("、the");
+		await delay(30);
+		const frame = flat(lastFrame());
+		expect(frame).toContain("/theme");
+		expect(frame).not.toContain("/think");
+		expect(frame).not.toContain("、");
 		unmount();
 	});
 

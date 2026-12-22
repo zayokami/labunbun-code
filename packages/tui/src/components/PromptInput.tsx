@@ -5,6 +5,7 @@ import { resolveEditingMode } from "../editing-mode.ts";
 import { rankItems } from "../filter-rank.ts";
 import { type HistorySearchState, historyMatches, searchSelection, searchSelectionIndex } from "../history-search.ts";
 import { useTextInput } from "../hooks/useTextInput.ts";
+import { inputTrace } from "../input-trace.ts";
 import { type OskCursor, oskKeyAt, oskMove, oskPage, oskTurn, oskType } from "../osk.ts";
 import { type PadPromptRef, usePadAction } from "../pad.ts";
 import { expandPasteTokens, makePasteToken, normalizePaste, shouldPlaceholderize } from "../paste.ts";
@@ -24,11 +25,25 @@ const SUGGESTION_ROWS = 8;
  * U+FF0F under full-width punctuation, U+3001 under Microsoft Pinyin. Neither
  * matches the command prefix, so `/` reads as dead and no list opens.
  */
-const IME_SLASH_LOOKALIKES = new Set(["／", "、", "∕", "⁄", "⧸"]);
+const IME_SLASH_LOOKALIKES = new Set(["／", "、", "∕", "⁄", "⧸", "·", "・", "･"]);
 
-/** Whether a key is the command-door slash or a punctuation lookalike an IME emits for it. */
+/**
+ * The slash key as the input method delivered it: a slash, a known lookalike,
+ * or any non-ASCII punctuation/symbol an IME translated the key into. Returns
+ * null when the input is not a slash key at all.
+ */
+function slashLookalike(input: string): string | null {
+	const first = Array.from(input)[0];
+	if (first === undefined) return null;
+	if (IME_SLASH_LOOKALIKES.has(first) || first.normalize("NFKC") === "/") return first;
+	const cp = first.codePointAt(0) ?? 0;
+	if (cp > 0x7f && /^\p{P}$/u.test(first)) return first;
+	return null;
+}
+
+/** Whether one key is the command-door slash or a punctuation lookalike for it. */
 function isImeSlash(input: string): boolean {
-	return IME_SLASH_LOOKALIKES.has(input) || (input.length > 0 && input.normalize("NFKC") === "/");
+	return Array.from(input).length === 1 && (input === "/" || slashLookalike(input) !== null);
 }
 
 /**
@@ -584,6 +599,16 @@ export function PromptInput({
 
 	useInput(
 		(input, key) => {
+			inputTrace("prompt.input", {
+				input: JSON.stringify(input),
+				ctrl: key.ctrl === true,
+				meta: key.meta === true,
+				shift: key.shift === true,
+				eventType: key.eventType ?? null,
+				stateTextLength: state.text.length,
+				editor: editor.mode,
+				vimMode,
+			});
 			// Shift+Tab, first line, before the editor and before every other Tab
 			// meaning below. The key arrives as `{tab: true, shift: true}` — ink's
 			// parser maps the `ESC [ Z` sequence to the name `tab` and gets the
@@ -832,11 +857,14 @@ export function PromptInput({
 			// it (see IME_SLASH_LOOKALIKES): the lookalike never matches the command
 			// prefix, so `/` looks dead and no list opens. At the start of an empty
 			// prompt the intent can only be the command door, so the half-width form
-			// is what gets stored; mid-buffer the character is what was typed.
-			if (isImeSlash(input) && state.text.length === 0) {
+			// is what gets stored, including when the IME committed it in one chunk
+			// with the following keys; mid-buffer the character is what was typed.
+			const lookalike = slashLookalike(input);
+			if (lookalike !== null && state.text.length === 0) {
 				setCompletionPrefix(null);
 				setSuggestionIndex(0);
-				actions.insert("/");
+				const rest = Array.from(input).slice(1).join("");
+				actions.insert(`/${rest}`);
 				return;
 			}
 			if (input && !key.ctrl && !key.meta && input !== "\r") {
