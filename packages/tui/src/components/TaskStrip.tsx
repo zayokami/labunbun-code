@@ -4,9 +4,9 @@ import type { UiTask } from "../ui-state.ts";
 
 /** Glyph declared for each task status. */
 export const ICONS: Record<UiTask["status"], string> = {
-	pending: "☐",
+	pending: "○",
 	in_progress: "◐",
-	completed: "☑",
+	completed: "✓",
 };
 
 /**

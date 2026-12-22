@@ -34,7 +34,7 @@
  * {@link selectWatchShell} until a selection arrives; nothing here reads a
  * file, spawns a timer or reaches the shell manager — that is the app layer's
  * half, and it is why this file has no import from `@labunbun/tools`. The
- * watched shell is marked, not chosen: its header row opens on a `▶` gutter
+ * watched shell is marked, not chosen: its header row opens on a `▸` gutter
  * (every other row carries a blank column there, so the headers stay aligned)
  * and it is the only row so marked, which is what tells a reader whose tail
  * the rows below belong to. The gutter also carries the shell's number — the
@@ -173,7 +173,7 @@ const POLL_NOTE = "Updates every 2s · Ctrl+V switches";
  *
  * Layout, top to bottom: the poll note (which doubles as the cycle key's one
  * always-visible telling), then the stop. For a shell stop: one header per
- * shell with the watched shell's row opening on a `▶` gutter, then the tail of
+ * shell with the watched shell's row opening on a `▸` gutter, then the tail of
  * that same shell — the note is never what gets cut, the headers are cut to
  * whole rows, and the tail takes what is left, down to nothing on a terminal
  * with no room to spare. For the other stops the published lines are drawn
@@ -354,7 +354,7 @@ function ShellStop({
 }
 
 /** The gutter on the header of the shell whose tail is on screen. */
-const SELECTED_GUTTER = "▶";
+const SELECTED_GUTTER = "▸";
 /** The gutter on every other header: one blank column, so the rows stay aligned. */
 const PLAIN_GUTTER = " ";
 
@@ -419,7 +419,7 @@ export function watchStatusColor(status: string, theme: Theme): string | undefin
 /**
  * One shell's header row: who, what, and whether it is still going.
  *
- * The row opens on a two-column gutter — `▶` or a blank column, then the
+ * The row opens on a two-column gutter — `▸` or a blank column, then the
  * shell's number — which is what tells a reader whose tail the rows below
  * belong to, and which key jumps to this same row. The gutter is folded into
  * the width budget (it rides in {@link before}), so it costs the command

@@ -12,8 +12,8 @@ import { FAUX_MODEL, fauxProvider } from "@labunbun/ai";
 import { render } from "ink-testing-library";
 import type React from "react";
 import { REPL } from "../src/components/REPL.tsx";
-import { startupNotesSummary } from "../src/components/StartupNotes.tsx";
-import { fitPath, MASCOT, WelcomeBanner, welcomeLayout } from "../src/components/WelcomeBanner.tsx";
+import { StartupNotesLine, startupNotesSummary } from "../src/components/StartupNotes.tsx";
+import { fitPath, MASCOT, WELCOME_TIPS, WelcomeBanner, welcomeLayout } from "../src/components/WelcomeBanner.tsx";
 import { createStore } from "../src/store.ts";
 import { DARK_THEME, type Theme, ThemeContext } from "../src/theme.ts";
 import { initialUiState, type UiState } from "../src/ui-state.ts";
@@ -41,8 +41,13 @@ const renderBanner = (columns: number, rows = 30, noticeRows = 0) =>
 	);
 
 describe("the greeting's size threshold", () => {
-	test("draws the mascot beside the lines when there is room for both", () => {
-		expect(welcomeLayout(100, 30)).toBe("full");
+	test("adds the quick references beside the mascot and lines on a wide terminal", () => {
+		expect(welcomeLayout(100, 30)).toBe("wide");
+		expect(welcomeLayout(88, 12)).toBe("wide");
+	});
+
+	test("draws the mascot beside the lines when there is room for both, without the tips", () => {
+		expect(welcomeLayout(87, 30)).toBe("full");
 		expect(welcomeLayout(44, 12)).toBe("full");
 	});
 
@@ -84,7 +89,7 @@ describe("the first screen's orientation lines", () => {
 		unmount();
 	});
 
-	test("keeps the bun mascot beside the lines, with no border, slogan or tips column", () => {
+	test("keeps the bun mascot beside the lines, with no border or slogan", () => {
 		const { lastFrame, unmount } = renderBanner(100);
 		const frame = lastFrame() ?? "";
 		expect(frame).toContain(MASCOT[0].trim());
@@ -93,6 +98,24 @@ describe("the first screen's orientation lines", () => {
 		expect(frame).not.toContain("Welcome to");
 		expect(frame).not.toContain("Tips for getting started");
 		unmount();
+	});
+
+	test("adds the four quick references on a wide terminal, with no heading or rule", () => {
+		const { lastFrame, unmount } = renderBanner(100);
+		const frame = flat(lastFrame());
+		for (const [key, description] of WELCOME_TIPS) {
+			expect(frame).toContain(key);
+			expect(frame).toContain(description);
+		}
+		expect(lastFrame() ?? "").not.toContain("│");
+		unmount();
+	});
+
+	test("drops the quick references before the mascot when the terminal is narrower", () => {
+		const full = flat(renderBanner(70).lastFrame());
+		expect(full).toContain("LaBunbun Code");
+		expect(full).not.toContain("/beetle");
+		expect(full).not.toContain("four-agent band");
 	});
 
 	test("drops the mascot on a narrow terminal but keeps the name, version and model", () => {
@@ -131,19 +154,30 @@ describe("the first screen's orientation lines", () => {
 
 describe("the folded startup notes", () => {
 	// The summary is the whole of what the first screen says about them: the
-	// subjects, once each, and where the sentences are.
-	test("names each subject once and points at /doctor", () => {
+	// subjects, once each, in front of a plain diamond and pointing at /doctor.
+	test("names each subject once and points at /doctor, with a monospace diamond", () => {
 		const summary = startupNotesSummary([
-			{ label: "gamepad idle" },
-			{ label: "skill not loaded" },
-			{ label: "skill not loaded" },
+			{ label: "skill skipped" },
+			{ label: "skill skipped" },
+			{ label: "workflow skipped" },
 		]);
-		expect(summary).toBe("ℹ gamepad idle · skill not loaded · /doctor for details");
+		expect(summary).toBe("◇ skill skipped · workflow skipped · /doctor for details");
 	});
 
 	test("counts the subjects it cannot name", () => {
 		const summary = startupNotesSummary([{ label: "a" }, { label: "b" }, { label: "c" }, { label: "d" }]);
-		expect(summary).toBe("ℹ a · b · c · +1 more · /doctor for details");
+		expect(summary).toBe("◇ a · b · c · +1 more · /doctor for details");
+	});
+
+	test("stays silent when every note is a quiet condition", () => {
+		const quiet = [
+			{ label: "gamepad idle", text: "Gamepad: no controller attached — looking again every few seconds" },
+			{ label: "catalog refreshed", text: "Model catalog refreshed: 1 added." },
+		];
+		expect(startupNotesSummary(quiet)).toBe("");
+		const view = render(withTheme(<StartupNotesLine notes={quiet} />));
+		expect(flat(view.lastFrame())).toBe("");
+		view.unmount();
 	});
 });
 
@@ -189,25 +223,38 @@ describe("the REPL's first frame", () => {
 		h.view.unmount();
 	});
 
-	// The ambient notices — no controller, a skill that failed validation, a
-	// catalog refresh — are one dim line under the greeting.
-	test("folds the startup notes into one line under the greeting", async () => {
+	// The lines that need action fold into one dim line under the greeting;
+	// quiet conditions stay in `/doctor` and do not take the first screen.
+	test("folds real startup problems into one line and leaves quiet notes to /doctor", async () => {
 		const h = setup({
 			startupNotes: [
+				{ label: "skill skipped", text: 'Skill skipped: skill "x" must match the directory name' },
 				{ label: "gamepad idle", text: "Gamepad: no controller attached — looking again every few seconds" },
-				{ label: "skill not loaded", text: 'Skill not loaded: skill "x" must match the directory name' },
 				{ label: "catalog refreshed", text: "Model catalog refreshed: 1 added." },
 			],
 		});
 		await new Promise((r) => setTimeout(r, 40));
 		const frame = h.frame();
-		expect(frame).toContain("gamepad idle");
-		expect(frame).toContain("skill not loaded");
-		expect(frame).toContain("catalog refreshed");
+		expect(frame).toContain("◇ skill skipped");
 		expect(frame).toContain("/doctor for details");
+		expect(frame).not.toContain("gamepad idle");
+		expect(frame).not.toContain("catalog refreshed");
 		// The full sentences are `/doctor`'s, not the first screen's.
 		expect(frame).not.toContain("no controller attached");
 		expect(frame).not.toContain("Model catalog refreshed");
+		h.view.unmount();
+	});
+
+	test("shows no notes line at all when every startup note is quiet", async () => {
+		const h = setup({
+			startupNotes: [
+				{ label: "gamepad idle", text: "Gamepad: no controller attached — looking again every few seconds" },
+				{ label: "catalog refreshed", text: "Model catalog refreshed: 1 added." },
+			],
+		});
+		await new Promise((r) => setTimeout(r, 40));
+		expect(h.frame()).not.toContain("◇");
+		expect(h.frame()).not.toContain("gamepad idle");
 		h.view.unmount();
 	});
 
@@ -216,10 +263,10 @@ describe("the REPL's first frame", () => {
 	test("the folded summary goes with the greeting", async () => {
 		const h = setup({
 			entries: [{ kind: "user", text: "hello" }],
-			startupNotes: [{ label: "gamepad idle", text: "Gamepad: no controller attached" }],
+			startupNotes: [{ label: "skill skipped", text: 'Skill skipped: skill "x"' }],
 		});
 		await new Promise((r) => setTimeout(r, 40));
-		expect(h.frame()).not.toContain("gamepad idle");
+		expect(h.frame()).not.toContain("skill skipped");
 		h.view.unmount();
 	});
 

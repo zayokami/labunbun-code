@@ -228,7 +228,7 @@ describe("the panel", () => {
 		const view = render(<WatchPanel shells={[]} />);
 		expect(view.lastFrame()).toContain("No background shells.");
 		// No list, no marker: the gutter exists to point at a row, and there is none.
-		expect(view.lastFrame()).not.toContain("▶");
+		expect(view.lastFrame()).not.toContain("▸");
 		view.unmount();
 	});
 
@@ -242,8 +242,8 @@ describe("the panel", () => {
 		// Loose substrings would pass on headers with no gutter at all and would
 		// not pin which row carries the marker. The number column is pinned with
 		// the marker, because it is the map `Alt+<n>` jumps by: the rows are
-		// numbered in the manager's order, and only the marked row opens on `▶`.
-		expect(frame).toContain("▶1 shell_1  run shell_1  running");
+		// numbered in the manager's order, and only the marked row opens on `▸`.
+		expect(frame).toContain("▸1 shell_1  run shell_1  running");
 		expect(frame).toContain(" 2 shell_2  run shell_2  completed");
 		view.unmount();
 	});
@@ -283,7 +283,7 @@ describe("the panel", () => {
 				]}
 			/>,
 		);
-		const marked = rows(view).filter((row) => row.includes("▶"));
+		const marked = rows(view).filter((row) => row.includes("▸"));
 		expect(marked).toHaveLength(1);
 		expect(marked[0]).toContain("shell_2");
 		// The marked row is a header, not a tail row: the id it names is the one
@@ -299,7 +299,7 @@ describe("the panel", () => {
 		const view = render(
 			<WatchPanel shells={[shell("shell_1", { status: "completed" }), shell("shell_2", { status: "killed" })]} />,
 		);
-		const marked = rows(view).filter((row) => row.includes("▶"));
+		const marked = rows(view).filter((row) => row.includes("▸"));
 		expect(marked).toHaveLength(1);
 		expect(marked[0]).toContain("shell_2");
 		view.unmount();
@@ -307,17 +307,17 @@ describe("the panel", () => {
 
 	test("a lone shell is marked, because it is the one being read", () => {
 		const view = render(<WatchPanel shells={[shell("shell_1")]} />);
-		expect(view.lastFrame()).toContain("▶1 shell_1");
+		expect(view.lastFrame()).toContain("▸1 shell_1");
 		view.unmount();
 	});
 
 	// The number column is the jump key's map, so both ends of its range are
 	// pinned. The drawn end is asserted on a frame with nine shells: the ninth
-	// row carries `▶9`, the number `Alt+9` jumps to.
+	// row carries `▸9`, the number `Alt+9` jumps to.
 	test("numbers the headers of a full list one to nine", () => {
 		const view = render(<WatchPanel shells={Array.from({ length: 9 }, (_, i) => shell(`shell_${i + 1}`))} />);
 		const frame = view.lastFrame() ?? "";
-		expect(frame).toContain("▶9 shell_9");
+		expect(frame).toContain("▸9 shell_9");
 		expect(frame).toContain(" 8 shell_8");
 		view.unmount();
 	});
@@ -341,7 +341,7 @@ describe("the panel", () => {
 		expect(frame).not.toContain("--logLevel info");
 		expect(frame).toContain("…");
 		// The gutter and the two load-bearing columns survive the elision.
-		expect(frame).toContain("▶1 shell_1");
+		expect(frame).toContain("▸1 shell_1");
 		expect(frame).toContain("running");
 		view.unmount();
 	});
@@ -405,7 +405,7 @@ describe("the panel's other stops", () => {
 		// The gutter points at the shell whose tail is below; on this stop there
 		// is no shell row to point at, and a marker would be a lie about what
 		// the rows under it are.
-		expect(frame).not.toContain("▶");
+		expect(frame).not.toContain("▸");
 		// And the shells' own rows are not behind it: the stops are exclusive.
 		expect(frame).not.toContain("run shell_1");
 		view.unmount();
@@ -449,7 +449,7 @@ describe("the panel's other stops", () => {
 				selection={{ kind: "shell", id: "shell_1" }}
 			/>,
 		);
-		const marked = rows(view).filter((row) => row.includes("▶"));
+		const marked = rows(view).filter((row) => row.includes("▸"));
 		expect(marked).toHaveLength(1);
 		expect(marked[0]).toContain("shell_1");
 		const frame = view.lastFrame() ?? "";
@@ -465,7 +465,7 @@ describe("the panel's other stops", () => {
 				selection={{ kind: "shell", id: "shell_gone" }}
 			/>,
 		);
-		const marked = rows(view).filter((row) => row.includes("▶"));
+		const marked = rows(view).filter((row) => row.includes("▸"));
 		expect(marked).toHaveLength(1);
 		expect(marked[0]).toContain("shell_1");
 		expect(view.lastFrame()).toContain("still here");
@@ -971,8 +971,8 @@ describe("Alt+1..9 at the REPL", () => {
 		await h.write(alt(2));
 		expect(h.frame()).toContain("from the second one");
 		expect(h.frame()).not.toContain("from the first one");
-		expect(h.frame()).toContain("▶2 shell_2");
-		expect(h.frame()).not.toContain("▶1 shell_1");
+		expect(h.frame()).toContain("▸2 shell_2");
+		expect(h.frame()).not.toContain("▸1 shell_1");
 		h.finish();
 	}, 20_000);
 
@@ -1038,7 +1038,7 @@ describe("Alt+1..9 at the REPL", () => {
 
 		// And the panel is exactly where it was, so the one press ran once.
 		expect(h.frame()).toContain("from the second one");
-		expect(h.frame()).not.toContain("▶1 shell_1");
+		expect(h.frame()).not.toContain("▸1 shell_1");
 		h.finish();
 	}, 20_000);
 });

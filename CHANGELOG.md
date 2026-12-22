@@ -44,6 +44,15 @@ commands, and SHA-256 checksums.
   task strip loses its border, overlays say `Esc close`, and the watch note is
   `Updates every 2s · Ctrl+V switches`. See `docs/dev/ui-design.md`.
 
+- **The prompt footer carries the running state, and the first screen adds
+  quick references.** The first screen's bun mascot now has four faint quick
+  references beside it (`/model`, `/yoshi`, `/beetle`, `shift+tab`); the prompt
+  footer puts `sandbox: … · 12k / 128k · $0.00` in dim text at the right when
+  it fits. Startup notices use a monospaced `◇` mark instead of the coloured
+  `ℹ` glyph, skipped skills read `skill skipped`, quiet conditions (`gamepad
+  idle`, `catalog refreshed`) stay in `/doctor`, and the remaining
+  emoji-capable chrome glyphs were replaced with safe symbols.
+
 ## 0.1.0.5 (Alpha) — 2026-11-16
 
 A drop-in replacement for 0.1.0.3, and the largest release so far. The prompt

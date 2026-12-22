@@ -68,6 +68,11 @@ export interface PromptInputProps {
 	 */
 	modeLabel?: string;
 	/**
+	 * Dim runtime status shown at the right of the legend row when the terminal
+	 * has room for both: sandbox confinement, context use, session spend.
+	 */
+	statusText?: string;
+	/**
 	 * Shift+Tab. Called with no argument because the next mode is the host's to
 	 * compute: the session holds both axes and the table that names them lives
 	 * beside it, and a prompt that derived the answer from a label string would
@@ -221,6 +226,7 @@ export function PromptInput({
 	vim = false,
 	emacs = false,
 	modeLabel,
+	statusText,
 	onCycleMode,
 	history = [],
 	escapeRef,
@@ -890,6 +896,19 @@ export function PromptInput({
 		visual: theme.selection,
 		"visual-line": theme.accent,
 	};
+	const vimBadge = editor.mode === "vim" ? `[${MODE_LABEL[vimMode] ?? "NORMAL"}] ` : "";
+	const modeBadge = modeLabel ? `[${modeLabel}] ` : "";
+	const hint = hintLine(columns, {
+		editor: editor.mode,
+		vimMode,
+		busy,
+		canSteer,
+		hasDraft: state.text.trim().length > 0,
+	});
+	const footerLeftWidth = displayWidth(`${vimBadge}${modeBadge}${hint}`);
+	// The right-hand status is a quiet extra: keep it only when the full legend
+	// and the status fit on one row, so neither wraps nor crowds the other.
+	const showStatus = statusText !== undefined && columns - 2 >= footerLeftWidth + 1 + displayWidth(statusText);
 
 	return (
 		<Box flexDirection="column">
@@ -1039,8 +1058,10 @@ export function PromptInput({
 			{/* The badges and the key list sit under the box, not in it. Inside,
 			    they shared a border with the sentence being typed and grew it into
 			    a three-row panel; below, the box is the writing surface and this
-			    is the legend for it — the same split Claude Code's prompt uses. */}
-			<Box paddingX={1} flexDirection="row">
+			    is the legend for it — the same split Claude Code's prompt uses.
+			    The right-hand status shares this one row when it fits, so the
+			    footer reads as a left label and a right reading, not two rows. */}
+			<Box paddingX={1} flexDirection="row" justifyContent="space-between">
 				{/* A plain wrapper with styled children rather than a dim Text with a
 				    nested badge: ink applies a Text's `dimColor` as a transform over
 				    the whole squashed line, after nested children have been styled
@@ -1053,9 +1074,7 @@ export function PromptInput({
 					{/* The badge is vim's alone. Emacs has no mode to name, and a line
 					    saying `[EMACS]` on a modeless prompt would be the one place the
 					    screen lied about it. */}
-					{editor.mode === "vim" ? (
-						<Text color={BADGE_COLOR[vimMode] ?? theme.textMuted}>{`[${MODE_LABEL[vimMode] ?? "NORMAL"}] `}</Text>
-					) : null}
+					{editor.mode === "vim" ? <Text color={BADGE_COLOR[vimMode] ?? theme.textMuted}>{vimBadge}</Text> : null}
 					{/* The permission mode is a different thing from an editor mode and
 					    says what it is: every row of `MODE_CHOICES` is a mode a user can
 					    be *in*, so the one they are in is the fact worth having on the
@@ -1065,17 +1084,10 @@ export function PromptInput({
 					    of the dim hint rather than a run inside it: ink applies a Text's
 					    `dimColor` as a transform over the whole squashed line, so only
 					    text outside that Text can carry a colour of its own. */}
-					{modeLabel ? <Text color={modeBadgeColor(modeLabel, theme)}>{`[${modeLabel}] `}</Text> : null}
-					<Text dimColor>
-						{hintLine(columns, {
-							editor: editor.mode,
-							vimMode,
-							busy,
-							canSteer,
-							hasDraft: state.text.trim().length > 0,
-						})}
-					</Text>
+					{modeLabel ? <Text color={modeBadgeColor(modeLabel, theme)}>{modeBadge}</Text> : null}
+					<Text dimColor>{hint}</Text>
 				</Text>
+				{showStatus ? <Text dimColor>{statusText}</Text> : null}
 			</Box>
 		</Box>
 	);

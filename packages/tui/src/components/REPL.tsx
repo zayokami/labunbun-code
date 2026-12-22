@@ -8,6 +8,7 @@ import { isConPTYHost } from "../conpty.ts";
 import { type EditorKind, resolveEditingMode } from "../editing-mode.ts";
 import { advanceTimer, IDLE_TIMER, type TimerState } from "../elapsed.ts";
 import { formatDoneLine } from "../flavor.ts";
+import { footerStatusText } from "../footer-status.ts";
 import { useTurnTimer } from "../hooks/useTurnTimer.ts";
 import { type LastNotification, type NotifyKind, notificationSequence, shouldNotify } from "../notify.ts";
 import { type PadPromptHandle, type PadPromptRef, usePadAction, usePadStatus } from "../pad.ts";
@@ -392,6 +393,7 @@ export function REPL({
 	const phraseConfirm = useStore(store, (s) => s.phraseConfirm);
 	const textPrompt = useStore(store, (s) => s.textPrompt);
 	const contextInfo = useStore(store, (s) => s.contextInfo);
+	const costUsd = useStore(store, (s) => s.costUsd);
 	const contextActivity = useStore(store, (s) => s.contextActivity);
 	const contextActivitySince = useStore(store, (s) => s.contextActivitySince);
 	const contextActivityCancellable = useStore(store, (s) => s.contextActivityCancellable);
@@ -440,6 +442,9 @@ export function REPL({
 	// The permission mode, read from the store for the same reason `vim` is: the
 	// app layer's `/mode` writes it, and there is no event to subscribe to.
 	const modeLabel = useStore(store, (s) => s.modeLabel);
+	// Read from the live session: a mode change always writes `modeLabel`
+	// first, so this render is the one where the sandbox axis is current too.
+	const footerStatus = footerStatusText({ sandbox: getSession().sandbox, context: contextInfo, costUsd });
 	/**
 	 * Shift+Tab: one step up the escalation, and the label follows.
 	 *
@@ -1376,10 +1381,11 @@ export function REPL({
 	// and a long notice wraps at the frame width. The folded startup notes cost
 	// one summary line — however many notices it speaks for — plus its own gap.
 	// Handed to the banner so its size threshold sees the room that is left.
+	const startupSummary = startupNotesSummary(startupNotes);
 	const startupNotesRows =
-		startupNotes.length === 0
+		startupSummary.length === 0
 			? 0
-			: Math.max(1, Math.ceil(startupNotesSummary(startupNotes).length / Math.max(1, windowColumns ?? 80))) + 1;
+			: Math.max(1, Math.ceil(startupSummary.length / Math.max(1, windowColumns ?? 80))) + 1;
 	const welcomeNoticeRows = !showWelcome
 		? 0
 		: entries.reduce(
@@ -1666,6 +1672,7 @@ export function REPL({
 					vim={vim}
 					emacs={emacs}
 					modeLabel={modeLabel}
+					statusText={footerStatus}
 					onCycleMode={cycleMode}
 					history={history}
 					escapeRef={escapeRef}

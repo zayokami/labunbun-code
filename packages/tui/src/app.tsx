@@ -261,6 +261,8 @@ export interface ReplAppHandle {
 	 */
 	clearPickerRequest: () => void;
 	setContextInfo(info: { usedTokens: number; threshold: number }): void;
+	/** Publish this session's spend in USD for the prompt footer. */
+	setCostUsd(costUsd: number): void;
 	/** Show the `/status` card over the prompt; null dismisses it. */
 	setStatusCard(card: StatusCardData | null): void;
 	/**
@@ -605,6 +607,9 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 		requestPermission: permissionQueue.request,
 		setContextInfo: (info) => {
 			store.set((s) => ({ ...s, contextInfo: info }));
+		},
+		setCostUsd: (costUsd) => {
+			store.set((s) => (s.costUsd === costUsd ? s : { ...s, costUsd }));
 		},
 		setStatusCard: (card) => {
 			store.set((s) => ({ ...s, statusCard: card }));

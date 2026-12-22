@@ -1142,6 +1142,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		onSummaryUsage: (provider, modelId, usage) => {
 			costTracker.recordUsage(provider, modelId, usage);
 			costTracker.persist();
+			publishCost();
 		},
 		preCompact: async (trigger, customInstructions) => {
 			if (!hooksRuntime.has("PreCompact")) return { blocked: false };
@@ -1385,6 +1386,10 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	 * where the store knows what the conversation holds.
 	 */
 	const costTracker = new CostTracker(cwd, home);
+	/** Publish this session's spend for the prompt footer. */
+	function publishCost(): void {
+		handle?.setCostUsd?.(costTracker.sessionState.totalCostUSD);
+	}
 	const [taskTool, sendMessageTool, taskStopTool, subagentControl] = createSubagentTools({
 		streamFn,
 		// Read through the session, not captured: /model swaps the model and
@@ -1448,6 +1453,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		onUsage: (provider, modelId, usage, seat) => {
 			costTracker.recordUsage(provider, modelId, usage, 0, seat);
 			costTracker.persist();
+			publishCost();
 		},
 		// The light seat's spending gate, read at every door into a subagent
 		// run. The spend is the share this seat itself booked —
@@ -2003,6 +2009,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			if (event.type === "turn_end") {
 				costTracker.recordUsage(event.message.provider, event.message.model, event.message.usage);
 				costTracker.persist();
+				publishCost();
 				taskNudges.onTurnEnd();
 			}
 			// Tool calls may have created or deleted files; the next user turn should
@@ -2159,6 +2166,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// The incoming conversation brings its own spend; without this the new one
 		// would open carrying the totals of the session just left.
 		costTracker.beginSession(loaded.store.messages());
+		publishCost();
 		// Its cache history starts over with it. The prefix just loaded has nothing
 		// to do with the one being left, and holding on to the old one would report
 		// a rewind at message 0 of a conversation that never existed — while the
@@ -2790,6 +2798,10 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	});
 
 	markStartup("REPL mounted");
+	// The handle exists only now: publish the readings the first frame shows so
+	// the prompt footer starts with the real sandbox, context and spend.
+	publishCost();
+	refreshContextInfo(sessionRef ?? session);
 	refreshMcpToolsOnce();
 	// Said out loud, because a definition that was not loaded and a definition that
 	// never existed look identical from the prompt: without this line a repository's
@@ -2821,10 +2833,10 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	}
 	// Held-back skill folders, one line each: the same "a definition that was not
 	// loaded looks identical from the prompt" reason as the withheld tier above.
-	for (const note of skillNotes) noteNotice("skill not loaded", `Skill not loaded: ${note}`);
+	for (const note of skillNotes) noteNotice("skill skipped", `Skill skipped: ${note}`);
 	// The same for workflow files: a script with a bad name or unreadable meta is
 	// not merely dormant — the name it was going to be called by does not exist.
-	for (const note of workflowLoad.notes) noteNotice("workflow not loaded", `Workflow not loaded: ${note}`);
+	for (const note of workflowLoad.notes) noteNotice("workflow skipped", `Workflow skipped: ${note}`);
 
 	// MCP config that could not be read, said at startup for the same reason: a
 	// `.mcp.json` with a typo used to read as "no servers configured", and the

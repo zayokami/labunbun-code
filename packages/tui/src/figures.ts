@@ -12,13 +12,13 @@
  * The tool-call status dot: one glyph cell plus one space, so every row starts
  * its name in the same column.
  *
- * macOS terminals have the record symbol and align it cleanly against the
- * text; on Windows and Linux it is usually missing from the font and falls
- * back to a placeholder box, so those get the plain filled circle instead.
- * State is never in the glyph — every tool wears the same dot, and color and
- * dimming are what fill it in.
+ * A plain filled circle on every platform: the record symbol is an
+ * emoji-capable glyph, and a terminal that falls back to a colour emoji font
+ * draws it wider than the cell the layout reserved, gluing it to the next
+ * column. State is never in the glyph — every tool wears the same dot, and
+ * color and dimming are what fill it in.
  */
-export const TOOL_DOT = process.platform === "darwin" ? "⏺" : "●";
+export const TOOL_DOT = "●";
 
 /**
  * The dot before an assistant message.

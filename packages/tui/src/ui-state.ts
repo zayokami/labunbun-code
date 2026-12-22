@@ -238,6 +238,11 @@ export interface UiState {
 	textPrompt: TextPromptState | null;
 	contextInfo?: { usedTokens: number; threshold: number };
 	/**
+	 * This session's spend in USD, shown in the prompt footer. Published by the
+	 * app layer whenever the cost ledger books usage; absent until then.
+	 */
+	costUsd?: number;
+	/**
 	 * What the app is doing to the context while it does it — a summarization in
 	 * flight, which can take as long as a whole turn. Shown on the status row in
 	 * place of the turn's own phase, and set by the app layer rather than derived

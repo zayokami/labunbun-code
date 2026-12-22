@@ -41,8 +41,8 @@ describe("the task strip", () => {
 		s.unmount();
 	});
 
-	test("the three statuses wear the box, the half box and the check", () => {
-		expect(ICONS).toEqual({ pending: "☐", in_progress: "◐", completed: "☑" });
+	test("the three statuses wear the empty circle, the half circle and the check", () => {
+		expect(ICONS).toEqual({ pending: "○", in_progress: "◐", completed: "✓" });
 	});
 
 	test("the header counts every task and the rows draw the unfinished ones", () => {
@@ -54,9 +54,9 @@ describe("the task strip", () => {
 		const frame = s.frame();
 		expect(frame).toContain("Tasks 1/3");
 		expect(frame).toContain("◐ #2 Fix parser");
-		expect(frame).toContain("☐ #3 Write tests");
+		expect(frame).toContain("○ #3 Write tests");
 		// Completed rows leave the strip; the header is where their count lives.
-		expect(frame).not.toContain("☑");
+		expect(frame).not.toContain("✓");
 		expect(frame).not.toContain("Wire the board");
 		s.unmount();
 	});
@@ -87,7 +87,7 @@ describe("the task strip", () => {
 	test("five unfinished tasks show the first four and no more", () => {
 		const s = strip(Array.from({ length: 5 }, (_, i) => task({ id: String(i + 1), subject: `subject ${i + 1}` })));
 		const frame = s.frame();
-		for (const n of [1, 2, 3, 4]) expect(frame).toContain(`☐ #${n} subject ${n}`);
+		for (const n of [1, 2, 3, 4]) expect(frame).toContain(`○ #${n} subject ${n}`);
 		expect(frame).not.toContain("#5");
 		expect(frame).toContain("Tasks 0/5");
 		s.unmount();
