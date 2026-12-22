@@ -53,6 +53,40 @@ commands, and SHA-256 checksums.
   idle`, `catalog refreshed`) stay in `/doctor`, and the remaining
   emoji-capable chrome glyphs were replaced with safe symbols.
 
+- **Streaming stays smooth on long answers.** Tool output updates are coalesced
+  with text and thinking deltas into one state update per frame, the REPL no
+  longer rerenders for each tool chunk, completed entries seal into scrollback
+  immediately instead of being re-laid out in the live tree, and the streaming
+  preview draws only the recent blocks that fit the viewport.
+
+- **Thinking is collapsed by default.** A completed thinking block becomes a
+  `▸ Thought for 12s` row; raw thinking is never painted into the streaming
+  preview. `Ctrl+E` shows or hides the full text (bounded viewport repaint on
+  the live screen, inline in the split and transcript views), and restored
+  sessions keep thinking rows collapsed as well.
+
+- **Edit and Write calls show an inline diff in the timeline.** The unified
+  diff is built from the tool input when the call starts, so it scrolls with
+  the conversation while the call is running and remains after success; a
+  failed call shows the error instead of a diff that did not land.
+
+- **The Windows AppContainer sandbox is complete enough to select on a real
+  machine.** A toolchain root whose DACL the user cannot rewrite (such as an
+  elevated `D:\Program Files`) is staged once into a user-owned cache under
+  `%LOCALAPPDATA%\labunbun\toolchains` and granted there; program paths and
+  environment values are rewritten to the copy. Windows PowerShell 7 (`pwsh`)
+  becomes the preferred Windows shell, confined PowerShell scripts travel as
+  `-EncodedCommand`, and MCP stdio servers and hook commands are confined
+  through a relay process that pipes stdio into the container. Every profile
+  carries the custom capability `labunbun.sandbox`; the runtime grants it a
+  this-folder-only traverse + read-attributes ACE on user-owned ancestor
+  directories, and the new one-time elevated `__sandbox-provision` command
+  does the same for each fixed drive root, `%SystemDrive%\Users`, and the
+  profile directory so confined CLI runtimes can stat their ancestors without
+  listing their contents. Restricted network and read-only now both
+  work with the container through a network-less profile and the loopback
+  exemption. Profiles are renamed with a `c1` generation segment.
+
 ## 0.1.0.5 (Alpha) — 2026-11-16
 
 A drop-in replacement for 0.1.0.3, and the largest release so far. The prompt

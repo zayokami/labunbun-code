@@ -11,6 +11,7 @@ import {
 	detectShell,
 	EXIT_DRAIN_GRACE_MS,
 	type ExecOperations,
+	powershellScript,
 	type ShellResolution,
 } from "./operations.ts";
 import { killProcessTree } from "./process-tree.ts";
@@ -20,6 +21,7 @@ import {
 	canonicalPathForChild,
 	confinedCommandLine,
 	confinedEnvBlock,
+	confinedPowerShellArgv,
 	confinedProgramName,
 	containerCanExecute,
 	containerShellRefusal,
@@ -29,6 +31,8 @@ import {
 } from "./sandbox/appcontainer.ts";
 import { detectRuntime, resolveSandboxExecution, type SandboxRuntime } from "./sandbox/index.ts";
 import { feedSeccompFilter, SECCOMP_FD, seccompFilter } from "./sandbox/seccomp.ts";
+import { remapProgramPath, remapToolchainEnv, remapToolchainText } from "./sandbox/toolchain-roots.ts";
+import { shellKindOf } from "./shell-kind.ts";
 
 /** How much of a shell's log one read may bring back. */
 const MAX_SHELL_OUTPUT_CHARS = 30_000;
@@ -831,8 +835,10 @@ export class BackgroundShellManager {
 		// The shell has to be executable inside the container, and that check is
 		// lexical — the resolved path against System32 and the granted roots — so
 		// it refuses here, before any side effect, with the sentence the
-		// foreground path uses. The resolved name serves the spawn below too.
-		const shellProgram = confinedProgramName(shellCommand);
+		// foreground path uses. The resolved name serves the spawn below too, and
+		// goes through the staged-toolchain rewrites the probe recorded.
+		const toolchainRewrites = this.#runtime.toolchainRewrites ?? [];
+		const shellProgram = remapProgramPath(confinedProgramName(shellCommand), toolchainRewrites);
 		if (
 			resolution.kind === "appcontainer" &&
 			!containerCanExecute(shellProgram, [...resolution.grantRoots, ...resolution.executableRoots])
@@ -859,6 +865,7 @@ export class BackgroundShellManager {
 				resolution.executableRoots,
 				resolution.protectedRoots,
 				resolution.readOnly,
+				!resolution.network,
 			);
 			if (grant.error !== undefined || grant.profile === undefined) {
 				// Fail closed and legibly, as the foreground path does: no grant
@@ -877,9 +884,15 @@ export class BackgroundShellManager {
 			// The child's cwd, spelled the one way every reader agrees on — the
 			// same canonicalisation the grant roots get, for the same measured
 			// reason the foreground path documents.
-			const spawned = spawnConfined(grant.profile, confinedCommandLine([shellProgram, ...args(command)]), {
+			const confinedCommand = remapToolchainText(command, toolchainRewrites);
+			const shellKind = this.#shell.kind ?? shellKindOf(shellCommand);
+			const confinedArgv =
+				shellKind === "powershell"
+					? confinedPowerShellArgv(shellProgram, powershellScript(confinedCommand))
+					: [shellProgram, ...args(confinedCommand)];
+			const spawned = spawnConfined(grant.profile, confinedCommandLine(confinedArgv), {
 				cwd: canonicalPathForChild(cwd),
-				env: confinedEnvBlock(confinedEnv),
+				env: confinedEnvBlock(remapToolchainEnv(confinedEnv, toolchainRewrites)),
 			});
 			if ("error" in spawned) {
 				// The grant was acquired for this spawn, and there is no shell

@@ -14,6 +14,10 @@ import {
 	detectExecutableRoots,
 	installRootOf,
 	pathCandidates,
+	remapProgramPath,
+	remapToolchainEnv,
+	remapToolchainText,
+	resolveProgramOnPath,
 	toolchainRootsFor,
 } from "../src/sandbox/toolchain-roots.ts";
 
@@ -31,7 +35,9 @@ describe("installRootOf", () => {
 		// usr is not a bin-class name: the sibling shell stops below Git.
 		expect(installRootOf("C:\\Program Files\\Git\\usr\\bin\\bash.exe")).toBe("C:\\Program Files\\Git\\usr");
 		expect(installRootOf("C:\\Users\\x\\projects\\thing.exe")).toBe("C:\\Users\\x\\projects");
-		expect(installRootOf("C:\\Users\\x\\.bun\\bin\\bun.exe")).toBe("C:\\Users\\x\\.bun");
+		// A hidden home directory such as ~/.bun holds caches, not just the
+		// executable; the grant stays on its bin directory.
+		expect(installRootOf("C:\\Users\\x\\.bun\\bin\\bun.exe")).toBe("C:\\Users\\x\\.bun\\bin");
 	});
 
 	test("null, empty, and non-absolute paths answer null", () => {
@@ -56,7 +62,7 @@ describe("toolchainRootsFor", () => {
 				],
 				{ home },
 			),
-		).toEqual(["D:\\Program Files\\Git", "C:\\Users\\x\\.bun"]);
+		).toEqual(["D:\\Program Files\\Git", "C:\\Users\\x\\.bun\\bin"]);
 	});
 
 	test("unresolvable programs contribute nothing", () => {
@@ -71,7 +77,7 @@ describe("toolchainRootsFor", () => {
 	});
 
 	test("a directory inside the home tree is a root like any other", () => {
-		expect(toolchainRootsFor(["C:\\Users\\x\\.bun\\bin\\bun.exe"], { home })).toEqual(["C:\\Users\\x\\.bun"]);
+		expect(toolchainRootsFor(["C:\\Users\\x\\.bun\\bin\\bun.exe"], { home })).toEqual(["C:\\Users\\x\\.bun\\bin"]);
 		expect(toolchainRootsFor(["\\\\server\\share\\tools\\x.exe"], { home })).toEqual(["\\\\server\\share\\tools"]);
 	});
 });
@@ -82,6 +88,59 @@ describe("pathCandidates", () => {
 			"C:\\Tools\\git.exe",
 			"D:\\Git\\cmd\\git.exe",
 		]);
+	});
+});
+
+describe("staged-root rewrites", () => {
+	const rewrites = [{ from: "D:\\Program Files\\Git", to: "C:\\Users\\x\\toolchains\\abc" }];
+
+	test("rewrites whole path segments only, case-insensitively", () => {
+		expect(remapToolchainText("D:\\Program Files\\Git\\cmd\\git.exe", rewrites)).toBe(
+			"C:\\Users\\x\\toolchains\\abc\\cmd\\git.exe",
+		);
+		expect(remapToolchainText("d:/program files/git/mingw64/bin", rewrites)).toBe(
+			"C:\\Users\\x\\toolchains\\abc/mingw64/bin",
+		);
+		expect(remapToolchainText("D:\\Program Files\\GitHub\\git.exe", rewrites)).toBe(
+			"D:\\Program Files\\GitHub\\git.exe",
+		);
+		expect(remapToolchainText("echo D:\\Program Files\\Git", rewrites)).toBe("echo C:\\Users\\x\\toolchains\\abc");
+	});
+
+	test("environment values and program paths go through the same rewrite", () => {
+		const env = {
+			Path: "C:\\Windows;D:\\Program Files\\Git\\cmd;D:\\Program Files\\GitHub",
+			GIT_EXEC_PATH: "D:\\Program Files\\Git\\mingw64\\libexec\\git-core",
+		};
+		expect(remapToolchainEnv(env, rewrites)).toEqual({
+			Path: "C:\\Windows;C:\\Users\\x\\toolchains\\abc\\cmd;D:\\Program Files\\GitHub",
+			GIT_EXEC_PATH: "C:\\Users\\x\\toolchains\\abc\\mingw64\\libexec\\git-core",
+		});
+		expect(remapProgramPath("D:\\Program Files\\Git\\cmd\\git.exe", rewrites)).toBe(
+			"C:\\Users\\x\\toolchains\\abc\\cmd\\git.exe",
+		);
+		expect(remapToolchainEnv({ PATH: "C:\\Windows" }, [])).toEqual({ PATH: "C:\\Windows" });
+	});
+});
+
+describe("resolveProgramOnPath", () => {
+	test("returns null for names carrying a separator or a POSIX PATH", () => {
+		expect(resolveProgramOnPath("C:\\Windows\\System32\\cmd.exe", "C:\\Windows\\System32")).toBeNull();
+		expect(resolveProgramOnPath("node", "/usr/bin:/bin")).toBeNull();
+	});
+
+	test("tries the literal name and then the .exe form", () => {
+		const base = `${process.env.LOCALAPPDATA}\\Temp\\tr-path-${process.pid}`;
+		try {
+			mkdirSync(`${base}\\bin`, { recursive: true });
+			writeFileSync(`${base}\\bin\\tool.exe`, "");
+			if (process.platform === "win32") {
+				expect(resolveProgramOnPath("tool", `${base}\\bin`)).toBe(`${base}\\bin\\tool.exe`);
+				expect(resolveProgramOnPath("missing", `${base}\\bin`)).toBeNull();
+			}
+		} finally {
+			rmSync(base, { recursive: true, force: true });
+		}
 	});
 });
 
@@ -111,7 +170,7 @@ describeWindows("detectExecutableRoots against the disk", () => {
 		try {
 			mkdirSync(`${base}\\.bun\\bin`, { recursive: true });
 			writeFileSync(`${base}\\.bun\\bin\\bun.exe`, "");
-			expect(detectExecutableRoots(null, { PATH: "", USERPROFILE: base })).toEqual([`${base}\\.bun`]);
+			expect(detectExecutableRoots(null, { PATH: "", USERPROFILE: base })).toEqual([`${base}\\.bun\\bin`]);
 		} finally {
 			rmSync(base, { recursive: true, force: true });
 		}

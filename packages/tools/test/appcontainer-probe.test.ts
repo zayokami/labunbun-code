@@ -47,12 +47,15 @@ describe("the probe script", () => {
 		// `&` is required: a quoted path at the start of a PowerShell statement
 		// is a string, not a command. `$?` is the stop because `&&` exists only
 		// in PowerShell 7, and the marker pair still names the program that
-		// failed.
+		// failed. Markers go through `[Console]::WriteLine`, which does not
+		// depend on cmdlet modules loading inside the container.
 		expect(probeCommandLine(["C:\\Tools\\git.exe"], "powershell")).toBe(
-			'Write-Output LBB-PROBE-SHELL; & "C:\\Tools\\git.exe" --version; if (-not $?) { exit 1 }; ' +
-				"Write-Output LBB-PROBE-OK-0; Write-Output LBB-PROBE-DONE",
+			'[Console]::WriteLine("LBB-PROBE-SHELL"); & "C:\\Tools\\git.exe" --version; if (-not $?) { exit 1 }; ' +
+				'[Console]::WriteLine("LBB-PROBE-OK-0"); [Console]::WriteLine("LBB-PROBE-DONE")',
 		);
-		expect(probeCommandLine([], "powershell")).toBe("Write-Output LBB-PROBE-SHELL; Write-Output LBB-PROBE-DONE");
+		expect(probeCommandLine([], "powershell")).toBe(
+			'[Console]::WriteLine("LBB-PROBE-SHELL"); [Console]::WriteLine("LBB-PROBE-DONE")',
+		);
 	});
 });
 

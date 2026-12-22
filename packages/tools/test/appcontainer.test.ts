@@ -55,7 +55,7 @@ describe("the profile name", () => {
 
 	test("the name is a profile the API will accept: lowercase, hyphens, hex", () => {
 		const name = appContainerProfileName("C:\\Ws");
-		expect(name).toMatch(/^labunbun-[0-9a-f]{16}$/);
+		expect(name).toMatch(/^labunbun-c1-[0-9a-f]{16}$/);
 		expect(name.length).toBeLessThan(64);
 	});
 
@@ -67,7 +67,7 @@ describe("the profile name", () => {
 		const offline = appContainerProfileName("C:\\Ws");
 		const net = appContainerProfileName("C:\\Ws", true);
 		expect(offline).not.toBe(net);
-		expect(net).toMatch(/^labunbun-net-[0-9a-f]{16}$/);
+		expect(net).toMatch(/^labunbun-net-c1-[0-9a-f]{16}$/);
 		// Case and separators still fold: `c:/ws` online is the same profile.
 		expect(net).toBe(appContainerProfileName("c:/ws", true));
 		// And a different workspace's net profile is a different profile.
@@ -82,8 +82,8 @@ describe("the profile name", () => {
 		const write = appContainerProfileName("C:\\Ws", true);
 		const readOnly = appContainerProfileName("C:\\Ws", true, true);
 		expect(readOnly).not.toBe(write);
-		expect(readOnly).toMatch(/^labunbun-net-ro-[0-9a-f]{16}$/);
-		expect(appContainerProfileName("C:\\Ws", false, true)).toMatch(/^labunbun-ro-[0-9a-f]{16}$/);
+		expect(readOnly).toMatch(/^labunbun-net-ro-c1-[0-9a-f]{16}$/);
+		expect(appContainerProfileName("C:\\Ws", false, true)).toMatch(/^labunbun-ro-c1-[0-9a-f]{16}$/);
 		// Case and separators still fold, and a different workspace still differs.
 		expect(readOnly).toBe(appContainerProfileName("c:/ws", true, true));
 		expect(readOnly).not.toBe(appContainerProfileName("C:\\Other", true, true));
@@ -1185,11 +1185,16 @@ describeWindows("the protected directory inside a grant", () => {
 				expect(create.exitCode).not.toBe(42);
 				expect(existsSync(`${gitDir}\\evil.txt`)).toBe(false);
 
-				const del = runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c del "${gitDir}\\config" && exit 42`, {
+				// `del` is judged by the file system, not by `&& exit 42`: under a
+				// token carrying the sandbox capability, cmd's `del` prints the path
+				// and leaves ERRORLEVEL at 0 even though the delete was refused (the
+				// file stays put, measured) — the same "Access is denied." line as a
+				// token without one. The file surviving unchanged is the real witness.
+				runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c del "${gitDir}\\config"`, {
 					cwd: workspace,
 				});
-				expect(del.exitCode).not.toBe(42);
 				expect(existsSync(`${gitDir}\\config`)).toBe(true);
+				expect(readFileSync(`${gitDir}\\config`, "utf8")).toBe("[core]\n");
 
 				// The host keeps full access through its own ACE: the
 				// narrowing moved the container SID's mask, nothing else.

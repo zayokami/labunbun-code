@@ -925,6 +925,7 @@ describe("networkConfinement", () => {
 		// over-claim direction: a user told the OS denies every route while
 		// their proxy-routed command is wide open.
 		["appcontainer", "linux", "no-os-backend"],
+		["appcontainer", "win32", "proxy-ports"],
 		["unavailable", "linux", "backend-missing"],
 		["native", "linux", "proxy-bridge"],
 		// The platform split on the native case, both directions named: the
@@ -980,9 +981,6 @@ describe("networkConfinementReason", () => {
 	 * `describeSandboxBackend` prints.
 	 */
 	test("on Windows the reason is about the machine, not the build", () => {
-		expect(networkConfinementReason("no-os-backend", "win32", "appcontainer")).toContain(
-			"listens on loopback, which a container child cannot reach",
-		);
 		expect(networkConfinementReason("no-os-backend", "win32", "simulated", "the probe declined")).toContain(
 			"the probe declined",
 		);
@@ -996,10 +994,11 @@ describe("networkConfinementReason", () => {
 		// override is only where the table is false.
 		expect(networkConfinementReason("no-os-backend", "linux")).toContain("ships no OS-level sandbox");
 		expect(networkConfinementReason("backend-missing", "win32", "simulated")).toContain("not installed here");
-		// And the caveat `/permissions` builds carries the machine sentence —
-		// the same wording, under the sentence about the same runtime.
-		const text = describeNetworkPolicy("restricted", allow("example.com"), "no-os-backend", "win32", "appcontainer");
-		expect(text).toContain("does not confine the network axis");
+		// A selected Windows container holds the restricted axis now, through
+		// the network-less profile and the loopback exemption.
+		expect(networkConfinement("appcontainer", "workspace-write", "restricted", "win32")).toBe("proxy-ports");
+		const text = describeNetworkPolicy("restricted", allow("example.com"), "proxy-ports", "win32", "appcontainer");
+		expect(text).toContain("proxy's own loopback ports");
 		expect(text).not.toContain("ships no OS-level sandbox");
 	});
 

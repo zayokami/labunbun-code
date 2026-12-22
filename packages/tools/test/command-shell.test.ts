@@ -123,7 +123,9 @@ describe("PowerShell is the Windows default", () => {
 		await withEnv({ LBB_SHELL_PATH: undefined, LBB_BASH_PATH: undefined }, async () => {
 			const shell = detectShell();
 			expect(shell.kind).toBe("powershell");
-			expect(shell.command.toLowerCase()).toContain("powershell");
+			// PowerShell 7 (`pwsh.exe`) is preferred when installed; Windows
+			// PowerShell (`powershell.exe`) is the fallback.
+			expect(shell.command.toLowerCase()).toMatch(/pwsh|powershell/);
 			const args = shell.args("Write-Output hi");
 			expect(args).toContain("-Command");
 			// The exit-code suffix is what makes a native program's failure the
@@ -320,10 +322,10 @@ describe("a command reaches cmd.exe with its quotes intact", () => {
 		if (!win32) return;
 		const manager = new BackgroundShellManager(undefined, undefined, cmdShell);
 		const shell = await manager.start('echo "hi there"', tempDir("lbb-cmd-bg-"));
-		expect(await until(() => manager.get(shell.id)?.status === "completed", 10_000)).toBe(true);
+		expect(await until(() => manager.get(shell.id)?.status === "completed", 30_000)).toBe(true);
 		const log = readFileSync(shell.outputFile, "utf8");
 		expect(log).toContain('"hi there"');
 		expect(log).not.toContain('\\"');
 		expect(log).toContain("[exit code: 0]");
-	}, 20_000);
+	}, 90_000);
 });

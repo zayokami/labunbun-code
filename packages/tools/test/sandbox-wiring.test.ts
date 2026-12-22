@@ -686,12 +686,18 @@ describe("what the user is told", () => {
 		expect(appcontainer).toContain("Version-control metadata inside a granted root is narrowed on disk");
 		expect(appcontainer).toContain("A .git that does not exist yet is not narrowed");
 		expect(appcontainer).not.toContain("version-control metadata is refused for writing");
-		// The restricted-axis gap is stated too, because the reader this sentence
-		// reaches cannot be handed the axis: a `restricted` command is never
-		// confined here (the proxy is on loopback, which the container child
-		// cannot reach, measured), and someone told "enforced by the OS" would
-		// rely on a confinement they do not have.
-		expect(appcontainer).toContain("restricted network axis is not confined");
+		// A restricted network is kernel-held too now; the sentence must not
+		// repeat the old gap, and it must name the mechanism when asked.
+		expect(appcontainer).not.toContain("restricted network axis is not confined");
+		const restrictedNetwork = describeSandboxBackend(
+			"appcontainer",
+			"workspace-write",
+			"win32",
+			undefined,
+			true,
+			"restricted",
+		);
+		expect(restrictedNetwork).toContain("restricted network axis is kernel-held");
 		// And it must not name a wrapper program: the confinement is the child's
 		// own token, not an argv in front of the shell.
 		expect(appcontainer).not.toContain("sandbox-exec");
@@ -1085,24 +1091,19 @@ describe("the Windows AppContainer branch, selected by the resolver", () => {
 		expect(resolution.grantRoots).toEqual([canonical(cwd)]);
 	});
 
-	test("a restricted network keeps the simulated answer, backend or none", () => {
-		// The measured reason, and it is the one that is easy to get wrong: the
-		// proxy that enforces the axis listens on loopback, and a container child
-		// cannot reach it — so confining a restricted command would enforce the
-		// axis by breaking the network, every allowed domain failing alongside
-		// every denied one. `simulated` is where the tool layer and the proxy
-		// still hold the axis, which is an honest answer rather than a broken
-		// one.
+	test("a restricted network resolves to a network-less container profile", () => {
+		// The proxy stays on the host; the container carries no internet
+		// capability and gets a loopback exemption for the proxy's ports, so it
+		// can reach the proxy and nothing else. `network: false` is what selects
+		// the capability-free profile and the loopback-exempt grant.
 		const restricted: NetworkAxis = {
 			access: "restricted",
 			domains: [{ pattern: "registry.npmjs.org", permission: "allow" }],
 		};
 		const resolution = resolveSandboxExecution({ ...win32, policy: confined(workspace(), restricted) });
-		expect(resolution.kind).toBe("simulated");
-		// The reason is the axis, not the probe — the backend was usable — and
-		// a user reading "not selected" without the axis would go looking for
-		// a missing backend that is right there.
-		expect(resolution.kind === "simulated" ? resolution.reason : "").toContain("loopback");
+		expect(resolution.kind).toBe("appcontainer");
+		if (resolution.kind !== "appcontainer") return;
+		expect(resolution.network).toBe(false);
 	});
 
 	test("a declined probe's own reason is the reason the resolution carries, verbatim", () => {
@@ -2127,20 +2128,20 @@ describe("the confiner hands the non-Bash spawns exec's own answer", () => {
 		}
 	});
 
-	test("the Windows container branch is not an argv, so the spec stays the caller's", async () => {
+	test("the Windows container branch fails closed when it cannot run the command in the container", async () => {
 		const cwd = workspace();
 		const exec = new ChildProcessExecOperations({ platform: "win32", hasNativeBackend: false, hasAppContainer: true });
-		const spec = await exec.confineSpawn({
-			policy: buildSandboxPolicy({ sandbox: "workspace-write", workspace: cwd }),
-			command: "node",
-			args: ["-e", "1"],
-		});
-		// The container needs `CreateProcessW` and its attribute list; a plain
-		// `child_process` spawn cannot express it, so the spawn is handed back
-		// unchanged — and the doctor's list says so from the other side.
-		expect(spec.command).toBe("node");
-		expect(spec.args).toEqual(["-e", "1"]);
-		expect(spec.env).toBeUndefined();
+		// The container needs `CreateProcessW` and its attribute list, so the
+		// confiner hands back a relay spec when it can run the command — and
+		// rejects, never silently returning an unconfined spawn, when it cannot
+		// resolve the program or the container APIs are unavailable here.
+		await expect(
+			exec.confineSpawn({
+				policy: buildSandboxPolicy({ sandbox: "workspace-write", workspace: cwd }),
+				command: "node",
+				args: ["-e", "1"],
+			}),
+		).rejects.toThrow(/cannot run|not found on PATH|userenv|container/);
 	});
 });
 
@@ -2865,9 +2866,9 @@ describe("the read-only sandbox is refused where no wrapper can hold it", () => 
 		expect(resolution.protectedRoots).toEqual([]);
 	});
 
-	test("with the restricted network axis the container cannot hold it, so it is refused", () => {
-		// A restricted axis lives on the loopback proxy, which a container child
-		// cannot reach; running it unconfined would grant the workspace's writes.
+	test("with the restricted network axis the container still holds read-only", () => {
+		// Read-only rides the same network-less profile and loopback-exempt
+		// grant as workspace-write; the mask still refuses every write.
 		const cwd = workspace();
 		const restricted = buildSandboxPolicy({ sandbox: "read-only", workspace: cwd, network: "restricted" });
 		const resolution = resolveSandboxExecution({
@@ -2878,7 +2879,10 @@ describe("the read-only sandbox is refused where no wrapper can hold it", () => 
 			hasAppContainer: true,
 			executableRoots: [],
 		});
-		expect(resolution.kind).toBe("refused");
+		expect(resolution.kind).toBe("appcontainer");
+		if (resolution.kind !== "appcontainer") return;
+		expect(resolution.readOnly).toBe(true);
+		expect(resolution.network).toBe(false);
 	});
 
 	test("with bubblewrap, it runs under the wrapper, and the argv carries no writable bind", () => {
@@ -2953,11 +2957,11 @@ describe("the read-only sandbox is refused where no wrapper can hold it", () => 
 		const container = describeSandboxBackend("appcontainer", "read-only", "win32");
 		expect(container).toContain("enforced by the OS");
 		expect(container).toContain("read and execute only");
-		// The container's read-only grant is reachable only on the enabled axis;
-		// a restricted session must not read a sentence claiming enforcement.
+		// The container's read-only grant works on the restricted axis too:
+		// the network-less profile plus the loopback exemption holds it.
 		const restricted = describeSandboxBackend("appcontainer", "read-only", "win32", undefined, true, "restricted");
-		expect(restricted).toContain("not enforced here");
-		expect(restricted).not.toContain("enforced by the OS");
+		expect(restricted).toContain("enforced by the OS");
+		expect(restricted).toContain("restricted network axis is kernel-held");
 	});
 
 	test("the writable-roots line and the simulated summary both say the sandbox is read-only", () => {

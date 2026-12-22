@@ -82,6 +82,10 @@ export function installRootOf(program: string | null | undefined): string | null
 	while (BIN_CLASS_COMPONENTS.has(lastComponent(dir).toLowerCase())) {
 		const parent = parentOf(dir);
 		if (parent === "" || parent === dir) break;
+		// A hidden home directory such as ~/.bun holds caches, not just the
+		// executable; keep the grant on its bin directory instead of climbing
+		// to the whole tree.
+		if (lastComponent(parent).startsWith(".")) break;
 		dir = parent;
 	}
 	return dir;
@@ -123,6 +127,77 @@ export function toolchainRootsFor(
 		roots.push(root);
 	}
 	return roots;
+}
+
+/**
+ * A toolchain root the container cannot be granted on disk, replaced by a
+ * staged copy it can reach. `from` is the root the machine's programs live in,
+ * `to` the copy the confined child is granted — paths and environment values
+ * that name the former are rewritten to the latter before a confined spawn.
+ */
+export interface ToolchainRewrite {
+	readonly from: string;
+	readonly to: string;
+}
+
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Rewrite every occurrence of a staged root inside `text` to its replacement.
+ *
+ * The match is case-insensitive (Windows paths are) and ends on a boundary the
+ * way `isWithinRoot` ends one: the root must be followed by a separator, a
+ * list separator, a quote, whitespace, or the end of the text — so
+ * `D:\Program Files\Git` never matches inside `D:\Program Files\GitHub`.
+ * Everything else in the text is left byte-for-byte as it was.
+ */
+export function remapToolchainText(text: string, rewrites: readonly ToolchainRewrite[]): string {
+	let out = text;
+	for (const rewrite of rewrites) {
+		const from = rewrite.from.replace(/[\\/]+$/, "");
+		if (from === "" || from === rewrite.to) continue;
+		// Both separators match and both stay in the suffix, so a forward-slash
+		// spelling of the same root is rewritten as well as the canonical one.
+		const fromPattern = from.split(/[\\/]/).map(escapeRegExp).join("[\\\\/]");
+		const pattern = new RegExp(`${fromPattern}(?=[\\\\/;"'\\s]|$)`, "gi");
+		out = out.replace(pattern, () => rewrite.to);
+	}
+	return out;
+}
+
+/** A program path rewritten through the staged toolchain roots. */
+export function remapProgramPath(program: string, rewrites: readonly ToolchainRewrite[]): string {
+	return remapToolchainText(program, rewrites);
+}
+
+/** A child environment rewritten through the staged toolchain roots; the same object when nothing was staged. */
+export function remapToolchainEnv(
+	env: Readonly<Record<string, string>>,
+	rewrites: readonly ToolchainRewrite[],
+): Record<string, string> {
+	if (rewrites.length === 0) return env as Record<string, string>;
+	const out: Record<string, string> = {};
+	for (const [key, value] of Object.entries(env)) out[key] = remapToolchainText(value, rewrites);
+	return out;
+}
+
+/**
+ * Resolve a bare command name against a Windows `PATH`, the way `CreateProcessW`
+ * searches when no directory is named: the literal name first, then with
+ * `.exe` appended when it carries no extension. Names with a separator are
+ * returned as given — resolving them is the caller's path question.
+ */
+export function resolveProgramOnPath(name: string, pathValue: string): string | null {
+	if (name === "" || name.includes("\\") || name.includes("/")) return null;
+	const ext = name.includes(".") ? [name] : [name, `${name}.exe`];
+	for (const candidateName of ext) {
+		for (const candidate of pathCandidates(candidateName, pathValue)) {
+			if (isFileSync(candidate)) return candidate;
+		}
+	}
+	return null;
 }
 
 /** The programs whose absence from a container would break a session's toolchain. */

@@ -411,6 +411,40 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 		await runBridge(argv.slice(1));
 		return 0;
 	}
+	// The Windows container relay uses the same re-entry: a confined MCP stdio
+	// server or hook command is spawned through this executable when there is no
+	// script to point at, exactly as `relayRuntime` describes.
+	if (argv[0] === "__relay") {
+		const { runRelay } = await import("@labunbun/tools");
+		await runRelay(argv.slice(1));
+		return 0;
+	}
+	// The one-time elevated Windows sandbox provisioning pass. Run in an
+	// elevated console; it grants the sandbox capability stat/traverse on the
+	// directories an AppContainer child cannot get any other way.
+	if (argv[0] === "__sandbox-provision") {
+		const { provisionWindowsSandboxAccess } = await import("@labunbun/tools");
+		const result = provisionWindowsSandboxAccess();
+		if (result.error !== undefined) {
+			console.error(result.error);
+			return 1;
+		}
+		console.log(`sandbox capability: ${result.capabilitySid ?? "(unavailable)"}`);
+		let failed = false;
+		for (const entry of result.entries) {
+			if (entry.error !== undefined) {
+				failed = true;
+				console.log(`  failed   ${entry.path}: ${entry.error}`);
+			} else {
+				console.log(`  ${entry.changed ? "granted " : "present "} ${entry.path}`);
+			}
+		}
+		if (failed) {
+			console.error("Run this command from an elevated console (Administrator).");
+			return 1;
+		}
+		return 0;
+	}
 	const args = parseArgs(argv);
 
 	if (args.version) {

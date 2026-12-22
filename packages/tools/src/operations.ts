@@ -18,10 +18,12 @@ import {
 	canonicalPathForChild,
 	confinedCommandLine,
 	confinedEnvBlock,
+	confinedPowerShellArgv,
 	confinedProgramName,
 	containerCanExecute,
 	containerShellRefusal,
 	DEFAULT_GRANT_LINGER_MS,
+	ensureSandboxAncestorAccess,
 	flushIdleWorkspaceGrants,
 	releaseWorkspaceGrant,
 	runConfined,
@@ -35,8 +37,17 @@ import {
 	sandboxBackendFor,
 } from "./sandbox/index.ts";
 import { type NetworkProxy, portsOf, startNetworkProxy } from "./sandbox/proxy.ts";
+import { encodeRelayConfig, relayRuntime } from "./sandbox/relay.ts";
 import { feedSeccompFilter, SECCOMP_FD, seccompFilter } from "./sandbox/seccomp.ts";
-import { installRootOf, isFileSync, pathCandidates } from "./sandbox/toolchain-roots.ts";
+import {
+	installRootOf,
+	isFileSync,
+	pathCandidates,
+	remapProgramPath,
+	remapToolchainEnv,
+	remapToolchainText,
+	resolveProgramOnPath,
+} from "./sandbox/toolchain-roots.ts";
 import { type ShellKind, shellKindOf } from "./shell-kind.ts";
 
 export type { SandboxExecution } from "./sandbox/index.ts";
@@ -383,7 +394,7 @@ function underRoot(root: string, rest: string): string {
  * `native 2>&1` leaves `$?` false for a program that exited 0 after writing to
  * stderr; the newest error record names that case (`NativeCommandError*`).
  */
-function powershellScript(command: string): string {
+export function powershellScript(command: string): string {
 	return [
 		"$ProgressPreference = 'SilentlyContinue'",
 		"try { $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}",
@@ -443,17 +454,28 @@ function configuredShell(env: NodeJS.ProcessEnv): string | undefined {
 }
 
 /**
- * The PowerShell this machine will run by default: Windows PowerShell first,
- * then PowerShell 7 when that is the only one PATH carries.
+ * The PowerShell this machine will run by default: PowerShell 7 first, then
+ * Windows PowerShell.
  *
- * Windows PowerShell lives under System32, which every container child can
- * execute without a grant. PowerShell 7 lives under Program Files, where the
- * Windows container needs a grant that may not be possible on the machine. A
- * default that keeps the sandbox selectable is worth more than the newer
- * grammar, and `LBB_SHELL_PATH` is how a user asks for 7.
+ * Inside an AppContainer, Windows PowerShell 5.1 cannot start external
+ * programs at all (measured: `& '…\git.exe' --version` fails with "Cannot
+ * find drive. A drive with the name 'Microsoft.PowerShell.Core\FileSystem'
+ * does not exist", while its built-in cmdlets still run), so a session whose
+ * shell is 5.1 cannot use the container for real commands. PowerShell 7 runs
+ * native programs inside the container, and lives under `Program Files`,
+ * whose ACL already exposes it to application packages on the system drive.
+ * `LBB_SHELL_PATH` still names the shell outright.
  */
 function windowsPowerShell(env: NodeJS.ProcessEnv): string | undefined {
 	const pathValue = env.PATH ?? env.Path ?? "";
+	for (const candidate of pathCandidates("pwsh.exe", pathValue)) {
+		if (isFileSync(candidate)) return candidate;
+	}
+	const programFiles = env.ProgramFiles;
+	if (programFiles !== undefined && programFiles !== "") {
+		const conventionalPwsh = underRoot(programFiles, "PowerShell\\7\\pwsh.exe");
+		if (isFileSync(conventionalPwsh)) return conventionalPwsh;
+	}
 	for (const candidate of pathCandidates("powershell.exe", pathValue)) {
 		if (isFileSync(candidate)) return candidate;
 	}
@@ -461,9 +483,6 @@ function windowsPowerShell(env: NodeJS.ProcessEnv): string | undefined {
 	if (systemRoot !== undefined && systemRoot !== "") {
 		const conventional = underRoot(systemRoot, "System32\\WindowsPowerShell\\v1.0\\powershell.exe");
 		if (isFileSync(conventional)) return conventional;
-	}
-	for (const candidate of pathCandidates("pwsh.exe", pathValue)) {
-		if (isFileSync(candidate)) return candidate;
 	}
 	return undefined;
 }
@@ -806,6 +825,58 @@ export class ChildProcessExecOperations implements ExecOperations {
 		// configuration happened to name.
 		const proxyEnv = proxy?.env;
 		const env = options.env === undefined && proxyEnv === undefined ? undefined : { ...options.env, ...proxyEnv };
+		if (resolution.kind === "appcontainer") {
+			// A plain child_process spawn cannot carry the container attributes, so
+			// the spec launches the relay instead: the relay starts the real command
+			// with `spawnConfined` under the same profile and pipes stdio through.
+			// This host holds the ACL grant for the child's lifetime — it never sees
+			// the spawned relay exit, so the reference stays until this process ends,
+			// and the ACEs name the profile's deterministic SID that the next
+			// acquire reuses.
+			const rewrites = this.#runtime.toolchainRewrites ?? [];
+			const pathValue = options.env?.PATH ?? options.env?.Path ?? process.env.PATH ?? process.env.Path ?? "";
+			const found = resolveProgramOnPath(options.command, pathValue);
+			if (found === null && !options.command.includes("\\") && !options.command.includes("/")) {
+				throw new Error(`the Windows container sandbox cannot run ${options.command}: it was not found on PATH`);
+			}
+			const program = remapProgramPath(found ?? confinedProgramName(options.command), rewrites);
+			const grantedRoots = [...resolution.grantRoots, ...resolution.executableRoots];
+			if (!containerCanExecute(program, grantedRoots)) {
+				throw new Error(containerShellRefusal(program));
+			}
+			const grant = acquireWorkspaceGrant(
+				resolution.workspace,
+				resolution.network,
+				resolution.grantRoots.slice(1),
+				resolution.executableRoots,
+				resolution.protectedRoots,
+				resolution.readOnly,
+				!resolution.network,
+			);
+			if (grant.error !== undefined || grant.profile === undefined) {
+				throw new Error(grant.error ?? "the container profile could not be established");
+			}
+			const cwd = canonicalPathForChild(options.cwd ?? process.cwd());
+			// The relay's child starts in this cwd; its ancestors need the same
+			// stat/traverse door the granted roots' ancestors get.
+			ensureSandboxAncestorAccess([cwd]);
+			const config = encodeRelayConfig({
+				workspace: resolution.workspace,
+				network: resolution.network,
+				readOnly: resolution.readOnly,
+				command: program,
+				args: (options.args ?? []).map((arg) => remapToolchainText(arg, rewrites)),
+				cwd,
+				rewrites: [...rewrites],
+			});
+			const relay = relayRuntime();
+			return {
+				command: relay[0] as string,
+				args: [...relay.slice(1), config],
+				env,
+				cwd: options.cwd,
+			};
+		}
 		if (resolution.kind === "native") {
 			return {
 				command: resolution.execution.argv[0],
@@ -928,10 +999,14 @@ export class ChildProcessExecOperations implements ExecOperations {
 		// through to the plain spawn below.
 		// Long-form design notes: docs/dev/tools.md
 		if (resolution.kind === "appcontainer") {
+			// The roots the probe staged are granted under their staged paths;
+			// every spelling of an original root in the program name, the command
+			// text, and the environment is rewritten to the copy the grant covers.
+			const toolchainRewrites = this.#runtime.toolchainRewrites ?? [];
 			// Refuse before the grant is acquired when this session's shell cannot
 			// execute inside the container; fail closed.
 			// Long-form design notes: docs/dev/tools.md
-			const shellProgram = confinedProgramName(shellCommand);
+			const shellProgram = remapProgramPath(confinedProgramName(shellCommand), toolchainRewrites);
 			// Both grant lists count: the shell only has to be executable, and a
 			// `write` root's full-access ACE carries execute just as the
 			// read+execute roots do.
@@ -950,6 +1025,7 @@ export class ChildProcessExecOperations implements ExecOperations {
 				resolution.executableRoots,
 				resolution.protectedRoots,
 				resolution.readOnly,
+				!resolution.network,
 			);
 			if (grant.error !== undefined || grant.profile === undefined) {
 				// Fail closed and legibly: no grant means the child could not
@@ -966,7 +1042,7 @@ export class ChildProcessExecOperations implements ExecOperations {
 			// the block format `CreateProcessW` demands, all from the one value
 			// defined above — `confinedEnv` is that value with the undefined
 			// pseudo-variables removed, for the reason given where it is built.
-			const envBlock = confinedEnvBlock(confinedEnv);
+			const envBlock = confinedEnvBlock(remapToolchainEnv(confinedEnv, toolchainRewrites));
 			// Declared outside the try so the `finally` can append the cleanup
 			// error to whatever result the run produced, without the run's own
 			// assignment having to know the cleanup exists.
@@ -979,7 +1055,13 @@ export class ChildProcessExecOperations implements ExecOperations {
 				// .NET's `Access to the path ... is denied` — the runtime resolves
 				// its cwd itself at start-up, and it resolved a spelling the ACE did
 				// not cover. Best-effort: an unresolvable cwd is handed over spelled.
-				const confined = runConfined(grant.profile, confinedCommandLine([shellProgram, ...args(command)]), {
+				const confinedCommand = remapToolchainText(command, toolchainRewrites);
+				const shellKind = this.#shell.kind ?? shellKindOf(shellCommand);
+				const confinedArgv =
+					shellKind === "powershell"
+						? confinedPowerShellArgv(shellProgram, powershellScript(confinedCommand))
+						: [shellProgram, ...args(confinedCommand)];
+				const confined = runConfined(grant.profile, confinedCommandLine(confinedArgv), {
 					cwd: canonicalPathForChild(cwd),
 					env: envBlock,
 					timeoutMs,

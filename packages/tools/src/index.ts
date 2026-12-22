@@ -92,6 +92,10 @@ export {
 	type RepoMapWatchOptions,
 	watchRepoMap,
 } from "./repomap-watch.ts";
+// The one-time elevated Windows sandbox provisioning pass: grants the sandbox
+// capability read+execute on the directory ancestors an AppContainer child
+// cannot otherwise stat (drive roots, Users, the profile directory).
+export { provisionWindowsSandboxAccess, sandboxCapabilitySid } from "./sandbox/appcontainer.ts";
 // The bridge process, reached two ways: a source checkout runs
 // `sandbox/bridge-main.ts` beside the tools package, and a compiled binary
 // re-enters the CLI's main with `__bridge` — see `bridgeRuntime` in
@@ -111,6 +115,11 @@ export {
 	type SandboxBackend,
 	sandboxBackendFor,
 } from "./sandbox/index.ts";
+// The Windows container relay, reached the same two ways the bridge is: a
+// source checkout runs `sandbox/relay-main.ts`, and a compiled binary
+// re-enters the CLI's main with `__relay` — see `relayRuntime` in
+// `sandbox/relay.ts`.
+export { runRelay } from "./sandbox/relay.ts";
 // The policy builder itself, for callers that exec a command outside the Bash
 // tool — the "!" shell passthrough — and must run it under the same sandbox the
 // tool would have built.

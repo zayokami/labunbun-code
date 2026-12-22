@@ -364,17 +364,11 @@ const REASON_BY_CONFINEMENT: Record<Exclude<NetworkConfinement, "proxy-ports" | 
  * The one-line reason a given confinement has the proxy as the whole boundary.
  *
  * `no-os-backend`'s table sentence is about the build, and it stopped being the
- * whole truth when Windows grew a backend: on a machine whose container exists
- * the honest line is about the machine. The distinction lives here rather than
- * in a caller because a caller that restated it could contradict the other
- * sentence on the same screen — `/permissions` prints `describeSandboxBackend`
- * and this, for one runtime — so the two Windows sentences use the same words
- * as `describeSandboxBackend`'s for the same facts: a selected container does
- * not take a restricted command (the proxy that enforces the axis lives on
- * loopback, out of a container child's reach), and a declined one carries the
- * probe's own why. `backend` is the caller's `SandboxBackend`; only
- * `"appcontainer"` changes the sentence, and every other value lands on the
- * machine's answer, which is the safe direction on Windows.
+ * whole truth when Windows grew a backend: on Windows the honest line is about
+ * the machine. A selected container now holds the restricted axis too (the
+ * network-less profile plus the loopback exemption for the enforcing proxy),
+ * so `no-os-backend` on Windows is reached only when the probe declined, and
+ * the reason carries the probe's own why.
  *
  * `platform` has no default on purpose: a default of `process.platform` would
  * make every caller that omits it — a test above all — read whichever machine
@@ -383,13 +377,11 @@ const REASON_BY_CONFINEMENT: Record<Exclude<NetworkConfinement, "proxy-ports" | 
 export function networkConfinementReason(
 	confinement: Exclude<NetworkConfinement, "proxy-ports" | "proxy-bridge">,
 	platform: string,
-	backend?: string,
+	_backend?: string,
 	appContainerReason?: string,
 ): string {
 	if (confinement === "no-os-backend" && platform === "win32") {
-		return backend === "appcontainer"
-			? "The Windows container does not confine the network axis: the proxy that enforces it listens on loopback, which a container child cannot reach, so that command runs on the tool-layer policy and the proxy rather than being held by the container."
-			: `This machine's Windows container backend was not selected: ${appContainerReason ?? "the container probe did not select it for this session"}.`;
+		return `This machine's Windows container backend was not selected: ${appContainerReason ?? "the container probe did not select it for this session"}.`;
 	}
 	return REASON_BY_CONFINEMENT[confinement];
 }

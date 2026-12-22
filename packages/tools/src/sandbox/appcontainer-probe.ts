@@ -31,11 +31,19 @@ import {
 	canonicalPathForChild,
 	confinedCommandLine,
 	confinedEnvBlock,
+	confinedPowerShellArgv,
 	confinedProgramName,
 	releaseWorkspaceGrant,
 	runConfined,
 } from "./appcontainer.ts";
-import { detectExecutableRoots, resolveToolchainPrograms } from "./toolchain-roots.ts";
+import {
+	detectExecutableRoots,
+	remapProgramPath,
+	remapToolchainEnv,
+	resolveToolchainPrograms,
+	type ToolchainRewrite,
+} from "./toolchain-roots.ts";
+import { stageToolchainRoot } from "./toolchain-stage.ts";
 
 /** What the probe needs from a shell: how to name it, how to make it run one command. */
 export interface ProbeShell {
@@ -52,6 +60,12 @@ export interface AppContainerProbeResult {
 	reason?: string;
 	/** The read+execute roots a confined command needs; the roots the probe verified. */
 	executableRoots: readonly string[];
+	/**
+	 * Toolchain roots the machine's DACL refused grants on, rewritten to the
+	 * user-owned staged copies the grant did land on. Confined spawns rewrite
+	 * program paths and environment values through this list.
+	 */
+	toolchainRewrites: readonly ToolchainRewrite[];
 }
 
 /** Printed once the shell itself is running — its absence is what a shell that died at startup looks like. */
@@ -78,13 +92,16 @@ function okMarker(index: number): string {
  */
 export function probeCommandLine(programs: readonly string[], kind: ShellKind = "cmd"): string {
 	if (kind === "powershell") {
-		const steps = [`Write-Output ${SHELL_MARKER}`];
+		// `[Console]::WriteLine` rather than `Write-Output`: PowerShell 7's
+		// cmdlet modules may not load inside the container, and the marker must
+		// not depend on a module the probe is not testing.
+		const steps = [`[Console]::WriteLine("${SHELL_MARKER}")`];
 		programs.forEach((program, index) => {
 			steps.push(`& "${program}" --version`);
 			steps.push("if (-not $?) { exit 1 }");
-			steps.push(`Write-Output ${okMarker(index)}`);
+			steps.push(`[Console]::WriteLine("${okMarker(index)}")`);
 		});
-		steps.push(`Write-Output ${DONE_MARKER}`);
+		steps.push(`[Console]::WriteLine("${DONE_MARKER}")`);
 		return steps.join("; ");
 	}
 	const steps = [`echo ${SHELL_MARKER}`];
@@ -190,13 +207,19 @@ export function probeAppContainerSelection(
 	run: typeof runConfined = runConfined,
 ): AppContainerProbeResult {
 	if (process.platform !== "win32") {
-		return { available: false, reason: "the container backend exists only on Windows hosts", executableRoots: [] };
+		return {
+			available: false,
+			reason: "the container backend exists only on Windows hosts",
+			executableRoots: [],
+			toolchainRewrites: [],
+		};
 	}
 	if (!appContainerAvailable()) {
 		return {
 			available: false,
 			reason: "userenv.dll and kernel32 are not loadable, so the container API is unavailable",
 			executableRoots: [],
+			toolchainRewrites: [],
 		};
 	}
 	if (shell === null || shell === undefined) {
@@ -204,10 +227,10 @@ export function probeAppContainerSelection(
 			available: false,
 			reason: "no shell was resolved to probe, so the container cannot be judged for this session",
 			executableRoots: [],
+			toolchainRewrites: [],
 		};
 	}
-	const shellProgram = confinedProgramName(shell.command);
-	const roots = detectExecutableRoots(shell.command, env);
+	let roots = detectExecutableRoots(shell.command, env);
 	const workspace = probeWorkspacePath();
 	try {
 		mkdirSync(workspace, { recursive: true });
@@ -216,14 +239,44 @@ export function probeAppContainerSelection(
 			available: false,
 			reason: `the probe workspace could not be created: ${String(error)}`,
 			executableRoots: [],
+			toolchainRewrites: [],
 		};
 	}
 	// The same call production makes before a confined command, with the same
-	// all-or-nothing rule: a root this fails on is a root production would
-	// fail on, and declining now is the difference between a session that runs
-	// outside the container and one whose every command errors on a grant.
-	const grant = acquireWorkspaceGrant(workspace, true, [], roots);
-	if (grant.error !== undefined || grant.profile === undefined) {
+	// all-or-nothing rule: a root this fails on is a root production would fail
+	// on. One refusal has a recovery path: access-denied rewriting a toolchain
+	// root's DACL (a program directory on another drive, owned by
+	// Administrators) means the root cannot be granted in place, so a
+	// user-owned copy is staged and granted, and the spawn below is pointed at
+	// the copy. Any other failure declines.
+	let profile: ReturnType<typeof acquireWorkspaceGrant>["profile"];
+	const rewrites: ToolchainRewrite[] = [];
+	const stagingPrograms = resolveToolchainPrograms(shell.command, env);
+	for (let attempt = 0; ; attempt += 1) {
+		const grant = acquireWorkspaceGrant(workspace, true, [], roots);
+		if (grant.error === undefined && grant.profile !== undefined) {
+			profile = grant.profile;
+			break;
+		}
+		const denied = grant.deniedRoot;
+		const target = denied === undefined ? undefined : roots.find((root) => root.toLowerCase() === denied.toLowerCase());
+		if (target !== undefined && attempt <= roots.length) {
+			const staged = stageToolchainRoot(target, stagingPrograms, { env });
+			if (staged.staged !== undefined) {
+				const copy = staged.staged;
+				roots = roots.map((root) => (root === target ? copy : root));
+				rewrites.push({ from: target, to: copy });
+				continue;
+			}
+			return {
+				available: false,
+				reason:
+					`the container cannot reach this machine's toolchain: ${grant.error ?? "the profile could not be established"}. ` +
+					`Staging a user-owned copy of ${target} failed: ${staged.error ?? "unknown error"}`,
+				executableRoots: [],
+				toolchainRewrites: [],
+			};
+		}
 		return {
 			available: false,
 			reason:
@@ -232,33 +285,45 @@ export function probeAppContainerSelection(
 				"path into the container; a toolchain under the user profile, or one under a program directory the " +
 				"system drive already exposes to application packages, does",
 			executableRoots: [],
+			toolchainRewrites: [],
+		};
+	}
+	if (profile === undefined) {
+		return {
+			available: false,
+			reason: "the profile could not be established",
+			executableRoots: [],
+			toolchainRewrites: [],
 		};
 	}
 	// The shell itself is the spawn below, so the script runs only the resolved
-	// toolchain programs — through the same resolver the roots came from.
-	const programs = resolveToolchainPrograms(null, env);
+	// toolchain programs — through the same resolver the roots came from, with
+	// every program under a staged root spelled as its staged copy.
+	const shellProgram = remapProgramPath(confinedProgramName(shell.command), rewrites);
+	const programs = resolveToolchainPrograms(null, env).map((program) => remapProgramPath(program, rewrites));
 	const envBlock = confinedEnvBlock(
-		Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+		remapToolchainEnv(
+			Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+			rewrites,
+		),
 	);
 	let verdict: ProbeVerdict;
 	try {
-		const confined = run(
-			grant.profile,
-			confinedCommandLine([
-				shellProgram,
-				...shell.args(probeCommandLine(programs, shell.kind ?? shellKindOf(shell.command))),
-			]),
-			{
-				cwd: canonicalPathForChild(workspace),
-				env: envBlock,
-				timeoutMs: PROBE_TIMEOUT_MS,
-			},
+		const kind = shell.kind ?? shellKindOf(shell.command);
+		const script = probeCommandLine(programs, kind);
+		const commandLine = confinedCommandLine(
+			kind === "powershell" ? confinedPowerShellArgv(shellProgram, script) : [shellProgram, ...shell.args(script)],
 		);
+		const confined = run(profile, commandLine, {
+			cwd: canonicalPathForChild(workspace),
+			env: envBlock,
+			timeoutMs: PROBE_TIMEOUT_MS,
+		});
 		verdict = classifyProbeRun(confined, programs);
 	} finally {
 		// One acquire, one release, whatever the spawn did.
 		releaseWorkspaceGrant(workspace, true);
 	}
-	if (!verdict.ok) return { available: false, reason: verdict.reason, executableRoots: [] };
-	return { available: true, executableRoots: roots };
+	if (!verdict.ok) return { available: false, reason: verdict.reason, executableRoots: [], toolchainRewrites: [] };
+	return { available: true, executableRoots: roots, toolchainRewrites: rewrites };
 }

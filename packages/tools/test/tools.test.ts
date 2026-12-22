@@ -1096,12 +1096,12 @@ describe("shell resolution", () => {
 		};
 	}
 
-	test("Windows PowerShell is the default, and the command is the one -Command carries", () => {
+	test("PowerShell is the default (pwsh when installed), and the command is the one -Command carries", () => {
 		if (process.platform !== "win32") return;
 		withEnv({ LBB_SHELL_PATH: undefined, LBB_BASH_PATH: undefined }, () => {
 			const shell = detectShell();
 			expect(shell.kind).toBe("powershell");
-			expect(shell.command.toLowerCase()).toContain("powershell");
+			expect(shell.command.toLowerCase()).toMatch(/pwsh|powershell/);
 			const args = shell.args("Write-Output hi");
 			expect(args).toContain("-Command");
 			expect(args[args.length - 1]).toContain("Write-Output hi");

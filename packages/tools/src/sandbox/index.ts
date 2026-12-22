@@ -19,6 +19,7 @@ import type { UnixBridge } from "./bridge.ts";
 import { buildBwrapArgs } from "./bwrap.ts";
 import { buildSeatbeltArgs } from "./seatbelt.ts";
 import { SIMULATED_SANDBOX_DISCLAIMER } from "./simulated.ts";
+import type { ToolchainRewrite } from "./toolchain-roots.ts";
 
 // Long-form design notes: docs/dev/sandbox.md
 /** How to confine a command: the argv that does it, with the shell appended after `--`. */
@@ -74,11 +75,11 @@ export type SandboxResolution =
 			 */
 			protectedRoots: string[];
 			/**
-			 * Always `true`: the branch that returns this kind is reachable only
-			 * with an `enabled` network axis, for the measured reason recorded
-			 * on the branch itself.
+			 * Whether the profile carries the `internetClient` capability. `true`
+			 * for an enabled network axis; `false` under `restricted`, where the
+			 * network-less profile reaches only the loopback-exempt proxy ports.
 			 */
-			network: true;
+			network: boolean;
 	  }
 	/**
 	 * The command does not run. The policy permits no write, and no backend this
@@ -117,8 +118,10 @@ export interface ResolveSandboxOptions {
 	 * proxy's own ports. The caller starts that proxy first and passes its
 	 * ports here; with none, the profile stays a dead network, which is the
 	 * fail-closed shape. Bubblewrap does not read them — on Linux the same
-	 * reach is carried by `networkBridge` instead — and the Windows container
-	 * branch is reachable only with an open axis.
+	 * reach is carried by `networkBridge` instead. The Windows container
+	 * branch reads no port list: its restricted axis is the network-less
+	 * profile plus a loopback exemption for the enforcing proxy, which does
+	 * not name individual ports in the token.
 	 */
 	networkPorts?: readonly number[];
 	/**
@@ -247,6 +250,13 @@ export interface SandboxRuntime {
 	 * to the user, never acted on — a reason is not a fallback.
 	 */
 	appContainerReason?: string;
+	/**
+	 * Toolchain roots the probe had to stage into a user-owned copy: the
+	 * machine's original root could not be granted read+execute in place.
+	 * Confined spawns rewrite program paths and environment values through this
+	 * list so the child reaches the copy the grant covers.
+	 */
+	toolchainRewrites?: readonly ToolchainRewrite[];
 }
 
 // Long-form design notes: docs/dev/sandbox.md
@@ -291,6 +301,10 @@ export function detectRuntime(
 			hasAppContainer: { get: () => probe().available, enumerable: true },
 			appContainerReason: { get: () => (probe().available ? undefined : probe().reason), enumerable: true },
 			executableRoots: { get: () => (probe().available ? probe().executableRoots : undefined), enumerable: true },
+			toolchainRewrites: {
+				get: () => (probe().available ? probe().toolchainRewrites : undefined),
+				enumerable: true,
+			},
 		});
 	}
 	return runtime;
@@ -368,8 +382,10 @@ export function resolveSandboxExecution(options: ResolveSandboxOptions): Sandbox
 
 	// The AppContainer branch's conditions, shared with the refusal below: a
 	// read-only policy can now be held by this branch too, so the refusal is
-	// reached only when the branch cannot take the command either.
-	const containerBranch = platform === "win32" && policy.network === "enabled" && (options.hasAppContainer ?? false);
+	// reached only when the branch cannot take the command either. A restricted
+	// network is held by a network-less profile (no internet capability) whose
+	// only route is the exempted loopback port of the enforcing proxy.
+	const containerBranch = platform === "win32" && (options.hasAppContainer ?? false);
 	// The read+execute grant is the whole of the read-only mode's promise: no
 	// root carries a write right, so the kernel refuses a write to the workspace
 	// itself. It needs one readable root to anchor the profile on, which the
@@ -416,25 +432,18 @@ export function resolveSandboxExecution(options: ResolveSandboxOptions): Sandbox
 				grantRoots,
 				executableRoots: [...(options.executableRoots ?? [])],
 				protectedRoots: readOnly ? [] : protectedWithinGrant(policy.protected, grantRoots),
-				network: true,
+				network: policy.network === "enabled",
 			};
 		}
 	}
 
 	if (!hasNativeSandboxBackend(platform)) {
 		// Windows has a backend; it is the *selection* that declined — the probe's
-		// reason when it has one, the network axis when the container was usable
-		// but the session's network is restricted (measured: a restricted axis
-		// lives on the loopback proxy, which a container child cannot reach, so
-		// the branch above requires `enabled`). "No backend in this build" would
-		// be false about that machine, and the sentence a user reads has to be
-		// about the machine they are on.
+		// reason when it has one. "No backend in this build" would be false about
+		// that machine, and the sentence a user reads has to be about the machine
+		// they are on.
 		if (platform === "win32") {
-			const why =
-				options.appContainerReason ??
-				(options.hasAppContainer
-					? "this session's network axis is restricted, and the proxy it confines to lives on the loopback, which a container child cannot reach"
-					: "the container backend was not probed for this session");
+			const why = options.appContainerReason ?? "the container probe did not select it for this session";
 			return {
 				kind: "simulated",
 				reason: `the Windows container backend was not selected: ${why}. What applies is the tool-layer path policy, the deny rules, and the dangerous-command classifier — a subprocess started outside the tools is not subject to any of them`,
@@ -489,7 +498,7 @@ function presentEntries(policy: SandboxPolicy, exists: (path: string) => boolean
  */
 function readOnlyRefusal(platform: SandboxPlatform): string {
 	if (platform === "win32") {
-		return "the read-only sandbox is not enforced on Windows for this session: the container backend either was not selected for this machine or cannot hold a session whose network axis is restricted, so a command here would run with the session's full write access. Bash is refused under read-only; Read, Grep and Glob are not affected, and Write and Edit are refused by the tool layer. Switch the sandbox to workspace-write to run commands, or switch the network axis to enabled, which the container can hold";
+		return "the read-only sandbox is not enforced on Windows for this session: the container backend was not selected for this machine, so a command here would run with the session's full write access. Bash is refused under read-only; Read, Grep and Glob are not affected, and Write and Edit are refused by the tool layer. Switch the sandbox to workspace-write to run commands, or repair the container selection shown by /doctor";
 	}
 	return `the read-only sandbox needs ${nativeSandboxProgram(platform)}, which is not on PATH, and a command without it would run with the session's full write access. Install it, or switch the sandbox to workspace-write to run commands`;
 }
@@ -536,10 +545,12 @@ export function networkConfinement(
 	if (network === "enabled") return "network-left-open";
 	if (sandbox === "danger-full-access") return "filesystem-axis-off";
 	if (backend === "native") return platform === "darwin" ? "proxy-ports" : "proxy-bridge";
+	// Windows AppContainer holds the restricted axis the same way macOS does:
+	// a network-less profile (no internet capability) plus a loopback exemption
+	// for the enforcing proxy's ports — the only route the kernel leaves open.
+	if (backend === "appcontainer" && platform === "win32") return "proxy-ports";
 	if (backend === "unavailable") return "backend-missing";
-	// `simulated`, an unreported backend, and `appcontainer` all land here. The
-	// third is not an oversight — see the function's own doc for why a restricted
-	// command under an appcontainer runtime is not kernel-confined.
+	// `simulated` and an unreported backend land here.
 	return "no-os-backend";
 }
 
@@ -586,17 +597,18 @@ export function describeSandboxBackend(
 		}
 		// The container holds this mode by the mask: the grant is read+execute on
 		// every root, so a write to the workspace itself is refused by the kernel.
-		// It is reachable only with the enabled network axis — the restricted
-		// axis lives on a loopback proxy a container child cannot reach — so a
-		// restricted session gets the refusal sentence below instead.
-		if (backend === "appcontainer" && network === "enabled") {
-			return `Sandbox: read-only, enforced by the OS. Commands run in a Windows AppContainer profile derived from this workspace, and every granted root carries read and execute only — no write right, the workspace included — so the kernel refuses a write to the workspace itself. Reads are limited to the granted roots: the workspace and this session's read-only roots. The confinement is the child's own token rather than a wrapper around it, so it is attached to the process and survives however the process tree is arranged.`;
+		// A restricted network uses a network-less profile with a loopback
+		// exemption for the enforcing proxy's ports.
+		if (backend === "appcontainer") {
+			const networkNote =
+				network === "restricted"
+					? " The restricted network axis is kernel-held too: the container carries no internet capability, and its only route off the machine is the exempted loopback port of the enforcing proxy."
+					: "";
+			return `Sandbox: read-only, enforced by the OS. Commands run in a Windows AppContainer profile derived from this workspace, and every granted root carries read and execute only — no write right, the workspace included — so the kernel refuses a write to the workspace itself. Reads are limited to the granted roots: the workspace and this session's read-only roots. The confinement is the child's own token rather than a wrapper around it, so it is attached to the process and survives however the process tree is arranged.${networkNote}`;
 		}
 		const why =
 			platform === "win32"
-				? backend === "appcontainer"
-					? "the container backend cannot hold a restricted network axis, because the proxy that enforces it listens on loopback, which a container child cannot reach"
-					: "this machine's Windows container backend was not selected for this session"
+				? "this machine's Windows container backend was not selected for this session"
 				: `${nativeSandboxProgram(platform)} is not installed`;
 		return `Sandbox: read-only, not enforced here, so Bash is refused under this mode: ${why}. Read, Grep and Glob are not affected, and Write and Edit are refused by the tool layer.`;
 	}
@@ -607,13 +619,17 @@ export function describeSandboxBackend(
 			// sentence holds for every policy `buildSandboxPolicy` produces.
 			// Long-form design notes: docs/dev/sandbox.md
 			return `Sandbox: enforced by the OS. Commands run under ${nativeSandboxProgram(platform)}. The workspace boundary is a write boundary — version-control metadata is refused for writing — and this mode does not narrow reads, which start from the machine's own. The kernel is what holds this rather than this process, and it is attached to the process rather than to the command, so it survives however the process tree is arranged.`;
-		case "appcontainer":
+		case "appcontainer": {
 			// The version-control promise is made in the fixed string, on the allow
 			// side: the grant narrows an existing `.git` so the kernel refuses the
-			// write. The `.git`-that-does-not-exist-yet case and the restricted-axis
-			// gap are stated in the string too.
+			// write. The `.git`-that-does-not-exist-yet case is stated too.
 			// Long-form design notes: docs/dev/sandbox.md
-			return `Sandbox: enforced by the OS. Commands run in a Windows AppContainer profile derived from this workspace, and the kernel refuses a write outside the roots the policy grants — every writable root the session names, not only the workspace. The confinement is the child's own token rather than a wrapper around it, so it is attached to the process and survives however the process tree is arranged. This mode does not narrow reads. Version-control metadata inside a granted root is narrowed on disk when it exists: the grant rewrites the container SID's own allow ACE on .git to read and execute and protects the DACL, so the kernel refuses a confined write there, and release writes the original ACE list back. The deny route is not used at all, because a deny ACE does not bind a container token (measured). A .git that does not exist yet is not narrowed, so a confined command could create one inside its grant and only the tool-layer rule refuses writes to that. A restricted network axis is not confined by this backend either: the proxy that enforces it listens on loopback, which a container child cannot reach, so that command runs on the tool-layer policy and the proxy rather than being held here.`;
+			const networkNote =
+				network === "restricted"
+					? " The restricted network axis is kernel-held too: the container carries no internet capability, and its only route off the machine is the exempted loopback port of the enforcing proxy."
+					: "";
+			return `Sandbox: enforced by the OS. Commands run in a Windows AppContainer profile derived from this workspace, and the kernel refuses a write outside the roots the policy grants — every writable root the session names, not only the workspace. The confinement is the child's own token rather than a wrapper around it, so it is attached to the process and survives however the process tree is arranged. This mode does not narrow reads. Version-control metadata inside a granted root is narrowed on disk when it exists: the grant rewrites the container SID's own allow ACE on .git to read and execute and protects the DACL, so the kernel refuses a confined write there, and release writes the original ACE list back. The deny route is not used at all, because a deny ACE does not bind a container token (measured). A .git that does not exist yet is not narrowed, so a confined command could create one inside its grant and only the tool-layer rule refuses writes to that.${networkNote}`;
+		}
 		case "unavailable":
 			return `Sandbox: not enforced. ${nativeSandboxProgram(platform)} is not installed here, so commands run without filesystem confinement. ${remaining} — they live in this process — but the workspace boundary is not being held.`;
 		default: {

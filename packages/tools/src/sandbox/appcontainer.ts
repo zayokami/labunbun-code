@@ -5,6 +5,7 @@
 // making one and running it (measured: nothing cheaper is evidence).
 // Long-form design notes: docs/dev/sandbox.md
 import { dlopen, FFIType, type Pointer, ptr, toArrayBuffer } from "bun:ffi";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
@@ -66,6 +67,59 @@ function isContainedInPath(programPath: string, root: string): boolean {
 /** The refusal for a session's shell the container cannot execute — one sentence, every caller. */
 export function containerShellRefusal(shellProgram: string): string {
 	return `the Windows container sandbox cannot run this session's shell: ${shellProgram} is not in ${system32()} and not inside a granted root, so the confined child could not execute it. Turn the sandbox off for this session, or point the shell (LBB_SHELL_PATH) at a path inside a granted root.`;
+}
+
+// Long-form design notes: docs/dev/sandbox.md
+/**
+ * The argv for a confined PowerShell run. `-Command` carries the script as one
+ * argv item, and a script containing quotes cannot survive `lpCommandLine`
+ * verbatim; `-EncodedCommand` ships it as base64 UTF-16LE instead, so no quote
+ * or newline in the script ever meets the command-line parser. The flags match
+ * the shell resolution's own (`-NoLogo -NoProfile -NonInteractive`).
+ */
+export function confinedPowerShellArgv(program: string, script: string): string[] {
+	return [
+		program,
+		"-NoLogo",
+		"-NoProfile",
+		"-NonInteractive",
+		"-EncodedCommand",
+		Buffer.from(script, "utf16le").toString("base64"),
+	];
+}
+
+// Long-form design notes: docs/dev/sandbox.md
+/**
+ * One Windows command line from argv, quoted for the standard C runtime /
+ * `CommandLineToArgvW` argument rules: an argument is wrapped in quotes when it
+ * carries whitespace or a quote, backslashes before a quote are doubled, and a
+ * run of backslashes before the closing quote is doubled so it does not escape
+ * the quote. This is the shape a normal program (taken from MCP configuration)
+ * expects; cmd.exe is the one program that parses its own line differently and
+ * keeps `confinedCommandLine`'s verbatim quoting.
+ */
+export function windowsArgvCommandLine(argv: readonly string[]): string {
+	return argv.map(quoteArgvArg).join(" ");
+}
+
+function quoteArgvArg(arg: string): string {
+	if (arg !== "" && !/[\s"]/.test(arg)) return arg;
+	const backslash = "\\";
+	const quote = '"';
+	let out = quote;
+	let slashes = 0;
+	for (const ch of arg) {
+		if (ch === backslash) {
+			slashes += 1;
+		} else if (ch === quote) {
+			out += backslash.repeat(slashes * 2 + 1) + quote;
+			slashes = 0;
+		} else {
+			out += backslash.repeat(slashes) + ch;
+			slashes = 0;
+		}
+	}
+	return `${out}${backslash.repeat(slashes * 2)}${quote}`;
 }
 
 // Long-form design notes: docs/dev/sandbox.md
@@ -172,6 +226,7 @@ function loadAdvabiRaw() {
 	try {
 		return dlopen("advapi32.dll", {
 			ConvertSidToStringSidW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+			ConvertStringSidToSidW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
 			GetLengthSid: { args: [FFIType.ptr], returns: FFIType.u32 },
 			// BOOL AllocateAndInitializeSid(PSID_IDENTIFIER_AUTHORITY, BYTE nSubAuthorityCount,
 			//   DWORD nSubAuthority0..nSubAuthority7, PSID *pSid) — securitybaseapi.h:424,
@@ -265,6 +320,9 @@ function loadKernel32Raw() {
 			GetProcessId: { args: [FFIType.u64], returns: FFIType.u32 },
 			TerminateProcess: { args: [FFIType.u64, FFIType.u32], returns: FFIType.i32 },
 			GetLastError: { args: [], returns: FFIType.u32 },
+			// UINT GetDriveTypeW(LPCWSTR) — fileapi.h. DRIVE_FIXED is 3; the
+			// provisioning pass names only fixed roots, never a mapped share.
+			GetDriveTypeW: { args: [FFIType.ptr], returns: FFIType.u32 },
 			// HLOCAL LocalFree(HLOCAL hMem) — winbase.h. It is listed under
 			// kernel32, not advapi32, though every allocation it frees here comes
 			// out of an advapi32 call. Verified loadable on this machine.
@@ -279,6 +337,89 @@ let kernel32Cache: ReturnType<typeof loadKernel32Raw> | undefined;
 function kernel32(): ReturnType<typeof loadKernel32Raw> | null {
 	if (kernel32Cache === undefined) kernel32Cache = loadKernel32Raw();
 	return kernel32Cache;
+}
+
+/**
+ * The custom capability every LaBunbun AppContainer carries. Its derived SID
+ * (`S-1-15-3-1024-…`, deterministic from the name) is what the one-time
+ * elevated provisioning grants on drive roots and profile ancestors, and what
+ * the runtime grants, this-folder-only, on its own user-owned ancestors: a
+ * confined tool resolves its own path with `lstat` on every directory above it,
+ * and without those read ACEs `node`, PowerShell's providers, and most CLI
+ * runtimes stop at the inaccessible ancestor with EPERM / access-denied.
+ */
+const SANDBOX_CAPABILITY_NAME = "labunbun.sandbox";
+
+function loadKernelbaseRaw() {
+	if (process.platform !== "win32") return null;
+	try {
+		return dlopen("kernelbase.dll", {
+			// BOOL DeriveCapabilitySidsFromName(PCWSTR, PSID**, PDWORD, PSID**, PDWORD)
+			DeriveCapabilitySidsFromName: {
+				args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],
+				returns: FFIType.i32,
+			},
+		});
+	} catch {
+		return null;
+	}
+}
+
+let kernelbaseCache: ReturnType<typeof loadKernelbaseRaw> | undefined;
+function kernelbase(): ReturnType<typeof loadKernelbaseRaw> | null {
+	if (kernelbaseCache === undefined) kernelbaseCache = loadKernelbaseRaw();
+	return kernelbaseCache;
+}
+
+let sandboxCapabilityCache: string | null | undefined;
+
+/** The derived capability SID string every LaBunbun profile carries, or null when it cannot be derived. */
+export function sandboxCapabilitySid(): string | null {
+	if (sandboxCapabilityCache !== undefined) return sandboxCapabilityCache;
+	const lib = kernelbase();
+	const conv = advapi();
+	if (lib === null || conv === null) {
+		sandboxCapabilityCache = null;
+		return null;
+	}
+	const groups = new BigUint64Array(1);
+	const groupCount = new Uint32Array(1);
+	const caps = new BigUint64Array(1);
+	const capCount = new Uint32Array(1);
+	const derived = lib.symbols.DeriveCapabilitySidsFromName(
+		ptr(wbuf(SANDBOX_CAPABILITY_NAME)),
+		ptr(groups),
+		ptr(groupCount),
+		ptr(caps),
+		ptr(capCount),
+	);
+	if (derived === 0 || capCount[0] === 0) {
+		sandboxCapabilityCache = null;
+		return null;
+	}
+	const firstSid = new BigUint64Array(toArrayBuffer(Number(caps[0]), 0, 8))[0];
+	const textOut = new BigUint64Array(1);
+	if (
+		firstSid === undefined ||
+		conv.symbols.ConvertSidToStringSidW(Number(firstSid) as unknown as Pointer, ptr(textOut)) === 0
+	) {
+		sandboxCapabilityCache = null;
+		return null;
+	}
+	const value = wideStringAt(Number(textOut[0]));
+	kernel32()?.symbols.LocalFree(textOut[0]);
+	sandboxCapabilityCache = value;
+	return value;
+}
+
+/** The SID bytes of a string-form SID; the allocation stays alive for the process (cache key below). */
+function sidBytesFromStringString(sid: string): Uint8Array | null {
+	const addr = sidAddressFromString(sid);
+	const adv = advapi();
+	if (addr === null || adv === null) return null;
+	const length = adv.symbols.GetLengthSid(addr as unknown as Pointer);
+	if (length === 0) return null;
+	return new Uint8Array(toArrayBuffer(addr, 0, length)).slice();
 }
 
 /** ntdll, lazily like the rest: `readStoredDacl` is its only caller. */
@@ -389,26 +530,51 @@ function capabilitySid(rid: number): number | null {
 }
 
 // Long-form design notes: docs/dev/sandbox.md
+const extraCapabilitySidCache = new Map<string, number>();
+
+/** Allocate a SID from its string form; the allocation lives for the life of the process. */
+function sidAddressFromString(sid: string): number | null {
+	const cached = extraCapabilitySidCache.get(sid);
+	if (cached !== undefined) return cached;
+	const conv = advapi();
+	if (conv === null) return null;
+	const out = new BigUint64Array(1);
+	if (conv.symbols.ConvertStringSidToSidW(ptr(wbuf(sid)), out) === 0) return null;
+	const address = Number(out[0]);
+	extraCapabilitySidCache.set(sid, address);
+	return address;
+}
+
 /** Build `{ SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES[] }` for an app SID plus capabilities. */
 function buildSecurityCapabilities(
 	appSidAddr: number,
 	rids: readonly number[],
+	extraSidStrings: readonly string[] = [],
 ): { caps: Uint8Array; attrs: Uint8Array } {
+	const sidAddrs: number[] = [];
+	for (const rid of rids) {
+		const sidAddr = capabilitySid(rid);
+		if (sidAddr === null) throw new Error(`capability SID for rid ${rid} could not be allocated`);
+		sidAddrs.push(sidAddr);
+	}
+	for (const sidString of extraSidStrings) {
+		const sidAddr = sidAddressFromString(sidString);
+		if (sidAddr === null) throw new Error(`capability SID ${sidString} could not be allocated`);
+		sidAddrs.push(sidAddr);
+	}
 	const caps = new Uint8Array(24);
 	const capsView = new DataView(caps.buffer);
 	capsView.setBigUint64(0, BigInt(appSidAddr), true);
-	const attrs = rids.length === 0 ? new Uint8Array(0) : new Uint8Array(16 * rids.length);
-	if (rids.length > 0) {
+	const attrs = sidAddrs.length === 0 ? new Uint8Array(0) : new Uint8Array(16 * sidAddrs.length);
+	if (sidAddrs.length > 0) {
 		const attrsView = new DataView(attrs.buffer);
-		rids.forEach((rid, index) => {
-			const sidAddr = capabilitySid(rid);
-			if (sidAddr === null) throw new Error(`capability SID for rid ${rid} could not be allocated`);
+		sidAddrs.forEach((sidAddr, index) => {
 			attrsView.setBigUint64(index * 16, BigInt(sidAddr), true);
 			attrsView.setUint32(index * 16 + 8, SE_GROUP_ENABLED, true);
 		});
 		capsView.setBigUint64(8, BigInt(Number(ptr(attrs))), true);
 	}
-	capsView.setUint32(16, rids.length, true);
+	capsView.setUint32(16, sidAddrs.length, true);
 	return { caps, attrs };
 }
 
@@ -430,7 +596,11 @@ export function appContainerProfileName(workspace: string, network = false, read
 	const normalized = workspace.toLowerCase().replace(/\\/g, "/");
 	const digest = createHash("sha256").update(normalized).digest("hex").slice(0, 16);
 	const mode = readOnly ? (network ? "net-ro" : "ro") : network ? "net" : "";
-	return mode === "" ? `labunbun-${digest}` : `labunbun-${mode}-${digest}`;
+	// The capability generation (`c1`) rides in the name: capabilities are baked
+	// at profile creation and the ALREADY_EXISTS path ignores a later capability
+	// list, so a profile made before the sandbox capability existed is a
+	// different identity rather than a broken spawn.
+	return mode === "" ? `labunbun-c1-${digest}` : `labunbun-${mode}-c1-${digest}`;
 }
 
 // Long-form design notes: docs/dev/sandbox.md
@@ -459,7 +629,12 @@ export function ensureAppContainerProfile(
 	// kernel states.
 	const rids = network ? [CAPABILITY_INTERNET_CLIENT] : [];
 	const appSidAddr = sidAddressFor(name);
-	const capsArray = appSidAddr === null || rids.length === 0 ? null : buildSecurityCapabilities(appSidAddr, rids);
+	const sandboxCapability = sandboxCapabilitySid();
+	const extraCaps = sandboxCapability === null ? [] : [sandboxCapability];
+	const capsArray =
+		appSidAddr === null || rids.length + extraCaps.length === 0
+			? null
+			: buildSecurityCapabilities(appSidAddr, rids, extraCaps);
 	// Compare unsigned: the HRESULT arrives as a signed i32, and every
 	// failure HRESULT has its high bit set — 0x800700B7 is a negative number
 	// as the FFI returns it, and a signed compare reports ERROR_ALREADY_EXISTS
@@ -469,7 +644,7 @@ export function ensureAppContainerProfile(
 		ptr(display),
 		ptr(description),
 		capsArray === null ? null : ptr(capsArray.attrs),
-		rids.length,
+		rids.length + extraCaps.length,
 		sidOut,
 	);
 	const S_OK = 0;
@@ -485,6 +660,34 @@ export function ensureAppContainerProfile(
 	const sid = unsigned === S_OK ? sidString(Number(sidOut[0])) : deriveAppContainerSid(name);
 	if (sid === null) return { error: "the profile exists but its SID could not be read back" };
 	return { name, sid, network };
+}
+
+/** SIDs already exempted in this process, so repeated grants do not re-run the tool. */
+const loopbackExemptions = new Set<string>();
+
+/**
+ * Allow a container profile's loopback traffic, which is what lets a restricted
+ * command reach the enforcing proxy on the host. A network-less AppContainer
+ * (no internetClient capability) is denied every route off the machine; the
+ * loopback exemption opens the proxy's listener and nothing else. The profile
+ * SID is validated before it reaches the argument array, and the call is a
+ * direct executable without a shell.
+ */
+export function ensureAppContainerLoopbackExemption(sid: string): string | null {
+	if (process.platform !== "win32") return "the AppContainer loopback exemption exists only on Windows";
+	if (!/^S-1-15-2-[0-9-]+$/.test(sid)) return `refusing to exempt an unexpected SID ${sid}`;
+	if (loopbackExemptions.has(sid)) return null;
+	const exe = `${systemRoot()}\\System32\\CheckNetIsolation.exe`;
+	const result = spawnSync(exe, ["LoopbackExempt", "-a", `-p=${sid}`], { encoding: "utf8", windowsHide: true });
+	if (result.error !== undefined && result.error !== null) {
+		return `CheckNetIsolation.exe could not start: ${result.error.message}`;
+	}
+	if (result.status !== 0) {
+		const detail = (result.stderr || result.stdout || "").trim();
+		return `CheckNetIsolation.exe LoopbackExempt failed (${result.status})${detail ? `: ${detail}` : ""}`;
+	}
+	loopbackExemptions.add(sid);
+	return null;
 }
 
 /** The SID string for a name, creating nothing. Deterministic. */
@@ -565,6 +768,16 @@ const SUB_CONTAINERS_AND_OBJECTS_INHERIT = 0x3;
  * such a root runs in the container, and a write beside it stays refused.
  */
 const FILE_READ_EXECUTE = 0x0012_00a9;
+/**
+ * The ancestor door: traverse, read attributes, synchronize — the three rights
+ * `lstat`/path resolution needs on a directory. Deliberately without
+ * `FILE_LIST_DIRECTORY`, so an ancestor ACE lets confined tools resolve their
+ * own path through the directory without being able to list what is in it.
+ */
+const FILE_TRAVERSE = 0x0020;
+const FILE_READ_ATTRIBUTES = 0x0080;
+const SYNCHRONIZE = 0x0010_0000;
+const ANCESTOR_ACCESS_MASK = FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
 
 /**
  * The DACL of `path`, as raw bytes, or null when the object carries none.
@@ -631,6 +844,16 @@ function readDacl(path: string): Uint8Array | null {
  * rule as `readDacl`.
  */
 function readStoredDacl(path: string): Uint8Array | null {
+	return readStoredSecurity(path)?.dacl ?? null;
+}
+
+interface StoredDacl {
+	dacl: Uint8Array;
+	/** The descriptor's own protection state, so a raw write can leave it as found. */
+	protected: boolean;
+}
+
+function readStoredSecurity(path: string): StoredDacl | null {
 	const lib = ntdll();
 	const files = kernel32();
 	if (lib === null || files === null) return null;
@@ -675,7 +898,10 @@ function readStoredDacl(path: string): Uint8Array | null {
 	if (daclOffset === 0) return null;
 	const used = view.getUint16(daclOffset + 2, true);
 	if (used < 8 || daclOffset + used > buffer.length) return null;
-	return buffer.slice(daclOffset, daclOffset + used);
+	return {
+		dacl: buffer.slice(daclOffset, daclOffset + used),
+		protected: (view.getUint16(2, true) & SE_DACL_PROTECTED) !== 0,
+	};
 }
 
 /** Every ACE in a DACL, walked by size, as raw slices. */
@@ -732,6 +958,17 @@ function allowAce(sid: Uint8Array, mask: number): Uint8Array {
 	view.setUint16(2, ace.length, true);
 	view.setUint32(4, mask, true);
 	ace.set(sid, 8);
+	return ace;
+}
+
+/**
+ * An ACCESS_ALLOWED_ACE granting `mask` on the directory itself only — no
+ * inheritance flags. Ancestor directories use this mask as a stat/traverse
+ * door for confined tools, never as a read grant over their subtrees.
+ */
+function allowAceThisFolderOnly(sid: Uint8Array, mask: number): Uint8Array {
+	const ace = allowAce(sid, mask);
+	ace[1] = 0;
 	return ace;
 }
 
@@ -800,12 +1037,54 @@ function writeDaclProtection(path: string, dacl: Uint8Array, protect: boolean): 
  * and a bigger request still lands.
  */
 function aceGrants(ace: Uint8Array, sidString: string, mask: number): boolean {
+	const granted = aceAllowMaskFor(ace, sidString);
+	return granted !== null && (granted & mask) === mask;
+}
+
+/** The mask of an ACCESS_ALLOWED ACE naming this SID, or null when it is not one. */
+function aceAllowMaskFor(ace: Uint8Array, sidString: string): number | null {
 	// 8 bytes of ACE header plus at least 8 bytes of SID.
-	if (ace.length < 16) return false;
+	if (ace.length < 16) return null;
 	const view = new DataView(ace.buffer, ace.byteOffset, ace.length);
-	if (view.getUint8(0) !== 0) return false; // ACCESS_ALLOWED_ACE_TYPE
-	if ((view.getUint32(4, true) & mask) !== mask) return false;
-	return aceSidString(ace) === sidString;
+	if (view.getUint8(0) !== 0) return null; // ACCESS_ALLOWED_ACE_TYPE
+	if (aceSidString(ace) !== sidString) return null;
+	return view.getUint32(4, true);
+}
+
+/** A copy of an ACCESS_ALLOWED ACE with its mask replaced, flags and SID kept byte-identical. */
+function aceWithMask(ace: Uint8Array, mask: number): Uint8Array {
+	const copy = ace.slice();
+	new DataView(copy.buffer, copy.byteOffset, copy.length).setUint32(4, mask, true);
+	return copy;
+}
+
+/**
+ * The ACE list with the capability SID's this-folder ancestor door set to the
+ * minimal {@link ANCESTOR_ACCESS_MASK} — broadening a narrower record, narrowing
+ * a wider one (a read+execute ACE from an earlier provisioning pass listed the
+ * directory as well as statting it) — or appended when absent. Null when the
+ * list already carries the minimal ACE, so callers can skip the write.
+ */
+function withAncestorAccessAce(
+	aces: readonly Uint8Array[],
+	sidString: string,
+	sidBytes: Uint8Array,
+): Uint8Array[] | null {
+	let found = false;
+	let exact = false;
+	const updated = aces.map((ace) => {
+		const mask = aceAllowMaskFor(ace, sidString);
+		if (mask === null) return ace;
+		found = true;
+		if (mask === ANCESTOR_ACCESS_MASK && (ace[1] as number) === 0) {
+			exact = true;
+			return ace;
+		}
+		return aceWithMask(ace, ANCESTOR_ACCESS_MASK);
+	});
+	if (found && exact) return null;
+	if (!found) updated.push(allowAceThisFolderOnly(sidBytes, ANCESTOR_ACCESS_MASK));
+	return updated;
 }
 
 /**
@@ -844,6 +1123,25 @@ export function grantRootAccess(path: string, sid: Uint8Array): string | null {
  */
 export function grantReadExecuteAccess(path: string, sid: Uint8Array): string | null {
 	return grantAccess(path, sid, FILE_READ_EXECUTE);
+}
+
+/**
+ * Give a staged toolchain root `ALL APPLICATION PACKAGES` read+execute, the
+ * same coverage the system drive's program directories carry. The grant path
+ * already skips writing a per-profile ACE on a root covered this way, so a
+ * probe or command no longer pays an inheritable-ACE propagation over ~12,000
+ * files on every acquire and release. The root is a read-only copy of an
+ * installed toolchain, the same exposure as `C:\Program Files`.
+ */
+export function grantAllApplicationPackagesReadExecute(path: string): string | null {
+	const packages = "S-1-15-2-1";
+	const address = sidAddressFromString(packages);
+	const adv = advapi();
+	if (address === null || adv === null) return "the ALL APPLICATION PACKAGES SID could not be allocated";
+	const length = adv.symbols.GetLengthSid(address as unknown as Pointer);
+	if (length === 0) return "the ALL APPLICATION PACKAGES SID is unreadable";
+	const bytes = new Uint8Array(toArrayBuffer(address, 0, length)).slice();
+	return grantReadExecuteAccess(path, bytes);
 }
 
 export function dropAcesFor(path: string, sid: Uint8Array): string | null {
@@ -1025,7 +1323,7 @@ export function runConfined(
 	if (lib === null) return ffFailure("kernel32 FFI is unavailable");
 	const sid = profileSidFor(profile);
 	if ("error" in sid) return ffFailure(sid.error);
-	return runConfinedWithSid(sid.sidAddr, commandLine, options, sid.spawnRids);
+	return runConfinedWithSid(sid.sidAddr, commandLine, options, sid.spawnRids, sid.spawnCapabilities);
 }
 
 function sidAddressFor(name: string): number | null {
@@ -1047,10 +1345,15 @@ function sidAddressFor(name: string): number | null {
  */
 function profileSidFor(
 	profile: AppContainerProfile,
-): { sidAddr: number; spawnRids: readonly number[] } | { error: string } {
+): { sidAddr: number; spawnRids: readonly number[]; spawnCapabilities: readonly string[] } | { error: string } {
 	const sidAddr = sidAddressFor(profile.name);
 	if (sidAddr === null) return { error: `no profile named ${profile.name} exists for this user` };
-	return { sidAddr, spawnRids: profile.network ? [CAPABILITY_INTERNET_CLIENT] : [] };
+	const capability = sandboxCapabilitySid();
+	return {
+		sidAddr,
+		spawnRids: profile.network ? [CAPABILITY_INTERNET_CLIENT] : [],
+		spawnCapabilities: capability === null ? [] : [capability],
+	};
 }
 
 /** What a successful raw spawn hands back: the process, its std read ends, and the pins that keep their memory alive. */
@@ -1060,6 +1363,8 @@ interface ConfinedSpawn {
 	attrAddr: Pointer;
 	outRead: bigint;
 	errRead: bigint;
+	/** The parent's write end of the child's stdin. The caller closes it. */
+	inWrite: bigint;
 	pid: number;
 }
 
@@ -1076,12 +1381,13 @@ function spawnConfinedRaw(
 	commandLine: string,
 	options: { cwd?: string; env?: Uint8Array },
 	spawnRids: readonly number[] = [],
+	spawnCapabilities: readonly string[] = [],
 ): ConfinedSpawn | { error: string } {
 	// The capabilities and their array stay locals across the whole function: the
 	// kernel reads both during creation, and a GC'd array under a live pointer is
 	// a wild read. `attrs` is the lifetime pin, not dead code.
 	// Long-form design notes: docs/dev/sandbox.md
-	const { caps, attrs } = buildSecurityCapabilities(sidAddr, spawnRids);
+	const { caps, attrs } = buildSecurityCapabilities(sidAddr, spawnRids, spawnCapabilities);
 	void attrs;
 
 	const sizeOut = new BigUint64Array(1);
@@ -1161,7 +1467,6 @@ function spawnConfinedRaw(
 		lib.symbols.DeleteProcThreadAttributeList(attrAddr);
 		return { error: `CreatePipe(stderr) failed (${lib.symbols.GetLastError()})` };
 	}
-	lib.symbols.CloseHandle(inWrite[0]);
 
 	// The handle list, so inheritance is exactly the three std ends the child
 	// needs and nothing else this process holds open.
@@ -1179,6 +1484,7 @@ function spawnConfinedRaw(
 	) {
 		lib.symbols.DeleteProcThreadAttributeList(attrAddr);
 		lib.symbols.CloseHandle(inRead[0]);
+		lib.symbols.CloseHandle(inWrite[0]);
 		lib.symbols.CloseHandle(outRead[0]);
 		lib.symbols.CloseHandle(outWrite[0]);
 		lib.symbols.CloseHandle(errRead[0]);
@@ -1227,6 +1533,7 @@ function spawnConfinedRaw(
 	lib.symbols.CloseHandle(inRead[0]);
 	if (spawned === 0) {
 		const err = lib.symbols.GetLastError();
+		lib.symbols.CloseHandle(inWrite[0]);
 		lib.symbols.CloseHandle(outRead[0]);
 		lib.symbols.CloseHandle(errRead[0]);
 		lib.symbols.DeleteProcThreadAttributeList(attrAddr);
@@ -1239,6 +1546,7 @@ function spawnConfinedRaw(
 		attrAddr,
 		outRead: outRead[0],
 		errRead: errRead[0],
+		inWrite: inWrite[0],
 		pid: lib.symbols.GetProcessId(pi[0]),
 	};
 }
@@ -1248,14 +1556,18 @@ function runConfinedWithSid(
 	commandLine: string,
 	options: ConfinedRunOptions,
 	spawnRids: readonly number[] = [],
+	spawnCapabilities: readonly string[] = [],
 ): ConfinedRunResult {
 	const lib = kernel32();
 	if (lib === null) return ffFailure("kernel32 FFI is unavailable");
-	const spawned = spawnConfinedRaw(lib, sidAddr, commandLine, options, spawnRids);
+	const spawned = spawnConfinedRaw(lib, sidAddr, commandLine, options, spawnRids, spawnCapabilities);
 	if ("error" in spawned) return ffFailure(spawned.error);
-	const { pi, attrList, attrAddr, outRead, errRead, pid } = spawned;
+	const { pi, attrList, attrAddr, outRead, errRead, inWrite, pid } = spawned;
 	// Held until the delete at the end — see the spawn half's pin note.
 	void attrList;
+	// The blocking runner never feeds stdin: closing the parent's write end
+	// leaves the child an empty pipe at EOF, which is what it always had.
+	lib.symbols.CloseHandle(inWrite);
 
 	const timeoutMs = options.timeoutMs ?? 600_000;
 	const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : null;
@@ -1410,8 +1722,17 @@ export interface ConfinedStream {
  * come back as the `{ error }` return, so nothing can fail after this object
  * exists.
  */
+/** The write end of a confined child's stdin, the shape the relay's pump feeds. */
+export interface ConfinedProcessStdin {
+	/** Write bytes to the child's stdin. A broken pipe closes the handle quietly. */
+	write(data: Uint8Array): void;
+	/** Close the child's stdin: the child then reads EOF. Idempotent. */
+	end(): void;
+}
+
 export interface ConfinedProcess {
 	readonly pid: number;
+	readonly stdin: ConfinedProcessStdin;
 	readonly stdout: ConfinedStream;
 	readonly stderr: ConfinedStream;
 	on(event: "exit" | "close", listener: (code: number) => void): void;
@@ -1447,11 +1768,42 @@ export function spawnConfined(
 	if (lib === null) return { error: "kernel32 FFI is unavailable" };
 	const sid = profileSidFor(profile);
 	if ("error" in sid) return sid;
-	const spawned = spawnConfinedRaw(lib, sid.sidAddr, commandLine, options, sid.spawnRids);
+	const spawned = spawnConfinedRaw(lib, sid.sidAddr, commandLine, options, sid.spawnRids, sid.spawnCapabilities);
 	if ("error" in spawned) return spawned;
-	const { pi, attrList, attrAddr, outRead, errRead, pid } = spawned;
+	const { pi, attrList, attrAddr, outRead, errRead, inWrite, pid } = spawned;
 	// Held until the delete in `finish` — see the spawn half's pin note.
 	void attrList;
+	let stdinOpen = true;
+	const closeStdin = (): void => {
+		if (!stdinOpen) return;
+		stdinOpen = false;
+		lib.symbols.CloseHandle(inWrite);
+	};
+	const stdin: ConfinedProcessStdin = {
+		write(data: Uint8Array): void {
+			let offset = 0;
+			while (stdinOpen && offset < data.length) {
+				// WriteFile on a synchronous pipe handle blocks until the child drains
+				// the pipe; a view is copied for each call so the pointer starts at the
+				// first unwritten byte.
+				const chunk = data.slice(offset);
+				const written = new BigUint64Array(1);
+				if (lib.symbols.WriteFile(inWrite, chunk, chunk.length, written, null) === 0) {
+					closeStdin();
+					return;
+				}
+				const count = Number(written[0]);
+				if (count === 0) {
+					closeStdin();
+					return;
+				}
+				offset += count;
+			}
+		},
+		end(): void {
+			closeStdin();
+		},
+	};
 
 	const decoderOut = new StringDecoder("utf8");
 	const decoderErr = new StringDecoder("utf8");
@@ -1501,6 +1853,7 @@ export function spawnConfined(
 		if (tailErr !== "") stderr.emit(tailErr);
 		const exit = new Uint32Array(1);
 		lib.symbols.GetExitCodeProcess(pi[0], exit);
+		closeStdin();
 		lib.symbols.CloseHandle(pi[0]);
 		lib.symbols.CloseHandle(pi[1]);
 		lib.symbols.CloseHandle(outRead);
@@ -1540,6 +1893,7 @@ export function spawnConfined(
 
 	return {
 		pid,
+		stdin,
 		stdout: stdout.stream,
 		stderr: stderr.stream,
 		on(event: "exit" | "close" | "error", listener: ((code: number) => void) | ((error: Error) => void)): void {
@@ -1691,9 +2045,149 @@ function coveredByGrant(path: string, granted: readonly string[]): boolean {
 	return granted.some((root) => sameRoot(path, root) || isWithinRoot(path, root));
 }
 
+/** The parent directory of a normalised Windows path; `C:\a` → `C:\`, `C:\` → "". */
+function windowsParent(path: string): string {
+	const trimmed = path.replace(/\\+$/, "");
+	const last = trimmed.lastIndexOf("\\");
+	if (last < 0) return "";
+	const parent = trimmed.slice(0, last);
+	return /^[A-Za-z]:$/.test(parent) ? `${parent}\\` : parent;
+}
+
+/** Every strict ancestor of a Windows absolute path, nearest first, ending at the drive root. */
+function ancestorDirsOf(path: string): string[] {
+	const normalized = canonicalPathForChild(path).replace(/\//g, "\\").replace(/\\+$/, "");
+	if (!/^[A-Za-z]:\\/.test(normalized)) return [];
+	const out: string[] = [];
+	let current = windowsParent(normalized);
+	while (current !== "") {
+		out.push(current);
+		if (/^[A-Za-z]:\\$/.test(current)) break;
+		const next = windowsParent(current);
+		if (next === "" || next === current) break;
+		current = next;
+	}
+	return out;
+}
+
+/**
+ * Give the sandbox capability a stat-and-traverse ACE on every ancestor of
+ * the roots, where the user is allowed to write the ACL. A confined CLI
+ * runtime resolves its own paths by stating each parent up to the drive root;
+ * an ancestor with no capability ACE makes `node script.js`, PowerShell's
+ * providers, and anything else doing `realpath` fail with access-denied.
+ *
+ * The ACE is this-folder-only, read+execute, and never removed: the capability
+ * is shared by every LaBunbun profile, so one session tearing it down would
+ * break another. Ancestors the user cannot rewrite (a drive root, `C:\Users`,
+ * the home directory) are covered once by the elevated provisioning pass; a
+ * failed write here is skipped silently.
+ */
+export function ensureSandboxAncestorAccess(roots: readonly string[]): void {
+	const capability = sandboxCapabilitySid();
+	if (capability === null) return;
+	const capabilityBytes = sidBytesFromStringString(capability);
+	if (capabilityBytes === null) return;
+	const seen = new Set<string>();
+	for (const root of roots) {
+		for (const dir of ancestorDirsOf(root)) {
+			const key = dir.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			if (!existsSync(dir)) continue;
+			// Raw stored read and raw write: SetNamedSecurityInfoW re-propagates
+			// inherited ACEs over the whole subtree, which on a directory such as
+			// AppData\Local is minutes of disk work for one non-inherited ACE.
+			const stored = readStoredSecurity(dir);
+			if (stored === null) continue;
+			const aces = withAncestorAccessAce(acesOf(stored.dacl), capability, capabilityBytes);
+			if (aces === null) continue;
+			writeDaclProtection(dir, buildDacl(aces), stored.protected);
+		}
+	}
+}
+
+/** One directory the elevated provisioning pass touched, or tried to. */
+export interface SandboxProvisionEntry {
+	path: string;
+	changed: boolean;
+	error?: string;
+}
+
+export interface SandboxProvisionResult {
+	/** The derived capability SID the ACEs name. */
+	capabilitySid: string | null;
+	entries: SandboxProvisionEntry[];
+	error?: string;
+}
+
+// Long-form design notes: docs/dev/sandbox.md
+/**
+ * The one-time elevated pass: grant the sandbox capability read+execute on the
+ * directories an AppContainer child can never be given by its user — every
+ * fixed drive root, `%SystemDrive%\Users`, and the current user's profile.
+ * Each ACE is this-folder-only (no inheritance), so no subtree opens up; what
+ * it restores is `lstat`/traverse on the ancestors above a granted root.
+ * Idempotent: an ancestor already covered is left untouched.
+ */
+export function provisionWindowsSandboxAccess(): SandboxProvisionResult {
+	const capability = sandboxCapabilitySid();
+	if (capability === null) {
+		return {
+			capabilitySid: null,
+			entries: [],
+			error:
+				"the sandbox capability SID could not be derived (kernelbase.dll DeriveCapabilitySidsFromName is unavailable)",
+		};
+	}
+	const capabilityBytes = sidBytesFromStringString(capability);
+	if (capabilityBytes === null) {
+		return { capabilitySid: capability, entries: [], error: "the sandbox capability SID could not be parsed" };
+	}
+	const targets: string[] = [];
+	const files = kernel32();
+	if (files !== null) {
+		for (let code = 65; code <= 90; code += 1) {
+			const root = `${String.fromCharCode(code)}:\\`;
+			if (files.symbols.GetDriveTypeW(ptr(wbuf(root))) === 3 && existsSync(root)) targets.push(root);
+		}
+	}
+	const systemDrive = (process.env.SystemDrive ?? "C:").replace(/[\\/]+$/, "");
+	const users = `${systemDrive}\\Users`;
+	if (existsSync(users)) targets.push(users);
+	const profile = (process.env.USERPROFILE ?? "").replace(/[\\/]+$/, "");
+	if (profile !== "" && existsSync(profile)) targets.push(profile);
+	const entries: SandboxProvisionEntry[] = [];
+	const seen = new Set<string>();
+	for (const target of targets) {
+		const key = target.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const stored = readStoredSecurity(target);
+		if (stored === null) {
+			entries.push({ path: target, changed: false, error: `${target} carries no DACL to extend` });
+			continue;
+		}
+		const aces = withAncestorAccessAce(acesOf(stored.dacl), capability, capabilityBytes);
+		if (aces === null) {
+			entries.push({ path: target, changed: false });
+			continue;
+		}
+		const error = writeDaclProtection(target, buildDacl(aces), stored.protected);
+		entries.push(error === null ? { path: target, changed: true } : { path: target, changed: false, error });
+	}
+	return { capabilitySid: capability, entries };
+}
+
 export interface GrantOutcome {
 	profile?: AppContainerProfile;
 	error?: string;
+	/**
+	 * The root whose DACL write failed with access-denied (Win32 code 5), when
+	 * that is what failed. The root cannot be granted in place on this token;
+	 * the probe stages a copy it can grant instead of declining the backend.
+	 */
+	deniedRoot?: string;
 }
 
 // Long-form design notes: docs/dev/sandbox.md
@@ -1714,9 +2208,14 @@ export function acquireWorkspaceGrant(
 	executableRoots: readonly string[] = [],
 	protectedRoots: readonly string[] = [],
 	readOnly = false,
+	loopbackExempt = false,
 ): GrantOutcome {
 	const profile = ensureAppContainerProfile(workspace, network, readOnly);
 	if ("error" in profile) return { error: profile.error };
+	if (loopbackExempt) {
+		const exemptionError = ensureAppContainerLoopbackExemption(profile.sid);
+		if (exemptionError !== null) return { profile, error: exemptionError };
+	}
 	const existing = activeGrants.get(profile.name);
 	if (existing !== undefined) {
 		// A join is not automatically covered. The open grant wrote the roots and
@@ -1760,7 +2259,15 @@ export function acquireWorkspaceGrant(
 				if (teardownError !== null && teardownError !== "") {
 					return { profile, error: `could not replace the idle sandbox grant for ${workspace}: ${teardownError}` };
 				}
-				return acquireWorkspaceGrant(workspace, network, extraRoots, executableRoots, protectedRoots, readOnly);
+				return acquireWorkspaceGrant(
+					workspace,
+					network,
+					extraRoots,
+					executableRoots,
+					protectedRoots,
+					readOnly,
+					loopbackExempt,
+				);
 			}
 			return {
 				profile,
@@ -1841,10 +2348,14 @@ export function acquireWorkspaceGrant(
 	const plannedExec = execRoots.filter(
 		(root) => ![...plannedWrites, ...execRoots].some((other) => other !== root && isWithinRoot(root, other)),
 	);
+	// Confined tools must be able to stat every parent above a granted root;
+	// user-owned ancestors get the capability's folder-only ACE here, and the
+	// elevated provisioning covers the ones the user cannot rewrite.
+	ensureSandboxAncestorAccess([...plannedWrites, ...plannedExec]);
 	const touched: Array<{ root: string; aces: Uint8Array[] }> = [];
 	const protectRestores: ProtectedRestore[] = [];
 	const protectAsFound: ProtectedRestore[] = [];
-	const fail = (error: string): GrantOutcome => {
+	const fail = (error: string, deniedRoot?: string): GrantOutcome => {
 		// Best effort: the error that got here is the one the caller acts on,
 		// and a rollback that failed would only trade it for a quieter one.
 		// The narrowed directories first — their bytes go back raw and
@@ -1860,7 +2371,7 @@ export function acquireWorkspaceGrant(
 		// below.
 		for (const { root, aces } of touched) writeDaclProtection(root, buildDacl(aces), false);
 		for (const found of protectAsFound) writeDaclProtection(found.path, buildDacl(found.aces), false);
-		return { profile, error };
+		return deniedRoot === undefined ? { profile, error } : { profile, error, deniedRoot };
 	};
 	const plan: Array<{ root: string; mask: number }> = [
 		...plannedWrites.map((root) => ({ root, mask: FILE_ALL_ACCESS })),
@@ -1897,7 +2408,9 @@ export function acquireWorkspaceGrant(
 		// the DACL at all would need a WRITE_DAC the user may not hold.
 		if (mask === FILE_READ_EXECUTE && aces.some((ace) => aceGrants(ace, ALL_APPLICATION_PACKAGES, mask))) continue;
 		const grantError = writeDacl(root, buildDacl([...aces, allowAce(sid, mask)]));
-		if (grantError !== null) return fail(grantError);
+		// Access-denied is the one write failure with a recovery path: the caller
+		// can stage a copy the user owns (see toolchain-stage.ts).
+		if (grantError !== null) return fail(grantError, grantError.endsWith("failed (5)") ? root : undefined);
 		touched.push({ root, aces });
 	}
 	// The protected directories, narrowed now that the grant is on disk: each
