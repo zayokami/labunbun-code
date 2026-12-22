@@ -7,6 +7,8 @@ commands, and SHA-256 checksums.
 
 ### Fixed
 
+- **`/` reaches the command list from Chinese IME punctuation in vim mode too.** Vim's normal and visual modes swallowed `／` / `、` and the other slash lookalikes as unmapped keys before the host could convert them to `/`; an empty prompt now opens the command door as it does for the half-width key, and division/fraction/big-solidus slash forms are recognized as well.
+
 - **Git Bash (MSYS) and Windows PowerShell 5.1 run inside the Windows AppContainer.** Staged toolchain PE images gain `DYNAMIC_BASE` so forked children share image bases under the container's mandatory ASLR; a known `msys-2.0.dll` build is patched for container named pipes, token-default DACLs, and low-entropy child stacks; and the host creates Cygwin's `BaseNamedObjects` and session object directories with the sandbox capability ACE. PowerShell 5.1 and `cmd /c dir` work after the one-time `__sandbox-provision` ancestor grant. The probe now stages and selects a Git Bash instead of declining it, and the stage manifest version moves to 2 so old cache copies are rebuilt.
 
 ### Changed

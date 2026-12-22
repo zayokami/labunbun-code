@@ -24,7 +24,12 @@ const SUGGESTION_ROWS = 8;
  * U+FF0F under full-width punctuation, U+3001 under Microsoft Pinyin. Neither
  * matches the command prefix, so `/` reads as dead and no list opens.
  */
-const IME_SLASH_LOOKALIKES = new Set(["／", "、"]);
+const IME_SLASH_LOOKALIKES = new Set(["／", "、", "∕", "⁄", "⧸"]);
+
+/** Whether a key is the command-door slash or a punctuation lookalike an IME emits for it. */
+function isImeSlash(input: string): boolean {
+	return IME_SLASH_LOOKALIKES.has(input) || (input.length > 0 && input.normalize("NFKC") === "/");
+}
 
 /**
  * The widest the command-name column may grow before it starts to squeeze the
@@ -615,9 +620,18 @@ export function PromptInput({
 			// insert, after which the keys type and the list narrows exactly as when
 			// the command was typed by hand from insert mode. Anything half-typed in
 			// the engine (`d`, `2`, `"`) is cancelled first the way Escape cancels it,
-			// so it cannot fire on the next key behind the list. A buffer that is not
-			// empty keeps the key: there `/` is a search with something to search.
-			if (vim && vimMode === "normal" && input === "/" && !key.ctrl && !key.meta && state.text === "") {
+			// so it cannot fire on the next key behind the list. The same goes for an
+			// IME lookalike, which normal mode would otherwise swallow as an unmapped
+			// key before the host sees it. A buffer that is not empty keeps the key:
+			// there `/` is a search with something to search.
+			if (
+				vim &&
+				vimMode !== "insert" &&
+				(input === "/" || isImeSlash(input)) &&
+				!key.ctrl &&
+				!key.meta &&
+				state.text === ""
+			) {
 				handleEditorKey("", { escape: true });
 				actions.setBuffer("/", 1);
 				handleEditorKey("a", {});
@@ -819,7 +833,7 @@ export function PromptInput({
 			// prefix, so `/` looks dead and no list opens. At the start of an empty
 			// prompt the intent can only be the command door, so the half-width form
 			// is what gets stored; mid-buffer the character is what was typed.
-			if (IME_SLASH_LOOKALIKES.has(input) && state.text.length === 0) {
+			if (isImeSlash(input) && state.text.length === 0) {
 				setCompletionPrefix(null);
 				setSuggestionIndex(0);
 				actions.insert("/");

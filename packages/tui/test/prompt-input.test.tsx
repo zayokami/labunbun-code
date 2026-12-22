@@ -410,6 +410,9 @@ describe("slash command suggestions", () => {
 	test.each([
 		["full-width punctuation", "／"],
 		["Microsoft Pinyin punctuation", "、"],
+		["division slash", "∕"],
+		["fraction slash", "⁄"],
+		["big solidus", "⧸"],
 	])("a slash lookalike from a Chinese IME (%s) still opens the command list", async (_label, lookalike) => {
 		// A Chinese input method translates the `/` key before the terminal sees
 		// it: U+FF0F under full-width punctuation, U+3001 under Microsoft Pinyin.
@@ -642,6 +645,22 @@ describe("slash commands under vim", () => {
 		await delay(30);
 		expect(submitted).toEqual(["/theme"]);
 		unmount();
+	});
+
+	test("NORMAL slash lookalikes on an empty prompt open the list as the command door", async () => {
+		for (const lookalike of ["／", "、", "∕", "⁄", "⧸"]) {
+			const { stdin, lastFrame, unmount } = render(
+				withTheme(<PromptInput onSubmit={() => {}} commandSuggestions={COMMANDS} vim />),
+			);
+			await delay(30);
+			stdin.write(lookalike);
+			await delay(30);
+			const frame = flat(lastFrame());
+			expect(frame).toContain("/theme");
+			expect(frame).toContain("[INSERT]");
+			expect(frame).not.toContain(lookalike);
+			unmount();
+		}
 	});
 
 	test("INSERT / still types into the buffer", async () => {
