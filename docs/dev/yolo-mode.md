@@ -132,12 +132,11 @@ The dialog shows:
 
 - The name and the consequences, in two lists: what stops running and what
   still applies.
-- The active sandbox mode by name, and the fact that the sandbox is now the
-  only remaining automatic containment.
+- The active sandbox mode by name.
 - The exact phrase, verbatim and in the same capitalisation. One of three is
   chosen at random each time the dialog opens: **`I only live once`**,
   **`The World Is Yours.`**, or **`Don't Panic.`**.
-- The input field, with a persistent hint that the phrase is case-sensitive.
+- The input field.
 - `Enter` to submit, `Esc` to cancel.
 
 The comparison is case-sensitive and exact after trimming surrounding
