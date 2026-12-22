@@ -98,11 +98,14 @@ describe("streaming deltas", () => {
 		emit(start("thinking_start"));
 		emit(delta("thinking_delta", "plan "));
 		emit(delta("thinking_delta", "first"));
-		// A text start resets the answer buffer; it must not overtake the
-		// thinking deltas it was sent after.
+		// A text start closes the thinking block into an entry and resets the
+		// answer buffer; it must not overtake the thinking deltas it was sent
+		// after.
 		emit(start("text_start"));
 
-		expect(store.get().thinkingText).toBe("plan first");
+		expect(store.get().thinkingText).toBe("");
+		expect(store.get().entries).toHaveLength(1);
+		expect(store.get().entries[0]).toMatchObject({ kind: "thinking", text: "plan first" });
 		expect(store.get().streamingText).toBe("");
 		unsubscribe();
 	});
@@ -118,5 +121,77 @@ describe("streaming deltas", () => {
 
 		unsubscribe();
 		expect(store.get().streamingText).toBe("tail");
+	});
+
+	test("a burst of tool output updates is one store write and keeps the newest text", async () => {
+		const { session, emit } = fakeSession();
+		const store = createStore<UiState>(initialUiState());
+		const unsubscribe = connectSessionToStore(session, store);
+
+		emit({
+			type: "tool_execution_start",
+			callId: "c1",
+			toolName: "Bash",
+			input: { command: "bun test" },
+		} as AgentEvent);
+		let writes = 0;
+		const unsubscribeStore = store.subscribe(() => {
+			writes++;
+		});
+		const update = (partialOutput: string) =>
+			emit({
+				type: "tool_execution_update",
+				callId: "c1",
+				toolName: "Bash",
+				partial: { partialOutput },
+			} as AgentEvent);
+		update("one\n");
+		update("one\ntwo\n");
+		update("one\ntwo\nthree\n");
+
+		expect(store.get().liveOutputs.c1).toBeUndefined();
+		expect(writes).toBe(0);
+		await delay(60);
+		expect(writes).toBe(1);
+		expect(store.get().liveOutputs.c1).toBe("one\ntwo\nthree\n");
+
+		unsubscribe();
+		unsubscribeStore();
+	});
+
+	test("a tool end flushes held output before the result replaces it", () => {
+		const { session, emit } = fakeSession();
+		const store = createStore<UiState>(initialUiState());
+		const unsubscribe = connectSessionToStore(session, store);
+
+		emit({
+			type: "tool_execution_start",
+			callId: "c1",
+			toolName: "Bash",
+			input: { command: "bun test" },
+		} as AgentEvent);
+		emit({
+			type: "tool_execution_update",
+			callId: "c1",
+			toolName: "Bash",
+			partial: { partialOutput: "still running" },
+		} as AgentEvent);
+		emit({
+			type: "tool_execution_end",
+			callId: "c1",
+			toolName: "Bash",
+			result: {
+				role: "toolResult",
+				toolCallId: "c1",
+				toolName: "Bash",
+				content: [{ type: "text", text: "done" }],
+				isError: false,
+				timestamp: 0,
+			},
+		} as AgentEvent);
+
+		expect(store.get().liveOutputs).toEqual({});
+		expect(store.get().entries[0]).toMatchObject({ kind: "toolUse", resultText: "done" });
+		unsubscribe();
 	});
 });

@@ -124,6 +124,7 @@ export function shortcutGroups(opts: {
 				// action plainly. (The `Ctrl+R` row above is the case where the key is
 				// the engine's and the row names the command it runs.)
 				["Ctrl+O", "transcript"],
+				["Ctrl+E", "show or hide thinking text"],
 				// The same key opens both layouts: the two-column split where the
 				// terminal can hold it, the bottom band everywhere else. Naming the
 				// split first is the honest order — it is what a wide terminal gets.

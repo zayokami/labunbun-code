@@ -38,9 +38,12 @@ const finishedTool = (callId: string, resultText: string): UiEntry => ({
 });
 
 describe("sealCount", () => {
-	test("keeps the newest rows live and seals everything older", () => {
-		// Older rows are redrawn every frame for nothing: they cannot change.
-		expect(sealCount(settledRows(20))).toBe(12);
+	test("seals every immutable row immediately", () => {
+		// Rows that cannot change never need to be redrawn: the live tree stays
+		// small instead of re-laying out a long finished answer every frame.
+		expect(sealCount(settledRows(20))).toBe(20);
+		expect(sealCount(settledRows(5))).toBe(5);
+		expect(sealCount([])).toBe(0);
 	});
 
 	test("a pending tool holds the boundary, however far back it is", () => {
@@ -51,20 +54,7 @@ describe("sealCount", () => {
 		expect(sealCount(entries)).toBe(3);
 	});
 
-	test("a transcript shorter than the window seals nothing", () => {
-		expect(sealCount(settledRows(5))).toBe(0);
-		expect(sealCount([])).toBe(0);
-	});
-
-	// The window is eight rows, so the eighth row of a transcript is live and the
-	// ninth seals one. An off-by-one here is invisible in every test that only
-	// looks at long transcripts.
-	test("the window is exact: eight rows are all live, nine seal one", () => {
-		expect(sealCount(settledRows(8))).toBe(0);
-		expect(sealCount(settledRows(9))).toBe(1);
-	});
-
-	test("a pending tool at the last row inside the window holds the boundary to it", () => {
+	test("a pending tool at the last row holds the boundary to it", () => {
 		const entries = settledRows(20);
 		entries[11] = runningTool("c-inside");
 		expect(sealCount(entries)).toBe(11);
@@ -76,7 +66,7 @@ describe("sealCount", () => {
 	test("a tool whose result is the empty string counts as finished", () => {
 		const entries = settledRows(20);
 		entries[2] = finishedTool("c-empty", "");
-		expect(sealCount(entries)).toBe(12);
+		expect(sealCount(entries)).toBe(20);
 	});
 });
 

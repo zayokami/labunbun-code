@@ -182,10 +182,9 @@ describe("the screen is taken back before the reprint", () => {
 	});
 
 	test("nothing sealed means nothing to reprint, so nothing is wiped", () => {
-		// The rows on screen are all live: they redraw in the new palette by
-		// themselves, and the screen still holds whatever the shell printed
-		// before labunbun started.
-		const store = storeWith(settledRows(3));
+		// An empty transcript has nothing printed yet: the screen still holds
+		// whatever the shell printed before labunbun started.
+		const store = storeWith([]);
 		const { stream, writes } = fakeStdout();
 
 		applyTheme(store, LOUD, stream);
@@ -195,15 +194,21 @@ describe("the screen is taken back before the reprint", () => {
 	});
 
 	// The wipe is what pays for the reprint, so it is spent on the exact
-	// boundary: a full live window has nothing sealed, one row past it has one.
-	test("one row past the live window is one row to reprint", () => {
-		const { stream, writes } = fakeStdout();
+	// boundary: only a running tool stays live, and the rows before it seal.
+	test("a pending tool keeps its rows live; a settled row before it is sealed", () => {
+		const pending = {
+			kind: "toolUse",
+			callId: "c1",
+			toolName: "Bash",
+			inputPreview: "ls",
+		} satisfies UiEntry;
+		const first = fakeStdout();
+		applyTheme(storeWith([pending]), LOUD, first.stream);
+		expect(first.writes).toEqual([]);
 
-		applyTheme(storeWith(settledRows(8)), LOUD, stream);
-		expect(writes).toEqual([]);
-
-		applyTheme(storeWith(settledRows(9)), LOUD, stream);
-		expect(writes).toEqual([clearScreenSequence()]);
+		const second = fakeStdout();
+		applyTheme(storeWith([{ kind: "info", text: "before" }, pending]), LOUD, second.stream);
+		expect(second.writes).toEqual([clearScreenSequence()]);
 	});
 
 	test("applying the theme that is already there changes nothing at all", () => {

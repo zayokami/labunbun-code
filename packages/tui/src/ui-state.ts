@@ -12,7 +12,7 @@ import {
 } from "@labunbun/agent";
 import type { AgentMessage, ImageContent, TextContent, ThinkingLevel, Usage } from "@labunbun/ai";
 import type { ListPickerState } from "./components/ListPickerDialog.tsx";
-import type { PermissionDiff } from "./permission-diff.ts";
+import { type PermissionDiff, permissionDiff } from "./permission-diff.ts";
 import type { PermissionOption } from "./permission-options.ts";
 import { DEFAULT_THEME } from "./themes/index.ts";
 import type { Theme } from "./themes/tokens.ts";
@@ -39,11 +39,18 @@ export type UiEntry =
 	 * `cache` is the request behind the row, when the provider used its cache.
 	 */
 	| { kind: "assistant"; text: string; incomplete?: true; cache?: CacheChannels }
+	/**
+	 * A completed thinking block. Collapsed by default; the transcript shows how
+	 * long it took and reveals `text` only while thinking is expanded.
+	 */
+	| { kind: "thinking"; text: string; durationMs?: number }
 	| {
 			kind: "toolUse";
 			callId: string;
 			toolName: string;
 			inputPreview: string;
+			/** The change an Edit/Write call makes, rendered inline in the timeline. */
+			diff?: PermissionDiff;
 			resultText?: string;
 			isError?: boolean;
 			/**
@@ -187,6 +194,10 @@ export interface UiState {
 	startupNotes: UiStartupNote[];
 	streamingText: string;
 	thinkingText: string;
+	/** When the current thinking block started, in epoch milliseconds. */
+	thinkingStartedAt?: number;
+	/** Whether completed thinking blocks show their full text. Collapsed by default. */
+	thinkingExpanded: boolean;
 	pendingTools: PendingTool[];
 	/**
 	 * Output streamed by a tool that is still running, by callId. Separate from
@@ -538,6 +549,7 @@ export function initialUiState(vim = false, emacs = false, modeLabel = ""): UiSt
 		startupNotes: [],
 		streamingText: "",
 		thinkingText: "",
+		thinkingExpanded: false,
 		pendingTools: [],
 		liveOutputs: {},
 		statusPhase: "idle",
@@ -667,6 +679,24 @@ export function cacheChannels(usage: Usage | undefined): CacheChannels | undefin
 	return { read: usage.cacheRead, write: usage.cacheWrite, prompt };
 }
 
+/**
+ * Close the in-flight thinking block into a transcript entry. Used at
+ * `thinking_end` and as the fallback when text, a tool call, the turn or the
+ * run starts or ends without that event, so a thought is never dropped or
+ * committed twice.
+ */
+function closeThinking(state: UiState, content?: string): UiState {
+	const text = content ?? state.thinkingText;
+	const startedAt = state.thinkingStartedAt;
+	const cleared: UiState = { ...state, thinkingText: "", thinkingStartedAt: undefined };
+	if (text.trim().length === 0) return cleared;
+	const durationMs = startedAt === undefined ? undefined : Math.max(0, Date.now() - startedAt);
+	return {
+		...cleared,
+		entries: [...cleared.entries, { kind: "thinking", text, ...(durationMs === undefined ? {} : { durationMs }) }],
+	};
+}
+
 export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 	switch (event.type) {
 		case "agent_start":
@@ -704,6 +734,7 @@ export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 				...state,
 				streamingText: "",
 				thinkingText: "",
+				thinkingStartedAt: undefined,
 				statusPhase: "thinking",
 				retry: undefined,
 				queued: state.queued.length > 0 ? [] : state.queued,
@@ -718,17 +749,29 @@ export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 			const ae = event.assistantMessageEvent;
 			switch (ae.type) {
 				case "thinking_start":
-					return { ...resumed, thinkingText: "" };
+					return { ...resumed, thinkingText: "", thinkingStartedAt: Date.now() };
 				case "thinking_delta":
-					return { ...resumed, thinkingText: resumed.thinkingText + ae.delta };
+					return {
+						...resumed,
+						thinkingText: resumed.thinkingText + ae.delta,
+						thinkingStartedAt: resumed.thinkingStartedAt ?? Date.now(),
+					};
+				case "thinking_end":
+					return closeThinking(resumed, ae.content || resumed.thinkingText);
 				case "text_start":
-					return { ...resumed, statusPhase: "responding", streamingText: "" };
+					return {
+						...closeThinking(resumed),
+						statusPhase: "responding",
+						streamingText: "",
+					};
 				case "text_delta":
 					return {
 						...resumed,
 						statusPhase: "responding",
 						streamingText: resumed.streamingText + ae.delta,
 					};
+				case "toolcall_start":
+					return closeThinking(resumed);
 				default:
 					return resumed;
 			}
@@ -739,15 +782,16 @@ export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 			// here and lives with the row it describes — a later turn's numbers
 			// never overwrite an earlier row's.
 			const cache = cacheChannels(event.message.usage);
+			const base = state.thinkingText.trim().length > 0 ? closeThinking(state) : state;
 			return {
-				...state,
+				...base,
 				entries: [
-					...state.entries,
-					...(state.streamingText
+					...base.entries,
+					...(base.streamingText
 						? [
 								{
 									kind: "assistant",
-									text: state.streamingText,
+									text: base.streamingText,
 									...(event.message.incomplete ? { incomplete: true as const } : {}),
 									...(cache ? { cache } : {}),
 								} as UiEntry,
@@ -756,12 +800,14 @@ export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 				],
 				streamingText: "",
 				thinkingText: "",
+				thinkingStartedAt: undefined,
 				retry: undefined,
 				statusPhase: event.toolResults.length > 0 ? "tools" : "idle",
 			};
 		}
 
-		case "tool_execution_start":
+		case "tool_execution_start": {
+			const diff = permissionDiff(event.toolName, event.input);
 			return {
 				...state,
 				statusPhase: "tools",
@@ -773,9 +819,11 @@ export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 						callId: event.callId,
 						toolName: event.toolName,
 						inputPreview: toolPreview(event.toolName, event.input),
+						...(diff ? { diff } : {}),
 					},
 				],
 			};
+		}
 
 		case "tool_execution_update": {
 			const text = streamedText(event.partial);
@@ -816,8 +864,9 @@ export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 		}
 
 		case "agent_end": {
-			const entries = [...state.entries];
-			if (state.streamingText) {
+			const base = state.thinkingText.trim().length > 0 ? closeThinking(state) : state;
+			const entries = [...base.entries];
+			if (base.streamingText) {
 				// The text on screen belongs to the run's last assistant message,
 				// which is the one the failure or abort marked. Reaching for the
 				// last rather than any member: an earlier turn can be incomplete
@@ -826,7 +875,7 @@ export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 				const cache = last?.role === "assistant" ? cacheChannels(last.usage) : undefined;
 				entries.push({
 					kind: "assistant",
-					text: state.streamingText,
+					text: base.streamingText,
 					...(last?.role === "assistant" && last.incomplete ? { incomplete: true as const } : {}),
 					...(cache ? { cache } : {}),
 				});
@@ -862,10 +911,11 @@ export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 				}
 			}
 			return {
-				...state,
+				...base,
 				entries,
 				streamingText: "",
 				thinkingText: "",
+				thinkingStartedAt: undefined,
 				retry: undefined,
 				pendingTools: [],
 				liveOutputs: {},
@@ -879,6 +929,70 @@ export function reduceEvent(state: UiState, event: AgentEvent): UiState {
 		default:
 			return state;
 	}
+}
+
+/**
+ * Apply one buffered burst of streaming events as a single update.
+ *
+ * `connectSessionToStore` holds text/thinking deltas and tool output updates
+ * for one frame and hands the batch here. Concatenating the string deltas and
+ * collapsing tool updates to their latest value turns a burst into one state
+ * copy instead of one per token. Any other event falls back to the sequential
+ * reducer, so ordering stays exactly what the event stream said.
+ */
+export function reduceEvents(state: UiState, events: AgentEvent[]): UiState {
+	if (events.length === 0) return state;
+	let messageDeltas = true;
+	let toolUpdates = true;
+	for (const event of events) {
+		if (event.type === "tool_execution_update") {
+			messageDeltas = false;
+			continue;
+		}
+		if (event.type === "message_update") {
+			const kind = event.assistantMessageEvent.type;
+			if (kind === "text_delta" || kind === "thinking_delta") {
+				toolUpdates = false;
+				continue;
+			}
+		}
+		messageDeltas = false;
+		toolUpdates = false;
+		break;
+	}
+	if (messageDeltas) {
+		let thinking = "";
+		let text = "";
+		for (const event of events) {
+			if (event.type !== "message_update") continue;
+			const ae = event.assistantMessageEvent;
+			if (ae.type === "thinking_delta") thinking += ae.delta;
+			else if (ae.type === "text_delta") text += ae.delta;
+		}
+		if (!thinking && !text) return state.retry !== undefined ? { ...state, retry: undefined } : state;
+		const next: UiState = { ...state, retry: undefined };
+		if (thinking) {
+			next.thinkingText = state.thinkingText + thinking;
+			next.thinkingStartedAt = state.thinkingStartedAt ?? Date.now();
+		}
+		if (text) {
+			next.streamingText = state.streamingText + text;
+			next.statusPhase = "responding";
+		}
+		return next;
+	}
+	if (toolUpdates) {
+		let liveOutputs: Record<string, string> | undefined;
+		for (const event of events) {
+			if (event.type !== "tool_execution_update") continue;
+			const text = streamedText(event.partial);
+			if (text === undefined) continue;
+			if (liveOutputs === undefined) liveOutputs = { ...state.liveOutputs };
+			liveOutputs[event.callId] = text;
+		}
+		return liveOutputs === undefined ? state : { ...state, liveOutputs };
+	}
+	return events.reduce(reduceEvent, state);
 }
 
 /**
@@ -942,13 +1056,21 @@ export function entriesFromMessages(messages: readonly AgentMessage[]): UiEntry[
 			for (const block of message.content) {
 				if (block.type === "text") {
 					textRun.push(block.text);
+				} else if (block.type === "thinking") {
+					if (block.thinking.trim().length > 0) {
+						flushText();
+						entries.push({ kind: "thinking", text: block.thinking });
+					}
 				} else if (block.type === "toolCall") {
 					flushText();
+					const input = parseToolArguments(block.arguments);
+					const diff = permissionDiff(block.name, input);
 					const row: Extract<UiEntry, { kind: "toolUse" }> = {
 						kind: "toolUse",
 						callId: block.id,
 						toolName: block.name,
-						inputPreview: toolPreview(block.name, parseToolArguments(block.arguments)),
+						inputPreview: toolPreview(block.name, input),
+						...(diff ? { diff } : {}),
 					};
 					toolRows.set(block.id, row);
 					entries.push(row);

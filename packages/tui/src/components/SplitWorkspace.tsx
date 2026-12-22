@@ -39,7 +39,9 @@
  */
 import { Box, Text } from "ink";
 import { useMemo } from "react";
+import { formatElapsed } from "../elapsed.ts";
 import { ASSISTANT_DOT, RESULT_INDENT, RESULT_LEAD, TOOL_DOT } from "../figures.ts";
+import type { PermissionDiff } from "../permission-diff.ts";
 import { codePointWidth, displayWidth } from "../render/width.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import type { UiBackgroundShell, UiEntry, UiTask } from "../ui-state.ts";
@@ -407,6 +409,7 @@ function entryLines(
 	width: number,
 	maxLines: number,
 	liveOutputs?: Record<string, string>,
+	showThinking?: boolean,
 ): PaneLine[] {
 	const limited = Math.max(1, maxLines);
 	switch (entry.kind) {
@@ -436,8 +439,23 @@ function entryLines(
 			}
 			return lines.slice(-limited);
 		}
+		case "thinking": {
+			const took = entry.durationMs === undefined ? "" : ` for ${formatElapsed(entry.durationMs)}`;
+			const header = styledLine(`${showThinking ? "▾" : "▸"} Thought${took}`, { color: theme.textMuted });
+			if (!showThinking) return [header];
+			const body = wrapText(stripAnsi(entry.text), width, "  ", "  ").map((line) =>
+				styledLine(line, { color: theme.thinking }),
+			);
+			const lines = [header, ...body];
+			if (lines.length <= limited) return lines;
+			return limited <= 1 ? [header] : [header, ...body.slice(-(limited - 1))];
+		}
 		case "toolUse": {
 			const call = toolCallLine(entry, theme, width);
+			const showDiff = entry.diff !== undefined && !entry.isError && !entry.interrupted;
+			if (showDiff && entry.diff) {
+				return [call, ...diffBlockLines(entry.diff, theme, width, Math.max(1, limited - 1))];
+			}
 			if (entry.resultText !== undefined) {
 				return [call, ...resultBlockLines(entry.resultText, width, theme, limited - 1, entry)];
 			}
@@ -462,6 +480,26 @@ function entryLines(
 		case "info":
 			return wrapStyledTail(entry.text, width, "", "", { color: theme.textMuted }, limited);
 	}
+}
+
+/** Inline change rows for an Edit/Write call in the split pane. */
+function diffBlockLines(diff: PermissionDiff, theme: Theme, width: number, maxLines: number): PaneLine[] {
+	const lines: PaneLine[] = [];
+	for (const line of diff.lines) {
+		const prefix = line.kind === "added" ? "+" : line.kind === "removed" ? "-" : line.kind === "context" ? " " : "";
+		const color =
+			line.kind === "added"
+				? theme.diffAdded
+				: line.kind === "removed"
+					? theme.diffRemoved
+					: line.kind === "header"
+						? theme.diffHeader
+						: theme.toolOutput;
+		const text = `  ${prefix}${line.text}`;
+		lines.push({ segments: truncateSegments([{ text: text === "" ? " " : text, color }], width) });
+	}
+	if (diff.notice) lines.push(styledLine(`  ${diff.notice}`, { color: theme.textMuted, dim: true }));
+	return lines.length > maxLines ? lines.slice(-maxLines) : lines;
 }
 
 /**
@@ -491,6 +529,7 @@ export interface ConversationOptions {
 	streamingText: string;
 	thinkingText: string;
 	liveOutputs?: Record<string, string>;
+	showThinking?: boolean;
 }
 
 /** One entry's rows, and the entry they came from; -1 is the streaming block. */
@@ -499,7 +538,10 @@ interface Block {
 	lines: PaneLine[];
 }
 
-type EntryBlockOptions = Pick<ConversationOptions, "entries" | "theme" | "width" | "rows" | "offset" | "liveOutputs">;
+type EntryBlockOptions = Pick<
+	ConversationOptions,
+	"entries" | "theme" | "width" | "rows" | "offset" | "liveOutputs" | "showThinking"
+>;
 type StreamOptions = Pick<
 	ConversationOptions,
 	"streamingText" | "thinkingText" | "theme" | "width" | "rows" | "offset"
@@ -515,7 +557,7 @@ type StreamOptions = Pick<
  * shows. Blocks are collected newest-first and stop as soon as the pane is
  * full, so a long conversation costs one pane of wrapping, not all of it.
  */
-function buildEntryBlocks({ entries, theme, width, rows, offset, liveOutputs }: EntryBlockOptions): {
+function buildEntryBlocks({ entries, theme, width, rows, offset, liveOutputs, showThinking }: EntryBlockOptions): {
 	blocks: Block[];
 	end: number;
 } {
@@ -526,7 +568,7 @@ function buildEntryBlocks({ entries, theme, width, rows, offset, liveOutputs }: 
 	let built = 0;
 	for (let index = end - 1; index >= 0 && built < paneRows; index--) {
 		const room = Math.max(1, paneRows - built);
-		const block = entryLines(entries[index], theme, paneWidth, room, liveOutputs);
+		const block = entryLines(entries[index], theme, paneWidth, room, liveOutputs, showThinking);
 		if (block.length === 0) continue;
 		blocks.unshift({ index, lines: block });
 		built += block.length + 1;
@@ -555,8 +597,7 @@ function buildStreamLines({ streamingText, thinkingText, theme, width, rows, off
 			.map((line) => styledLine(line, { color: theme.text }));
 	}
 	if (thinkingText) {
-		const tail = stripAnsi(thinkingText.slice(-400)).slice(-200);
-		return wrapStyledTail(`… ${tail}`, paneWidth, "", "", { color: theme.thinking, dim: true }, paneRows);
+		return [styledLine("▸ Thinking…", { color: theme.textMuted })];
 	}
 	return [];
 }
@@ -638,6 +679,7 @@ export function SplitWorkspace({
 	height,
 	offset,
 	newBelow = 0,
+	showThinking,
 }: {
 	entries: UiEntry[];
 	liveOutputs?: Record<string, string>;
@@ -655,6 +697,7 @@ export function SplitWorkspace({
 	offset: number;
 	/** Entries that arrived after the reader left the tail. */
 	newBelow?: number;
+	showThinking?: boolean;
 }) {
 	const theme = useTheme();
 	const { watchWidth, leftWidth, bodyWidth, bodyRows } = splitBodySize(columns, height);
@@ -673,8 +716,8 @@ export function SplitWorkspace({
 	// settled entry the pane is scrolling past, and lets the streaming half wrap
 	// only the tail that can still be on screen.
 	const entryBlocks = useMemo(
-		() => buildEntryBlocks({ entries, theme, width: bodyWidth, rows: bodyRows, offset, liveOutputs }),
-		[entries, theme, bodyWidth, bodyRows, offset, liveOutputs],
+		() => buildEntryBlocks({ entries, theme, width: bodyWidth, rows: bodyRows, offset, liveOutputs, showThinking }),
+		[entries, theme, bodyWidth, bodyRows, offset, liveOutputs, showThinking],
 	);
 	const streamLines = useMemo(
 		() => buildStreamLines({ streamingText, thinkingText, theme, width: bodyWidth, rows: bodyRows, offset }),

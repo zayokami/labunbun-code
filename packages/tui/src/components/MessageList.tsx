@@ -1,10 +1,13 @@
-import { Box, Static, Text } from "ink";
-import { memo, useMemo } from "react";
+import { Box, Static, Text, useWindowSize } from "ink";
+import { memo, type ReactNode, useMemo, useRef } from "react";
+import { formatElapsed } from "../elapsed.ts";
 import { ASSISTANT_DOT, RESULT_INDENT, RESULT_LEAD, TOOL_DOT } from "../figures.ts";
 import { formatTokens } from "../format.ts";
 import { type CodeToken, highlightCode } from "../highlight.ts";
 import { LIVE_OUTPUT_LINES, LIVE_PREVIEW_MAX, liveOutputLines, livePreviewTargets } from "../live-output.ts";
 import { type Block, type ColumnAlign, type InlineSpan, parseBlocks } from "../markdown.ts";
+import type { DiffLineKind, PermissionDiff } from "../permission-diff.ts";
+import { displayWidth } from "../render/width.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import { type CacheChannels, RESULT_TEXT_CAP, type UiEntry } from "../ui-state.ts";
 
@@ -84,6 +87,29 @@ function AssistantMessageView({
 	);
 }
 
+function ThinkingView({
+	entry,
+	showThinking,
+}: {
+	entry: Extract<UiEntry, { kind: "thinking" }>;
+	showThinking?: boolean;
+}) {
+	const theme = useTheme();
+	const took = entry.durationMs === undefined ? "" : ` for ${formatElapsed(entry.durationMs)}`;
+	return (
+		<Box marginBottom={1} flexDirection="column">
+			<Text color={theme.textMuted}>
+				{showThinking ? "▾ " : "▸ "}Thought{took}
+			</Text>
+			{showThinking ? (
+				<Box marginLeft={2}>
+					<Text color={theme.thinking}>{stripAnsi(entry.text)}</Text>
+				</Box>
+			) : null}
+		</Box>
+	);
+}
+
 /**
  * Render the parsed blocks. Code keeps its box; everything else maps marks onto
  * Ink's text attributes, falling back to color where the terminal has no
@@ -93,59 +119,158 @@ function AssistantMessageView({
  * transcript — the alternative is markdown appearing only once a response
  * finishes, which is what a reader notices first.
  */
+function renderBlock(block: Block, theme: Theme, key: string): ReactNode {
+	switch (block.kind) {
+		case "code":
+			return (
+				<Box key={key} flexDirection="column" borderStyle="round" borderColor={theme.codeBorder} paddingX={1}>
+					{highlightCode(block.lines, block.language).map((tokens, j) => (
+						// biome-ignore lint/suspicious/noArrayIndexKey: code lines are positional and never reordered
+						<Text key={j} color={theme.codeText}>
+							{tokens.length === 0 ? " " : renderCodeTokens(tokens, theme)}
+						</Text>
+					))}
+				</Box>
+			);
+		case "table":
+			return <TableView key={key} block={block} theme={theme} />;
+		case "heading":
+			return (
+				<Text key={key} color={theme.accent} bold>
+					{renderSpans(block.spans, theme)}
+				</Text>
+			);
+		case "listItem":
+			return (
+				<Text key={key} color={theme.text}>
+					{"  ".repeat(block.indent)}
+					<Text color={theme.accent}>{block.marker}</Text> {renderSpans(block.spans, theme)}
+				</Text>
+			);
+		case "quote":
+			return (
+				<Text key={key} color={theme.textMuted}>
+					{"│ "}
+					{renderSpans(block.spans, theme)}
+				</Text>
+			);
+		case "rule":
+			return (
+				<Text key={key} color={theme.border}>
+					{"─".repeat(40)}
+				</Text>
+			);
+		case "blank":
+			return <Text key={key}> </Text>;
+		default:
+			return (
+				<Text key={key} color={theme.text}>
+					{renderSpans(block.spans, theme)}
+				</Text>
+			);
+	}
+}
+
 export function renderMarkdownLite(text: string, theme: Theme) {
-	return parseBlocks(text).map((block, i) => {
-		const key = `b-${i}`;
-		switch (block.kind) {
-			case "code":
-				return (
-					<Box key={key} flexDirection="column" borderStyle="round" borderColor={theme.codeBorder} paddingX={1}>
-						{highlightCode(block.lines, block.language).map((tokens, j) => (
-							// biome-ignore lint/suspicious/noArrayIndexKey: code lines are positional and never reordered
-							<Text key={j} color={theme.codeText}>
-								{tokens.length === 0 ? " " : renderCodeTokens(tokens, theme)}
-							</Text>
-						))}
-					</Box>
-				);
-			case "table":
-				return <TableView key={key} block={block} theme={theme} />;
-			case "heading":
-				return (
-					<Text key={key} color={theme.accent} bold>
-						{renderSpans(block.spans, theme)}
-					</Text>
-				);
-			case "listItem":
-				return (
-					<Text key={key} color={theme.text}>
-						{"  ".repeat(block.indent)}
-						<Text color={theme.accent}>{block.marker}</Text> {renderSpans(block.spans, theme)}
-					</Text>
-				);
-			case "quote":
-				return (
-					<Text key={key} color={theme.textMuted}>
-						{"│ "}
-						{renderSpans(block.spans, theme)}
-					</Text>
-				);
-			case "rule":
-				return (
-					<Text key={key} color={theme.border}>
-						{"─".repeat(40)}
-					</Text>
-				);
-			case "blank":
-				return <Text key={key}> </Text>;
-			default:
-				return (
-					<Text key={key} color={theme.text}>
-						{renderSpans(block.spans, theme)}
-					</Text>
-				);
+	return parseBlocks(text).map((block, i) => renderBlock(block, theme, `b-${i}`));
+}
+
+/** Estimated rows one block takes at `width` columns. */
+function blockRows(block: Block, width: number): number {
+	switch (block.kind) {
+		case "code": {
+			const inner = Math.max(8, width - 4);
+			const lines = block.lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(displayWidth(line) / inner)), 0);
+			return lines + 2;
 		}
-	});
+		case "table":
+			return block.rows.length + 2;
+		case "blank":
+		case "rule":
+			return 1;
+		case "heading":
+		case "paragraph":
+		case "quote":
+		case "listItem": {
+			const text = block.spans.map((span) => span.text).join("");
+			return Math.max(1, Math.ceil(displayWidth(text) / Math.max(8, width)));
+		}
+	}
+}
+
+/** The tail of a span run that still fits in `maxWidth` columns. */
+function tailSpans(spans: InlineSpan[], maxWidth: number): InlineSpan[] {
+	let remaining = Math.max(0, maxWidth);
+	const kept: InlineSpan[] = [];
+	for (let i = spans.length - 1; i >= 0 && remaining > 0; i--) {
+		const span = spans[i];
+		if (!span) continue;
+		const width = displayWidth(span.text);
+		if (width <= remaining) {
+			kept.unshift(span);
+			remaining -= width;
+			continue;
+		}
+		const chars = [...span.text];
+		let used = 0;
+		let start = chars.length;
+		for (let j = chars.length - 1; j >= 0; j--) {
+			const char = chars[j] ?? "";
+			const w = displayWidth(char);
+			if (used + w > remaining) break;
+			used += w;
+			start = j;
+		}
+		kept.unshift({ ...span, text: chars.slice(start).join("") });
+		remaining = 0;
+	}
+	return kept;
+}
+
+/** Keep only the blocks that fit in `maxRows`, trimming the newest block if needed. */
+function tailBlocksForViewport(blocks: Block[], columns: number, maxRows: number): Block[] {
+	const width = Math.max(8, columns - 4);
+	const out: Block[] = [];
+	let used = 0;
+	for (let i = blocks.length - 1; i >= 0; i--) {
+		const block = blocks[i];
+		if (!block) continue;
+		const rows = blockRows(block, width);
+		const remaining = maxRows - used;
+		if (rows <= remaining) {
+			out.unshift(block);
+			used += rows;
+			continue;
+		}
+		if (out.length === 0) {
+			if (block.kind === "code") {
+				const inner = Math.max(8, width - 4);
+				let usedRows = 2;
+				const lines: string[] = [];
+				for (let j = block.lines.length - 1; j >= 0 && usedRows < remaining; j--) {
+					const line = block.lines[j] ?? "";
+					const rows = Math.max(1, Math.ceil(displayWidth(line) / inner));
+					if (usedRows + rows > remaining) break;
+					lines.unshift(line);
+					usedRows += rows;
+				}
+				if (lines.length > 0) out.unshift({ ...block, lines });
+			} else if (block.kind === "table") {
+				const keep = Math.max(0, remaining - 2);
+				if (keep > 0) out.unshift({ ...block, rows: block.rows.slice(-keep) });
+			} else if (
+				block.kind === "heading" ||
+				block.kind === "paragraph" ||
+				block.kind === "quote" ||
+				block.kind === "listItem"
+			) {
+				const spans = tailSpans(block.spans, remaining * width);
+				if (spans.length > 0) out.unshift({ ...block, spans });
+			}
+		}
+		break;
+	}
+	return out;
 }
 
 /** Marks onto Ink text attributes. Inline code and links get a color instead. */
@@ -258,6 +383,44 @@ function TableView({ block, theme }: { block: Extract<Block, { kind: "table" }>;
  * state, and a border around every call would charge two columns of chrome on
  * rows that are mostly one line long.
  */
+function diffLineColor(kind: DiffLineKind, theme: Theme): string {
+	if (kind === "added") return theme.diffAdded;
+	if (kind === "removed") return theme.diffRemoved;
+	if (kind === "header") return theme.diffHeader;
+	return theme.toolOutput;
+}
+
+function diffLinePrefix(kind: DiffLineKind): string {
+	if (kind === "added") return "+";
+	if (kind === "removed") return "-";
+	if (kind === "context") return " ";
+	return "";
+}
+
+/** A change shown inline under an Edit/Write call in the timeline. */
+function InlineDiff({ diff }: { diff: PermissionDiff }) {
+	const theme = useTheme();
+	return (
+		<Box flexDirection="column" marginLeft={2}>
+			{diff.lines.map((line, i) => (
+				// biome-ignore lint/suspicious/noArrayIndexKey: diff lines are positional and never reordered
+				<Text key={`diff-${i}`} color={diffLineColor(line.kind, theme)}>
+					{diffLinePrefix(line.kind)}
+					{line.segments
+						? line.segments.map((segment, s) => (
+								// biome-ignore lint/suspicious/noArrayIndexKey: segments are positional within one line
+								<Text key={`segment-${s}`} bold={segment.changed}>
+									{segment.text}
+								</Text>
+							))
+						: line.text}
+				</Text>
+			))}
+			{diff.notice ? <Text dimColor>{diff.notice}</Text> : null}
+		</Box>
+	);
+}
+
 function ToolUseView({
 	entry,
 	full,
@@ -275,6 +438,7 @@ function ToolUseView({
 	// it, but the call did not fail — it was stopped, and the row says so.
 	const state =
 		entry.resultText === undefined ? "running" : entry.interrupted ? "interrupted" : entry.isError ? "error" : "done";
+	const showDiff = entry.diff !== undefined && !entry.isError && !entry.interrupted;
 	return (
 		<Box marginBottom={1} flexDirection="column">
 			<Text>
@@ -300,7 +464,9 @@ function ToolUseView({
 				</Text>
 				{entry.inputPreview ? <Text color={theme.toolArgs}>({entry.inputPreview})</Text> : null}
 			</Text>
-			{entry.resultText !== undefined ? (
+			{showDiff && entry.diff ? (
+				<InlineDiff diff={entry.diff} />
+			) : entry.resultText !== undefined ? (
 				<ResultLines
 					text={entry.resultText}
 					isError={entry.isError}
@@ -510,11 +676,14 @@ export function MessageList({
 	entries,
 	full,
 	liveOutputs,
+	showThinking,
 }: {
 	entries: UiEntry[];
 	full?: boolean;
 	/** Output streamed by tools that are still running, keyed by call id. */
 	liveOutputs?: Record<string, string>;
+	/** Show the full text of thinking entries instead of the collapsed summary. */
+	showThinking?: boolean;
 }) {
 	const previews = previewTexts(entries, liveOutputs);
 	return (
@@ -526,6 +695,7 @@ export function MessageList({
 					full={full}
 					liveText={liveTextOf(entry, previews)}
 					spaced={entry.kind === "info" ? infoRunEnds(entries, i) : true}
+					showThinking={showThinking}
 				/>
 			))}
 		</Box>
@@ -572,8 +742,8 @@ function infoRunEnds(entries: UiEntry[], index: number): boolean {
 
 /**
  * One entry, memoized: entries are immutable once they are in the list, so a
- * frame that does not change this row has nothing here to do. The live window
- * re-renders on every delta and every tool chunk, and without this it re-parsed
+ * frame that does not change this row has nothing here to do. The live rows
+ * re-render on every delta and every tool chunk, and without this it re-parsed
  * and re-drew every assistant message in it — the whole tail, in full, tens of
  * times a second, to add one line to the end of it.
  *
@@ -585,18 +755,22 @@ export const EntryView = memo(function EntryView({
 	full,
 	liveText,
 	spaced = true,
+	showThinking,
 }: {
 	entry: UiEntry;
 	full?: boolean;
 	liveText?: string;
 	/** Keep the gap under this row. False inside a run of one-line notices. */
 	spaced?: boolean;
+	showThinking?: boolean;
 }) {
 	switch (entry.kind) {
 		case "user":
 			return <UserMessageView text={entry.text} steered={entry.steered} />;
 		case "assistant":
 			return <AssistantMessageView text={entry.text} incomplete={entry.incomplete} cache={entry.cache} />;
+		case "thinking":
+			return <ThinkingView entry={entry} showThinking={showThinking} />;
 		case "toolUse":
 			return <ToolUseView entry={entry} full={full} liveText={liveText} />;
 		case "error":
@@ -607,22 +781,17 @@ export const EntryView = memo(function EntryView({
 });
 
 /**
- * Number of trailing entries kept live (re-rendered every frame). Everything
- * older is sealed into ink's Static scrollback and never re-rendered.
- * Tool entries without results stay live so late-arriving output still lands.
+ * How many leading entries can be sealed into ink's Static scrollback.
+ *
+ * Every entry is immutable once appended except a running toolUse, whose
+ * result replaces that one entry object. Sealing everything before the first
+ * pending tool is therefore safe, and seals the whole transcript when no tool
+ * is running — long completed answers leave the live tree instead of being
+ * re-laid out on every later frame.
  */
-const LIVE_WINDOW = 8;
-
 export function sealCount(entries: UiEntry[]): number {
-	let boundary = Math.max(0, entries.length - LIVE_WINDOW);
-	for (let i = 0; i < Math.min(boundary, entries.length); i++) {
-		const entry = entries[i];
-		if (entry.kind === "toolUse" && entry.resultText === undefined) {
-			boundary = i; // a pending tool blocks sealing past it
-			break;
-		}
-	}
-	return boundary;
+	const pending = entries.findIndex((entry) => entry.kind === "toolUse" && entry.resultText === undefined);
+	return pending === -1 ? entries.length : pending;
 }
 
 /**
@@ -657,10 +826,13 @@ export function VirtualMessageList({
 	paint = 0,
 	paintFrom = 0,
 	paintedTheme,
+	showThinking,
 }: {
 	entries: UiEntry[];
 	/** Output streamed by tools that are still running, keyed by call id. */
 	liveOutputs?: Record<string, string>;
+	/** Show the full text of thinking entries instead of the collapsed summary. */
+	showThinking?: boolean;
 	/**
 	 * Repaint counter. Part of the key for the same reason the theme is: the
 	 * sealed rows are re-printed by remounting the list, and a screen someone
@@ -709,6 +881,7 @@ export function VirtualMessageList({
 						key={keyFor(entry)}
 						entry={entry}
 						spaced={entry.kind === "info" ? infoRunEnds(entries, skipped + i) : true}
+						showThinking={showThinking}
 					/>
 				)}
 			</Static>
@@ -718,6 +891,7 @@ export function VirtualMessageList({
 					entry={entry}
 					liveText={liveTextOf(entry, previews)}
 					spaced={entry.kind === "info" ? infoRunEnds(entries, sealed + i) : true}
+					showThinking={showThinking}
 				/>
 			))}
 		</Box>
@@ -732,14 +906,43 @@ export function VirtualMessageList({
  * response. The parser tolerates half-arrived marks and unterminated fences,
  * which is what makes this safe to run on every delta.
  */
-export function StreamingPreview({ text, thinking }: { text: string; thinking: string }) {
+export function StreamingPreview({ text }: { text: string; thinking?: string }) {
 	const theme = useTheme();
-	// The parse is kept with the text it parsed: this row sits in the tree that
-	// any store change re-renders — a tool's output arriving, the turn timer
-	// ticking twice a second — and each of those would otherwise re-parse the
-	// whole answer to redraw it identically.
-	const rendered = useMemo(() => (text ? renderMarkdownLite(stripAnsi(text), theme) : null), [text, theme]);
-	if (!text && !thinking) return null;
+	const { columns, rows } = useWindowSize();
+	const cacheRef = useRef<{
+		theme: Theme;
+		entries: Map<string, { signature: string; node: ReactNode }>;
+	}>({ theme, entries: new Map() });
+	const sanitized = useMemo(() => (text ? stripAnsi(text) : ""), [text]);
+	const blocks = useMemo(() => (sanitized ? parseBlocks(sanitized) : []), [sanitized]);
+	// Only the newest blocks that fit the live area are drawn: the full answer
+	// still lives in the transcript entry at turn end, but laying out every
+	// block on every delta grew unbounded and crossed Ink's 30 fps budget on a
+	// long answer. Earlier blocks remain in the parsed text for the final row.
+	const budget = Math.max(4, (rows ?? 24) - 10);
+	const visibleBlocks = useMemo(() => tailBlocksForViewport(blocks, columns ?? 80, budget), [blocks, columns, budget]);
+	// Each visible block's rendered node is kept with the content it came from:
+	// during a stream only the tail block changes, so the rest are reused.
+	const rendered = useMemo(() => {
+		const cache = cacheRef.current;
+		if (cache.theme !== theme) {
+			cache.theme = theme;
+			cache.entries.clear();
+		}
+		const next = new Map<string, { signature: string; node: ReactNode }>();
+		const nodes = visibleBlocks.map((block, i) => {
+			const key = `b-${i}`;
+			const signature = JSON.stringify(block);
+			const cached = cache.entries.get(key);
+			const entry =
+				cached && cached.signature === signature ? cached : { signature, node: renderBlock(block, theme, key) };
+			next.set(key, entry);
+			return entry.node;
+		});
+		cache.entries = next;
+		return visibleBlocks.length > 0 ? nodes : null;
+	}, [visibleBlocks, theme]);
+	if (!text) return null;
 	return (
 		<Box flexDirection="row" marginBottom={1}>
 			{/* The same gutter the sealed row gets, so the answer does not jump two
@@ -749,7 +952,6 @@ export function StreamingPreview({ text, thinking }: { text: string; thinking: s
 			</Box>
 			<Box flexDirection="column" flexGrow={1}>
 				{rendered ? <Box flexDirection="column">{rendered}</Box> : null}
-				{thinking && !text && <Text color={theme.thinking}>… {thinking.slice(-200)}</Text>}
 			</Box>
 		</Box>
 	);

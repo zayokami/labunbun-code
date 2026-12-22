@@ -16,7 +16,14 @@ import { shortcutGroups } from "../shortcuts.ts";
 import type { Store } from "../store.ts";
 import { useStore } from "../store.ts";
 import { useTheme } from "../theme.ts";
-import { entriesFromMessages, type QueuedMessage, reduceEvent, type UiEntry, type UiState } from "../ui-state.ts";
+import {
+	entriesFromMessages,
+	type QueuedMessage,
+	reduceEvent,
+	reduceEvents,
+	type UiEntry,
+	type UiState,
+} from "../ui-state.ts";
 import { ActivityPanel } from "./ActivityPanel.tsx";
 import { CommandWheel } from "./CommandWheel.tsx";
 import { ListPickerDialog } from "./ListPickerDialog.tsx";
@@ -150,7 +157,7 @@ export interface ReplProps {
 }
 
 const KEYS_HELP = `Keys:
-  Enter send · Shift+Enter newline · ↑/↓ history · Esc interrupt · Ctrl+O transcript · Ctrl+C exit (twice when idle)`;
+  Enter send · Shift+Enter newline · ↑/↓ history · Esc interrupt · Ctrl+O transcript · Ctrl+E thinking · Ctrl+C exit (twice when idle)`;
 
 /**
  * Appended to the key list when modal editing is on. Without it `/help` promised
@@ -337,18 +344,36 @@ export function transcriptWindowEntries(
  */
 function LiveStreamingPreview({ store }: { store: Store<UiState> }) {
 	const text = useStore(store, (s) => s.streamingText);
-	const thinking = useStore(store, (s) => s.thinkingText);
-	return <StreamingPreview text={text} thinking={thinking} />;
+	return <StreamingPreview text={text} />;
 }
 
-/** The split pane reads the same two fields at its own boundary. */
+/** The transcript follows live tool output itself, so a fast command does not rerender the REPL. */
+function LiveVirtualMessageList({
+	store,
+	...props
+}: Omit<ComponentProps<typeof VirtualMessageList>, "liveOutputs"> & { store: Store<UiState> }) {
+	const liveOutputs = useStore(store, (s) => s.liveOutputs);
+	return <VirtualMessageList {...props} liveOutputs={liveOutputs} />;
+}
+
+/** The split pane reads the same streaming fields at its own boundary. */
 function LiveSplitWorkspace({
 	store,
 	...props
-}: Omit<ComponentProps<typeof SplitWorkspace>, "streamingText" | "thinkingText"> & { store: Store<UiState> }) {
+}: Omit<ComponentProps<typeof SplitWorkspace>, "streamingText" | "thinkingText" | "liveOutputs"> & {
+	store: Store<UiState>;
+}) {
 	const streamingText = useStore(store, (s) => s.streamingText);
-	const thinkingText = useStore(store, (s) => s.thinkingText);
-	return <SplitWorkspace {...props} streamingText={streamingText} thinkingText={thinkingText} />;
+	const thinkingActive = useStore(store, (s) => s.thinkingText !== "");
+	const liveOutputs = useStore(store, (s) => s.liveOutputs);
+	return (
+		<SplitWorkspace
+			{...props}
+			streamingText={streamingText}
+			thinkingText={thinkingActive ? "▸" : ""}
+			liveOutputs={liveOutputs}
+		/>
+	);
 }
 
 /** The status row's estimate follows the stream without re-rendering the REPL. */
@@ -416,7 +441,6 @@ export function REPL({
 	const watchStatusLines = useStore(store, (s) => s.watchStatusLines);
 	const shellRow = backgroundShellRow(backgroundShells);
 	const tasks = useStore(store, (s) => s.tasks);
-	const liveOutputs = useStore(store, (s) => s.liveOutputs);
 	const pendingTools = useStore(store, (s) => s.pendingTools);
 	const queued = useStore(store, (s) => s.queued);
 	// From the store, not a prop: `/vim` flips it while the app is running, and
@@ -445,6 +469,7 @@ export function REPL({
 	// Read from the live session: a mode change always writes `modeLabel`
 	// first, so this render is the one where the sandbox axis is current too.
 	const footerStatus = footerStatusText({ sandbox: getSession().sandbox, context: contextInfo, costUsd });
+	const thinkingExpanded = useStore(store, (s) => s.thinkingExpanded);
 	/**
 	 * Shift+Tab: one step up the escalation, and the label follows.
 	 *
@@ -606,8 +631,6 @@ export function REPL({
 	const windowRowsRef = useRef(windowRows);
 	windowColumnsRef.current = windowColumns;
 	windowRowsRef.current = windowRows;
-	const liveOutputsRef = useRef(liveOutputs);
-	liveOutputsRef.current = liveOutputs;
 	// What the transcript list is fed, and whether the split owns the screen.
 	// Both are written later in the render pass (see `liveListEntries`), but the
 	// settle timer runs after it, so it reads the values of the frame it belongs
@@ -638,7 +661,7 @@ export function REPL({
 			const from =
 				splitActiveRef.current || columns === undefined || rows === undefined
 					? list.length
-					: firstVisibleEntry(list, state.theme, columns, rows, liveOutputsRef.current);
+					: firstVisibleEntry(list, state.theme, columns, rows, state.liveOutputs);
 			store.set((s) => ({ ...s, paint: s.paint + 1, paintFrom: from }));
 		}, RESIZE_SETTLE_MS);
 		return () => {
@@ -1021,6 +1044,32 @@ export function REPL({
 			setTranscriptOffset(0);
 			return;
 		}
+		// Ctrl+E shows or hides the full text of completed thinking blocks. Under
+		// emacs C-e is end-of-line and belongs to the editor, so the host stands
+		// down there rather than moving the caret and toggling a row at once.
+		if (key.ctrl && input === "e") {
+			if (emacs) return;
+			if (dialog || question || planReview || picker || phraseConfirm || textPrompt) return;
+			const next = !store.get().thinkingExpanded;
+			const state = store.get();
+			const hasThinking = state.entries.some((entry) => entry.kind === "thinking");
+			if (hasThinking && !transcriptMode && !splitActive) {
+				// Sealed rows live in ink's Static scrollback, which does not redraw.
+				// Take the viewport back and reprint its screenful, the same bounded
+				// repaint a resize settles with and for the same reason.
+				const columns = windowColumnsRef.current;
+				const rows = windowRowsRef.current;
+				if (isTTYStream(stdout)) writeStdout(ERASE_VIEWPORT);
+				const from =
+					columns === undefined || rows === undefined || state.entries.length === 0
+						? 0
+						: firstVisibleEntry(state.entries, state.theme, columns, rows, state.liveOutputs);
+				store.set((s) => ({ ...s, thinkingExpanded: next, paint: s.paint + 1, paintFrom: from }));
+			} else {
+				store.set((s) => ({ ...s, thinkingExpanded: next }));
+			}
+			return;
+		}
 		// Ctrl+T opens the watch panel. Both refusals are written out rather than
 		// inherited from where this branch sits, because each is a rule of its own:
 		// a dialog owns the keyboard while one is open, and the transcript is a
@@ -1098,7 +1147,7 @@ export function REPL({
 				// the stream itself, and the REPL no longer re-renders per delta.
 				streamingText: store.get().streamingText,
 				thinkingText: store.get().thinkingText,
-				liveOutputs,
+				liveOutputs: store.get().liveOutputs,
 			});
 			const page = Math.max(1, view.lastEntry - view.firstEntry);
 			setWorkspaceScroll((current) => scrollWorkspace(current, entries.length, page, key.pageUp ? "up" : "down"));
@@ -1454,12 +1503,13 @@ export function REPL({
 				    survives, but it is fed the frozen snapshot — see
 				    `liveListEntries` — so nothing is sealed behind the pane. */}
 				<Box flexDirection="column" height={splitActive ? 0 : undefined} overflow={splitActive ? "hidden" : undefined}>
-					<VirtualMessageList
+					<LiveVirtualMessageList
+						store={store}
 						entries={liveListEntries}
-						liveOutputs={liveOutputs}
 						paint={paint}
 						paintFrom={paintFrom}
 						paintedTheme={themeCommit}
+						showThinking={thinkingExpanded}
 					/>
 					{splitActive ? null : <LiveStreamingPreview store={store} />}
 					{!splitActive && tasks && tasks.length > 0 && <TaskStrip tasks={tasks} />}
@@ -1468,7 +1518,6 @@ export function REPL({
 					<LiveSplitWorkspace
 						store={store}
 						entries={entries}
-						liveOutputs={liveOutputs}
 						shells={backgroundShells}
 						selection={watchSelection}
 						subagentLines={watchSubagentLines}
@@ -1478,6 +1527,7 @@ export function REPL({
 						height={splitHeight}
 						offset={workspaceOffset}
 						newBelow={workspaceNewBelow}
+						showThinking={thinkingExpanded}
 					/>
 				)}
 				<Box marginBottom={1} flexDirection="column">
@@ -1625,7 +1675,7 @@ export function REPL({
 				{transcriptMode ? (
 					<>
 						{/* full output here — reading back is exactly when truncation hurts */}
-						<MessageList entries={windowEntries} full />
+						<MessageList entries={windowEntries} full showThinking={thinkingExpanded} />
 						<Text dimColor>
 							Transcript {start + 1}-{end} of {entries.length} · ↑/↓ page · Ctrl+O/Esc back
 						</Text>
@@ -1759,6 +1809,7 @@ const STREAM_FLUSH_MS = 33;
 
 /** Only the two append-only deltas are safe to hold; a start resets a buffer. */
 function isStreamDelta(event: AgentEvent): boolean {
+	if (event.type === "tool_execution_update") return true;
 	if (event.type !== "message_update") return false;
 	const kind = event.assistantMessageEvent.type;
 	return kind === "text_delta" || kind === "thinking_delta";
@@ -1791,7 +1842,7 @@ export function connectSessionToStore(session: AgentSession, store: Store<UiStat
 		if (pending.length === 0) return;
 		const events = pending;
 		pending = [];
-		store.set((state) => events.reduce(reduceEvent, state));
+		store.set((state) => reduceEvents(state, events));
 	};
 	const unsubscribe = session.on((event: AgentEvent) => {
 		if (isStreamDelta(event)) {

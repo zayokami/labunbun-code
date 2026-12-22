@@ -26,7 +26,7 @@ export interface FooterStatusInput {
  */
 export function footerStatusText(input: FooterStatusInput): string | undefined {
 	const parts: string[] = [];
-	if (input.sandbox !== undefined) parts.push(`sandbox: ${SANDBOX_LABELS[input.sandbox]}`);
+	if (input.sandbox !== undefined) parts.push(`sandbox: ${SANDBOX_LABELS[input.sandbox] ?? input.sandbox}`);
 	if (input.context !== undefined && input.context.threshold > 0) {
 		parts.push(`${compactTokens(input.context.usedTokens)} / ${compactTokens(input.context.threshold)}`);
 	}

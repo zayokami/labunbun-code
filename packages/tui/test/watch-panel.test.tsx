@@ -732,11 +732,13 @@ describe("the split view at the REPL", () => {
 
 			await h.write(PAGE_UP);
 			expect(h.frame()).toContain("scrolled");
-			expect(h.frame()).not.toContain("message 30");
+			const scrolledFrame = h.frame();
+			expect(scrolledFrame.slice(scrolledFrame.indexOf("Conversation"))).not.toContain("message 30");
 
 			await h.write(PAGE_DOWN);
 			expect(h.frame()).not.toContain("scrolled");
-			expect(h.frame()).toContain("message 30");
+			const tailFrame = h.frame();
+			expect(tailFrame.slice(tailFrame.indexOf("Conversation"))).toContain("message 30");
 
 			// Escape is the panel's close key everywhere; the split is the panel's
 			// wide shape, not a third screen with its own vocabulary.

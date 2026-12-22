@@ -1081,9 +1081,9 @@ describe("streaming preview", () => {
 		expect(frame).not.toContain("```");
 	});
 
-	test("thinking shows only until real text arrives", () => {
+	test("raw thinking text stays out of the streaming preview", () => {
 		const thinking = render(withTheme(<StreamingPreview text="" thinking="pondering" />));
-		expect(flat(thinking.lastFrame())).toContain("pondering");
+		expect((thinking.lastFrame() ?? "").trim()).toBe("");
 		const answering = render(withTheme(<StreamingPreview text="the answer" thinking="pondering" />));
 		const frame = flat(answering.lastFrame());
 		expect(frame).toContain("the answer");
@@ -1093,6 +1093,14 @@ describe("streaming preview", () => {
 	test("nothing to show renders nothing", () => {
 		const { lastFrame } = render(withTheme(<StreamingPreview text="" thinking="" />));
 		expect((lastFrame() ?? "").trim()).toBe("");
+	});
+
+	test("a long streaming answer keeps only the recent blocks in the live preview", () => {
+		const text = Array.from({ length: 80 }, (_, i) => `paragraph-${i}`).join("\n\n");
+		const { lastFrame } = render(withTheme(<StreamingPreview text={text} thinking="" />));
+		const frame = flat(lastFrame());
+		expect(frame).toContain("paragraph-79");
+		expect(frame).not.toContain("paragraph-0");
 	});
 });
 

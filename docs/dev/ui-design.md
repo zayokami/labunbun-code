@@ -51,7 +51,7 @@ the product's own UX law.
 | --- | --- |
 | First screen (`WelcomeBanner.tsx`) | The accent bun mascot beside three plain lines: `LaBunbun Code v<version>`, the model, the workspace; on a wide terminal four faint quick references sit to their right (`/model`, `/yoshi`, `/beetle`, `shift+tab`), with no border, slogan or heading. The tips drop first, then the mascot; the lines drop below 24×8. Gone once the transcript has a row. |
 | Prompt (`PromptInput.tsx`) | Rounded input box; placeholder `Type a message, or / for commands`; one legend: `Enter send · ? keys · /help`, or the mid-run meanings `Enter steer · Tab queue · Esc interrupt`. When the row has room, a dim status sits at its right: `sandbox: off · 12k / 128k · $0.00`. |
-| Transcript (`MessageList.tsx`) | Flat rows. User `> `, assistant `● `, tool `● Name(args)`, results `⎿ `, info/error muted or state-coloured. |
+| Transcript (`MessageList.tsx`) | Flat rows. User `> `, assistant `● `, tool `● Name(args)`, results `⎿ `, info/error muted or state-coloured. Thinking is collapsed to `▸ Thought for 12s` (Ctrl+E reveals the text); Edit/Write calls show their unified diff inline under the tool row; errors show the error instead of a change that did not land. |
 | Status (`StatusLine.tsx`) | One row: spinner, plain phase word (`Thinking…`, `Responding…`, `Running tools…`), elapsed time, model, context. |
 | Task strip (`TaskStrip.tsx`) | Flat `Tasks done/total` plus the unfinished rows. |
 | Dialogs (`PermissionDialog.tsx`, `QuestionDialog.tsx`, `PlanReviewDialog.tsx`, `PhraseConfirmDialog.tsx`, `TextPromptDialog.tsx`) | One question as the title (`Allow Bash?`, `Review plan`), the content, numbered actions, and one short key line naming only the keys that differ here. |
@@ -75,11 +75,28 @@ the product's own UX law.
   skipped · /doctor for details`. Quiet conditions (a controller still
   searching, a catalog refresh) stay in `/doctor` and do not take the line.
 
+## Streaming
+
+- Text and thinking deltas and tool output updates are gathered for one frame
+  and applied in one state update (`reduceEvents`). The REPL subscribes to the
+  live screen pieces through child components, so a fast command does not
+  rerender the prompt and dialogs.
+- The streaming preview draws only the newest blocks that fit the live area
+  (`tailBlocksForViewport`); the full answer is committed as one entry at
+  `turn_end`. Completed entries seal into scrollback immediately; only a
+  running tool stays in the live tree.
+- Thinking is stored as entries and collapsed to its duration; raw thinking is
+  never painted into the streaming preview. `Ctrl+E` toggles the full text with
+  a bounded viewport repaint on the live screen and re-renders the split and
+  transcript views.
+- `Edit` and `Write` rows carry the diff built by `permissionDiff` from the
+  moment the call starts, so a change scrolls inline with the timeline.
+
 ## Tests
 
 The layout and wording claims are held by `packages/tui/test/welcome-banner.test.tsx`,
 `components.test.tsx`, `prompt-input.test.tsx`, `shortcuts.test.tsx`,
 `list-picker.test.tsx`, `plan-review.test.tsx`, `phrase-confirm.test.tsx`,
 `question-dialog.test.tsx`, `pad-dialogs.test.tsx`, `task-strip.test.tsx`,
-`flavor.test.ts`, `footer-status.test.tsx`, `watch-panel.test.tsx`, and
-`split-workspace.test.tsx`.
+`flavor.test.ts`, `footer-status.test.tsx`, `thinking.test.tsx`,
+`inline-diff.test.tsx`, `watch-panel.test.tsx`, and `split-workspace.test.tsx`.
