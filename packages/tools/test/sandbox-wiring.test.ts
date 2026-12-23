@@ -2104,8 +2104,13 @@ describe("the confiner hands the non-Bash spawns exec's own answer", () => {
 				networkRules: [{ pattern: "registry.npmjs.org", permission: "allow" }],
 			});
 			const strict = await exec.confineSpawn({ policy: restricted, command: "node", args: ["-e", "1"] });
-			expect(strict.args.slice(-4)).toEqual(["--", "node", "-e", "1"]);
+			// With `/bin/bash` present (macOS and Linux runners) the argv is the
+			// bridge wrapper, whose script holds the helper call; without it the
+			// helper wraps the command directly. Either way the strict mode has no
+			// `--base`, and the helper is named.
 			expect(strict.args).not.toContain("--base");
+			expect(strict.args.join(" ")).toContain("seccomp-exec");
+			expect(strict.args.slice(-3)).toEqual(["node", "-e", "1"]);
 		} finally {
 			await exec.close();
 		}
