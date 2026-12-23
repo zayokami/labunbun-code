@@ -60,7 +60,12 @@ const workflowInputSchema = z.object({
 		.describe("A [workflow run: ...] id to replay; reuses its saved script when no script or name is given"),
 	args: z.unknown().optional().describe("The value the script sees as `args`; pass JSON, not a JSON-encoded string"),
 	max_agents: z.number().int().positive().optional().describe("Cap this run's agent calls"),
-	concurrency: z.number().int().positive().optional().describe("How many agents may run at once"),
+	concurrency: z
+		.number()
+		.int()
+		.positive()
+		.optional()
+		.describe("Ceiling for concurrent agents; the gate starts at 1 and scales up to this cap"),
 });
 
 function formatDuration(milliseconds: number): string {
@@ -125,7 +130,8 @@ export function createWorkflowTool(options: WorkflowToolOptions): AnyTool {
 		"- args is the call's args value; budget is {total, spent(), remaining()} (no target is wired).",
 		"",
 		`Limits: ${MAX_WORKFLOW_AGENTS} agent calls per run, ${MAX_WORKFLOW_ITEMS} items per parallel()/pipeline(),`,
-		"concurrency min(16, cpus - 2). Date.now(), new Date() and Math.random() throw because they would",
+		"concurrency scales dynamically from 1 up to min(16, cpus - 2), halving on provider throttling and",
+		"ramping back up on success. Date.now(), new Date() and Math.random() throw because they would",
 		"break resume; pass timestamps through args. The script has no filesystem, process or network access.",
 		"",
 		"Saved workflows (pass as `name`):",

@@ -85,7 +85,7 @@ Use these commands in the terminal. Type `?` for the full key list overlay, or `
 | `/beetle [...]` | Run the four-agent band. See [The four-agent band](./blackboard.md#using-the-band). |
 | `/yoshi [...]` | Import from another agent tool. See [Import with yoshi](./yoshi.md). |
 | `/init` | Make a `LABUNBUN.md` file for this project. |
-| `/btw [question]` | Ask a side question about the conversation. The answer appears on screen and is not added to the history; the next request is unchanged. |
+| `/btw [question]` | Ask a side question about the conversation. The answer appears on screen and is not added to the history; the next request is unchanged. Runs on `roles.local` when that seat resolves, otherwise on the session model. |
 | `/explain [target]` | Ask the model to explain code or a concept. Without a target it explains the code last discussed. |
 | `/hal` | Play a sound. |
 | `/clear` | Clear the display. The session and the model context stay. |

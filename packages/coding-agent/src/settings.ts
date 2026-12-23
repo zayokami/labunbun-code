@@ -429,9 +429,8 @@ export const SettingsSchema = z.object({
 			/** Where subagents run, unless their own definition names a model. */
 			light: RoleEntrySchema.optional(),
 			/**
-			 * The local seat (a machine-local daemon). No feature consumes it yet, so
-			 * `resolveRoles` warns when one is configured: a seat that looks wired
-			 * and is not has to say so itself.
+			 * The local seat (a machine-local daemon). `/btw` side questions run on
+			 * this model when it resolves, keeping the transcript off cloud APIs.
 			 */
 			local: RoleEntrySchema.optional(),
 		})

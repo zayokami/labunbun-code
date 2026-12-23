@@ -34,6 +34,14 @@ export function workflowConcurrency(): number {
 	return Math.max(1, Math.min(16, availableParallelism() - 2));
 }
 
+/** Whether an agent failure looks like provider throttling rather than a bad task. */
+export function isWorkflowThrottleError(error: string | undefined): boolean {
+	if (!error) return false;
+	return /\b(?:429|rate[ -]?limit(?:ed|ing)?|too many requests|quota exceeded|resource[ _]exhausted)\b|overloaded|throttl/i.test(
+		error,
+	);
+}
+
 export class WorkflowAbortedError extends Error {
 	constructor() {
 		super("Workflow aborted");
@@ -310,26 +318,39 @@ function renderLogValue(value: unknown): string {
 }
 
 /**
- * A counting gate: `size` holders run at once, the rest wait in order. Waiting
- * is abort-aware — a queued call must not keep the run alive after the user
- * interrupts.
+ * An adaptive counting gate: up to `max` holders run at once, the rest wait in
+ * order. It starts at one and grows one slot after each limit's worth of
+ * successes (capped by `max`), so a workflow scales horizontally as work
+ * proves healthy. A throttling failure (429, rate limit, quota, overload)
+ * halves the limit — once per burst, so concurrent failures do not collapse
+ * it to one — and later successes ramp it back up. Waiting is abort-aware: a
+ * queued call must not keep the run alive after the user interrupts.
  */
-class Gate {
-	#free: number;
-	#waiters: Array<{ resolve: () => void; reject: (error: unknown) => void; signal: AbortSignal }> = [];
+export class WorkflowGate {
+	#max: number;
+	#limit = 1;
+	#active = 0;
+	#successes = 0;
+	#backoff = false;
+	#waiters: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
 
-	constructor(size: number) {
-		this.#free = size;
+	constructor(max: number) {
+		this.#max = Math.max(1, max);
+		this.#limit = Math.min(this.#max, 1);
+	}
+
+	get limit(): number {
+		return this.#limit;
 	}
 
 	async acquire(signal: AbortSignal): Promise<void> {
 		if (signal.aborted) throw new WorkflowAbortedError();
-		if (this.#free > 0) {
-			this.#free--;
+		if (this.#active < this.#limit) {
+			this.#active++;
 			return;
 		}
 		await new Promise<void>((resolve, reject) => {
-			const waiter = { resolve, reject, signal };
+			const waiter = { resolve, reject };
 			const onAbort = () => {
 				const at = this.#waiters.indexOf(waiter);
 				if (at >= 0) this.#waiters.splice(at, 1);
@@ -345,15 +366,39 @@ class Gate {
 					signal.removeEventListener("abort", onAbort);
 					reject(error);
 				},
-				signal,
 			});
 		});
 	}
 
-	release(): void {
-		const waiter = this.#waiters.shift();
-		if (waiter) waiter.resolve();
-		else this.#free++;
+	/** Release a permit; `ok` is whether the agent run finished successfully. */
+	release(ok: boolean, throttled = false): void {
+		this.#active = Math.max(0, this.#active - 1);
+		if (throttled) {
+			this.#successes = 0;
+			if (!this.#backoff && this.#limit > 1) {
+				this.#limit = Math.max(1, Math.floor(this.#limit / 2));
+			}
+			this.#backoff = true;
+		} else if (ok) {
+			this.#backoff = false;
+			this.#successes++;
+			if (this.#limit < this.#max && this.#successes >= Math.max(2, this.#limit)) {
+				this.#limit++;
+				this.#successes = 0;
+			}
+		} else {
+			this.#successes = 0;
+		}
+		this.#pump();
+	}
+
+	#pump(): void {
+		while (this.#active < this.#limit) {
+			const waiter = this.#waiters.shift();
+			if (!waiter) break;
+			this.#active++;
+			waiter.resolve();
+		}
 	}
 }
 
@@ -372,7 +417,7 @@ export async function runWorkflowScript(options: RunWorkflowScriptOptions): Prom
 	// fanning out 10 ways would spawn 100 at once. The gate wraps the agent call
 	// itself, never a stage, so a stage waiting on nested calls holds no permit
 	// and cannot deadlock against them.
-	const gate = new Gate(concurrency);
+	const gate = new WorkflowGate(concurrency);
 
 	let agentsStarted = 0;
 	let agentsRun = 0;
@@ -444,6 +489,8 @@ export async function runWorkflowScript(options: RunWorkflowScriptOptions): Prom
 		agentsStarted++;
 		report(`· ${label}${callPhase ? ` [${callPhase}]` : ""}`);
 		let outcome: WorkflowAgentOutcome;
+		let succeeded = false;
+		let throttled = false;
 		await gate.acquire(signal);
 		try {
 			outcome = await options.agent(
@@ -459,8 +506,10 @@ export async function runWorkflowScript(options: RunWorkflowScriptOptions): Prom
 				},
 				signal,
 			);
+			succeeded = outcome.ok;
+			throttled = !outcome.ok && isWorkflowThrottleError(outcome.error);
 		} finally {
-			gate.release();
+			gate.release(succeeded, throttled);
 		}
 		if (outcome.ok) {
 			if (outcome.cached) agentsCached++;

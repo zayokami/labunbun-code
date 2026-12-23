@@ -2660,6 +2660,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				recoveredShells: observeRecoveredShells(recoveredShells),
 				refreshBackgroundShells: publishShells,
 				settings,
+				localModel: () => resolvedRoles.local.model,
 				// The names startup took from `settings.env` rather than from the
 				// shell. `/config` needs the split to say which key the process is
 				// actually using, and which one it may replace.
@@ -3508,6 +3509,8 @@ interface AppCommandContext {
 	/** Republish the status row after a shell changes state outside the poll. */
 	refreshBackgroundShells(): void;
 	settings: Settings;
+	/** The resolved `roles.local` seat; `/btw` prefers it for side questions. */
+	localModel?: () => Model | undefined;
 	/**
 	 * The same settings with their tiers kept. `/theme`, `/model` and `/vim` all
 	 * write the user file, and a project, local or managed file setting the same
@@ -3891,6 +3894,7 @@ function handleCommandDispatch(text: string, ctx: AppCommandContext): boolean {
 			home: ctx.home,
 			dialog: ctx.handle ?? undefined,
 			refreshContext: () => ctx.refreshContextInfo(session),
+			localModel: ctx.localModel,
 			// `/compact` and `/trim` both replace part of the transcript, and the
 			// cache report reads better naming them than flagging them.
 			noteCacheRewrite: (cause) => ctx.cache?.note?.(cause),

@@ -42,7 +42,7 @@
 
 ### The wrapper order
 
-- `dispatchStreamFn` routes on `model.api` and throws `Unsupported API` for anything else. It checks the absent key first, before it builds a request (`packages/ai/src/index.ts:279`).
+- `dispatchStreamFn` routes on `model.api` and throws `Unsupported API` for anything else. It checks the absent key first, before it builds a request, then calls `redactContext(context)` (`packages/ai/src/redact.ts`) so no adapter sends an unredacted credential left in user text, a resumed transcript, or tool metadata (`packages/ai/src/index.ts:417`).
 - The wrapper order never changes: `withRetry(withStallTimeout(dispatch))` (`packages/ai/src/index.ts:294`).
 - The watchdog sits below retry. A stall before the first event is an ordinary failed connection, and the retry policy gives it a second try. A stall after the first event rethrows. The session loop then seals the partial as an errored turn.
 - The stall budget is `settings.stallTimeoutMs ?? 120_000` (`packages/ai/src/index.ts:292`).
@@ -731,6 +731,7 @@ The adapter is `gemini-code-assist.ts` — a wire of its own rather than a mode 
 | `packages/ai/src/cache-tracker.ts` | The per-request prefix tracker and its records. |
 | `packages/ai/src/message-builder.ts` | The shared partial-message accumulator for all adapters. |
 | `packages/ai/src/transcript.ts` | Structural repair of a stored transcript. |
+| `packages/ai/src/redact.ts` | Secret/credential redaction for tool results and outbound context. |
 | `packages/ai/src/retry.ts` | The retry wrapper and the error taxonomy. |
 | `packages/ai/src/subscription-safety.ts` | Per-subscription request queue, rate-limit cool-downs, and the conservative subscription retry policy. |
 | `packages/ai/src/stall-timeout.ts` | The idle watchdog between the consumer and the wire. |

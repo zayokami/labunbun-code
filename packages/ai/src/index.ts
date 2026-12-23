@@ -216,6 +216,14 @@ export {
 
 // Retry / pricing / registry
 export {
+	hasSecrets,
+	type Redaction,
+	type RedactionResult,
+	redactContext,
+	redactSecrets,
+	redactWithSummary,
+} from "./redact.ts";
+export {
 	isContextOverflowError,
 	looksLikeContextOverflow,
 	type RetryOptions,
@@ -290,6 +298,7 @@ import { createChatGptStreamFn } from "./providers/chatgpt-responses.ts";
 import { createCodeAssistStreamFn, type GeminiTokenProvider } from "./providers/gemini-code-assist.ts";
 import { createOpenAIStreamFn } from "./providers/openai-compat.ts";
 import { createResponsesStreamFn, type ResponsesClientLike } from "./providers/openai-responses.ts";
+import { redactContext } from "./redact.ts";
 import { withRetry } from "./retry.ts";
 import { withStallTimeout } from "./stall-timeout.ts";
 import type { Model, StreamFn, StreamOptions } from "./types.ts";
@@ -408,11 +417,15 @@ function dispatchStreamFn(settings: StreamFnOptions): StreamFn {
 	return (model, context, options) => {
 		const missingKey = missingApiKey(model, options, model.provider === "anthropic" && settings.credentials != null);
 		if (missingKey) throw missingKey;
-		if (model.api === "anthropic-messages") return anthropic(model, context, options);
-		if (model.api === "openai-completions") return openai(model, context, options);
-		if (model.api === "openai-responses") return responses(model, context, options);
-		if (model.api === "chatgpt-responses") return chatgpt(model, context, options);
-		if (model.api === "gemini-code-assist") return codeAssist(model, context, options);
+		// Second line of defence: tool results are redacted before admission, but
+		// user text, resumed sessions or a hook's replacement could still carry a
+		// credential; redact the outbound context before any adapter sees it.
+		const safeContext = redactContext(context);
+		if (model.api === "anthropic-messages") return anthropic(model, safeContext, options);
+		if (model.api === "openai-completions") return openai(model, safeContext, options);
+		if (model.api === "openai-responses") return responses(model, safeContext, options);
+		if (model.api === "chatgpt-responses") return chatgpt(model, safeContext, options);
+		if (model.api === "gemini-code-assist") return codeAssist(model, safeContext, options);
 		throw new Error(`Unsupported API: ${model.api}`);
 	};
 }

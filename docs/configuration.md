@@ -104,7 +104,7 @@ The key `tokenUnit` changes the unit of the token counts in the interface. The v
 
 Each seat in `roles` can set `budgetUSD`. The budget is opt-in: a seat with no value has no ceiling. The tool compares the spend against the budget before each request and refuses the request when the spend is over the value. The refusal names the setting: `Budget reached: $2.5000 spent of the $2.0000 budget for roles.main. Raise roles.main.budgetUSD or switch models.`
 
-A request on the session's own loop counts the whole session, subagent runs included. The gate before a subagent run counts the share that the `light` seat itself spent. A model that no seat names is not gated. The `local` seat resolves, but no feature reads it yet, and the tool warns at startup when one is set.
+A request on the session's own loop counts the whole session, subagent runs included. The gate before a subagent run counts the share that the `light` seat itself spent. A model that no seat names is not gated. The `local` seat is used by `/btw` side questions when it resolves, keeping that request on the local model instead of the session's cloud provider.
 
 ## Add a provider
 

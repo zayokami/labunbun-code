@@ -9,6 +9,7 @@
  */
 import type { AgentSession, CompactionManager, CompactionTrigger } from "@labunbun/agent";
 import { estimateContextUsage } from "@labunbun/agent";
+import type { Model } from "@labunbun/ai";
 import { formatTokenTotal } from "@labunbun/tui/format";
 import { compactionReceiptLines } from "./compaction-wiring.ts";
 import { playDaisyBell } from "./daisy-bell.ts";
@@ -94,6 +95,11 @@ export interface LocalCommandContext {
 	 * ran the command to change.
 	 */
 	refreshContext?(): void;
+	/**
+	 * The configured local seat, when `roles.local` resolves. `/btw` asks it
+	 * first so a side question keeps sensitive context off a cloud provider.
+	 */
+	localModel?: () => Model | undefined;
 	/**
 	 * Declare a prefix rewrite before making one, so the cache report names it
 	 * rather than flagging it as an unexplained change. See `/compact` and `/trim`.
@@ -291,7 +297,7 @@ export function builtInCommands(): Command[] {
 				// value: without this line the command looks hung.
 				ctx.pushInfo("Asking…");
 				try {
-					const answer = await ctx.session.aside(question, { signal: ctx.signal });
+					const answer = await ctx.session.aside(question, { signal: ctx.signal, model: ctx.localModel?.() });
 					return answer || "The model returned no text.";
 				} catch (error) {
 					if (ctx.signal?.aborted || (error instanceof Error && error.name === "AbortError")) {

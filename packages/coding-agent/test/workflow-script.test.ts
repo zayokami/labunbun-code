@@ -10,11 +10,13 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
+	isWorkflowThrottleError,
 	MAX_WORKFLOW_ITEMS,
 	parseWorkflowScript,
 	type RunWorkflowScriptOptions,
 	runWorkflowScript,
 	WorkflowAbortedError,
+	WorkflowGate,
 	workflowConcurrency,
 } from "../src/workflow-script.ts";
 
@@ -415,5 +417,96 @@ describe("workflowConcurrency", () => {
 		const value = workflowConcurrency();
 		expect(value).toBeGreaterThanOrEqual(1);
 		expect(value).toBeLessThanOrEqual(16);
+	});
+});
+
+describe("WorkflowGate adaptive scaling", () => {
+	const aborted = new AbortController().signal;
+
+	test("starts at one and grows one slot per limit's worth of successes up to the cap", async () => {
+		const gate = new WorkflowGate(4);
+		expect(gate.limit).toBe(1);
+		await gate.acquire(aborted);
+		gate.release(true);
+		expect(gate.limit).toBe(1);
+		await gate.acquire(aborted);
+		gate.release(true);
+		expect(gate.limit).toBe(2);
+		await gate.acquire(aborted);
+		await gate.acquire(aborted);
+		gate.release(true);
+		expect(gate.limit).toBe(2);
+		gate.release(true);
+		expect(gate.limit).toBe(3);
+		await gate.acquire(aborted);
+		gate.release(true);
+		await gate.acquire(aborted);
+		gate.release(true);
+		await gate.acquire(aborted);
+		gate.release(true);
+		expect(gate.limit).toBe(4);
+		// Never grows past its cap.
+		for (let i = 0; i < 10; i++) {
+			await gate.acquire(aborted);
+			gate.release(true);
+		}
+		expect(gate.limit).toBe(4);
+	});
+
+	test("throttling halves the limit once per burst, then successes ramp it back", async () => {
+		const gate = new WorkflowGate(4);
+		// Ramp to 4 permits.
+		for (let i = 0; i < 7; i++) {
+			await gate.acquire(aborted);
+			gate.release(true);
+		}
+		expect(gate.limit).toBe(4);
+		const permits = await Promise.all([0, 1, 2, 3].map(() => gate.acquire(aborted)));
+		expect(permits).toHaveLength(4);
+		// Concurrent failures shrink once, not four times.
+		gate.release(false, true);
+		expect(gate.limit).toBe(2);
+		gate.release(false, true);
+		expect(gate.limit).toBe(2);
+		gate.release(false, true);
+		gate.release(false, true);
+		expect(gate.limit).toBe(2);
+		// Two successes at the reduced limit grow it back toward the cap.
+		await gate.acquire(aborted);
+		await gate.acquire(aborted);
+		gate.release(true);
+		expect(gate.limit).toBe(2);
+		gate.release(true);
+		expect(gate.limit).toBe(3);
+	});
+
+	test("a queued waiter is granted only when the active count falls below the limit", async () => {
+		const gate = new WorkflowGate(2);
+		// Ramps from one permit to two.
+		await gate.acquire(aborted);
+		gate.release(true);
+		await gate.acquire(aborted);
+		gate.release(true);
+		expect(gate.limit).toBe(2);
+		await gate.acquire(aborted);
+		await gate.acquire(aborted);
+		let granted = false;
+		const waiting = gate.acquire(aborted).then(() => {
+			granted = true;
+		});
+		await Promise.resolve();
+		expect(granted).toBe(false);
+		gate.release(true);
+		await waiting;
+		expect(granted).toBe(true);
+	});
+
+	test("throttle classification covers rate limits and ignores ordinary failures", () => {
+		expect(isWorkflowThrottleError("429 Too Many Requests")).toBe(true);
+		expect(isWorkflowThrottleError("provider rate limit exceeded")).toBe(true);
+		expect(isWorkflowThrottleError("RESOURCE_EXHAUSTED: quota")).toBe(true);
+		expect(isWorkflowThrottleError("overloaded_error")).toBe(true);
+		expect(isWorkflowThrottleError("syntax error in tool call")).toBe(false);
+		expect(isWorkflowThrottleError(undefined)).toBe(false);
 	});
 });

@@ -43,6 +43,21 @@ The three subscription wires also carry the request shapes their first-party cli
 
 These changes keep the client compatible; they do not hide the client or bypass provider controls, and subscription use remains subject to each provider's terms — use the official API or official client when guaranteed compliance matters.
 
+## Secret redaction
+
+Tool results and every outbound model request pass through a redaction layer (`packages/ai/src/redact.ts`) so a file read, command output, or tool description cannot carry credentials to a cloud provider by accident. Values are replaced with explicit markers such as `[REDACTED: api key]`, `[REDACTED: private key]`, or `[REDACTED]`, preserving surrounding code and document structure:
+
+- PEM private key blocks (including a truncated block at end of output).
+- Well-known provider and package tokens (`sk-…`, GitHub `ghp_`/`github_pat_`, GitLab `glpat-`, AWS `AKIA`/`ASIA`, Google `AIza`, Slack `xox…`, Stripe `sk_live_`/`rk_live_`, JWTs, npm/PyPI tokens).
+- URL userinfo passwords and credential-bearing query parameters.
+- `Authorization` and `Cookie` headers, standalone bearer tokens.
+- Dotenv/shell `KEY=VALUE` assignments, quoted JSON/JS/YAML assignments, and CLI flags such as `--password`/`--token` for credential-shaped keys. Placeholder values (`$VAR`, `${VAR}`, `<...>`, `***`, empty) are left alone.
+- Sensitive string fields and schema `default`/`const`/`example`/`enum` values in tool definitions.
+
+Tool results are redacted before they enter the transcript (`packages/agent/src/pipeline.ts`), including results replaced by an `afterToolCall` hook. `dispatchStreamFn` redacts the full outbound context again before any provider adapter sees it, so user text, resumed sessions, or hook output cannot bypass the first pass. Redaction is idempotent and linear on long repeated output.
+
+Redaction is an outbound-data-loss guard, not a filesystem permission: confined shell commands still cannot read default secret stores (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`), and `permissions.denyRead` tightens that list. The Read tool can still read a `.env` file when the user asks, but credential values are stripped before the model sees them.
+
 ## Session files
 
 LaBunbun Code stores each session as a JSONL file. The files are in `~/.labunbun/projects/`. The tool appends to a file. It never rewrites one. The tool can reopen a session after a crash.

@@ -8,7 +8,7 @@
  * never throws, so the loop always has paired results for the wire.
  */
 import type { ToolResultMessage } from "@labunbun/ai";
-import { textContent, toolResultMessage } from "@labunbun/ai";
+import { redactSecrets, textContent, toolResultMessage } from "@labunbun/ai";
 import { cutContent, type SpillWriter } from "./output-limits.ts";
 import type { AgentDeps, AnyTool, PermissionContext, ToolCallContext, ToolResult } from "./types.ts";
 
@@ -66,10 +66,27 @@ function excerptArguments(raw: string): string {
 	return `${raw.slice(0, MALFORMED_ARGUMENTS_EXCERPT_CHARS)}… [${omitted} chars truncated]`;
 }
 
+/** Replace credential values before a tool result can enter the model context. */
+function redactToolMessage(message: ToolResultMessage): ToolResultMessage {
+	let changed = false;
+	const content = message.content.map((block) => {
+		if (block.type !== "text") return block;
+		const text = redactSecrets(block.text);
+		if (text === block.text) return block;
+		changed = true;
+		return { ...block, text };
+	});
+	return changed ? { ...message, content } : message;
+}
+
 export async function runToolPipeline(options: PipelineRunOptions): Promise<ToolResultMessage> {
 	const { callId, tool, rawInput, deps, ctx, permissionContext } = options;
 	const finish = (result: ToolResult): ToolResultMessage =>
-		bound(toolResultMessage(callId, tool.name, result.content, result.isError ?? false), tool, deps.spillOutput);
+		bound(
+			redactToolMessage(toolResultMessage(callId, tool.name, result.content, result.isError ?? false)),
+			tool,
+			deps.spillOutput,
+		);
 
 	try {
 		// 0. Cancellation — an already-aborted signal never reaches the tool.
@@ -188,7 +205,9 @@ export async function runToolPipeline(options: PipelineRunOptions): Promise<Tool
 			// not which call it answers. A replacement keyed to another id would
 			// be dropped when the round is assembled from the assistant's calls,
 			// orphaning the tool_use it was meant to pair with.
-			if (replaced) resultMessage = bound({ ...replaced, toolCallId: callId }, tool, deps.spillOutput);
+			if (replaced) {
+				resultMessage = bound(redactToolMessage({ ...replaced, toolCallId: callId }), tool, deps.spillOutput);
+			}
 		}
 		return resultMessage;
 	} catch (error) {

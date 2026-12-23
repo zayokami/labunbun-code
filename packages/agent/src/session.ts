@@ -402,15 +402,16 @@ export class AgentSession {
 	 * and the transcript that records what it did — all of which this method
 	 * exists to stay out of.
 	 */
-	async aside(text: string, options: { signal?: AbortSignal } = {}): Promise<string> {
+	async aside(text: string, options: { signal?: AbortSignal; model?: Model } = {}): Promise<string> {
 		if (this.#running) throw new Error("AgentSession is already running");
+		const model = options.model ?? this.#model;
 		const context: Context = {
 			systemPrompt: this.#systemPrompt,
 			messages: [...this.messages, userMessage(text)],
 			tools: [],
 		};
 		let terminal: AssistantMessage | undefined;
-		for await (const event of this.#deps.streamFn(this.#model, context, {
+		for await (const event of this.#deps.streamFn(model, context, {
 			signal: options.signal,
 			thinkingLevel: this.#deps.thinkingLevel?.(),
 		})) {

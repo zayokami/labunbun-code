@@ -66,6 +66,19 @@ describe("AgentSession.aside", () => {
 		expect(events.filter((event) => event.type === "agent_start")).toHaveLength(2);
 	});
 
+	test("a caller-supplied model answers the aside without changing the session model", async () => {
+		const localModel = { ...FAUX_MODEL, id: "local-aside-model", provider: "faux" };
+		const seenModels: string[] = [];
+		const faux = fauxProvider([{ text: "local answer" }]);
+		const { session: asideSession } = session((model, context, options) => {
+			seenModels.push(`${model.provider}/${model.id}`);
+			return faux.streamFn(model, context, options);
+		});
+		expect(await asideSession.aside("side question", { model: localModel })).toBe("local answer");
+		expect(seenModels).toEqual(["faux/local-aside-model"]);
+		expect(asideSession.model.id).toBe(FAUX_MODEL.id);
+	});
+
 	test("surfaces a provider error instead of a silent empty answer", async () => {
 		const faux = fauxProvider([{ stopReason: "error", errorMessage: "boom" }]);
 		const { session: asideSession } = session(faux.streamFn);

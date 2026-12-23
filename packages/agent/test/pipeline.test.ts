@@ -366,6 +366,38 @@ describe("runToolPipeline stages", () => {
 		expect(result.isError).toBe(true);
 		expect((result.content[0] as any).text).toContain("boom inside");
 	});
+
+	test("credential values in a tool result are redacted before admission", async () => {
+		const secret = "sk-1234567890abcdefghijklmnop";
+		const tool = echoTool();
+		const result = await run(tool, {
+			text: `OPENAI_API_KEY=${secret}\nAuthorization: Bearer ${secret}\nPORT=3000`,
+		});
+		const text = (result.content[0] as any).text as string;
+		expect(text).not.toContain(secret);
+		expect(text).toContain("OPENAI_API_KEY=[REDACTED");
+		expect(text).toContain("Authorization: Bearer [REDACTED");
+		expect(text).toContain("PORT=3000");
+
+		// A hook's replacement passes through the same redaction.
+		const replaced = await run(
+			echoTool(),
+			{ text: "clean" },
+			{
+				hooks: {
+					afterToolCall: async () => ({
+						role: "toolResult",
+						toolCallId: "t1",
+						toolName: "echo",
+						content: [{ type: "text", text: `DB_PASSWORD=hunter2` }],
+						isError: false,
+						timestamp: 0,
+					}),
+				},
+			},
+		);
+		expect((replaced.content[0] as any).text).toBe("DB_PASSWORD=[REDACTED]");
+	});
 });
 
 describe("partitionToolCalls overflow", () => {
