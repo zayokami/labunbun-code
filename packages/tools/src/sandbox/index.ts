@@ -75,6 +75,14 @@ export type SandboxResolution =
 			 */
 			protectedRoots: string[];
 			/**
+			 * Read-denied paths (`access: "deny"` entries — the sensitive-path
+			 * defaults and `permissions.denyRead`). The grant removes the
+			 * container SID's ACE from any that sit inside a granted root and
+			 * refuses a grant covered by one; paths outside the grant are
+			 * already unreachable for the container and skipped there.
+			 */
+			deniedReadRoots: string[];
+			/**
 			 * Whether the profile carries the `internetClient` capability. `true`
 			 * for an enabled network axis; `false` under `restricted`, where the
 			 * network-less profile reaches only the loopback-exempt proxy ports.
@@ -453,6 +461,9 @@ export function resolveSandboxExecution(options: ResolveSandboxOptions): Sandbox
 				grantRoots,
 				executableRoots: [...(options.executableRoots ?? [])],
 				protectedRoots: readOnly ? [] : protectedWithinGrant(policy.protected, grantRoots),
+				deniedReadRoots: present.fileSystem.entries
+					.filter((entry) => entry.access === "deny")
+					.map((entry) => entry.path),
 				network: policy.network === "enabled",
 			};
 		}

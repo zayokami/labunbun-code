@@ -4,6 +4,7 @@
 // Long-form design notes: docs/dev/sandbox.md
 import { canWrite, type SandboxPolicy } from "@labunbun/agent";
 import { type UnixBridge, wrapWithBridge } from "./bridge.ts";
+import { seccompExecRuntime } from "./seccomp-exec.ts";
 
 /** What the bwrap translator needs to know about one denied read path, answered by an injected filesystem probe. */
 export interface DeniedPathInfo {
@@ -33,7 +34,15 @@ export function buildBwrapArgs(
 	// the same bug the shared `namespaceArgs` exists to prevent.
 	const bridged =
 		policy.network === "enabled" || bridge === undefined ? undefined : wrapWithBridge(command, bridge, exists);
-	const effective = bridged ?? command;
+	// A restricted command with no bridge wrapper still gets the command's own
+	// AF_UNIX refusal stacked by the helper when this caller is handing bwrap a
+	// seccomp descriptor (the production spawn paths always are). With a bridge,
+	// `wrapWithBridge` already ends in this same helper after the bridge is up.
+	const effective =
+		bridged ??
+		(policy.network !== "enabled" && seccompFd !== undefined
+			? [...seccompExecRuntime(exists), "--", ...command]
+			: command);
 
 	if (policy.fileSystem.kind === "unrestricted") {
 		return policy.network === "enabled"
@@ -68,9 +77,16 @@ export function buildBwrapArgs(
 		// an earlier one at the same path, and this is the ordering that protects
 		// `.git`. See the file header.
 		...writable.flatMap((entry) => ["--bind", entry.path, entry.path]),
-		// **No ancestor mount here, and the file header says why at length.** No
-		// mount arrangement both refuses the rename and keeps the workspace
-		// writable, so the relocation bypass stands as a measured gap.
+		// Every existing directory between a writable root and a protected path
+		// gets a read-write bind onto itself. The mount makes it a mount point,
+		// and the kernel refuses rename(2) on a mount point with EBUSY — that
+		// closes the relocation bypass (renaming `sub/` so `sub/.git` lands at a
+		// path no longer covered by the policy) without freezing anything: the
+		// bind is read-write, so writes anywhere inside still land, and it lands
+		// before the protected path's own read-only mount so that mount is not
+		// shadowed. The writable root itself is already a mount point from the
+		// binds above and is skipped.
+		...protectedAncestors(policy, writable, exists).flatMap((dir) => ["--bind", dir, dir]),
 		// Long-form design notes: docs/dev/sandbox.md
 		...protectedPaths.flatMap((path) => readOnlyPathArgs(path, exists)),
 		// Last of the filesystem mounts, so a denied path under a writable root
@@ -93,6 +109,60 @@ export function buildBwrapArgs(
 		"--",
 		...effective,
 	];
+}
+
+/**
+ * Directories inside a writable root that hold a protected path below them
+ * (`sub` for `sub/.git`) and exist on disk. Each gets a read-write self-bind
+ * so it becomes a mount point, which the kernel will not rename. The writable
+ * root itself is excluded: it is already a mount point from its own `--bind`.
+ * Paths that do not exist are skipped because bubblewrap refuses to start on a
+ * missing bind source.
+ */
+function protectedAncestors(
+	policy: SandboxPolicy,
+	writable: readonly { path: string }[],
+	exists: (path: string) => boolean,
+): string[] {
+	const roots = writable.map((entry) => normalizeMountPath(entry.path));
+	const rootSet = new Set(roots);
+	const found = new Set<string>();
+	for (const raw of policy.protected) {
+		const path = normalizeMountPath(raw);
+		for (const root of roots) {
+			if (!isAtOrBelow(path, root) || path === root) continue;
+			let current = path;
+			// Bounded walk: the policy is data, and a path that never reaches
+			// the root (or a malformed one) must not spin here.
+			for (let guard = 0; guard < 256; guard++) {
+				const parent = parentOfPath(current);
+				if (parent === "" || parent === current || !isAtOrBelow(parent, root)) break;
+				if (parent !== root && !rootSet.has(parent) && exists(parent)) found.add(parent);
+				if (parent === root) break;
+				current = parent;
+			}
+		}
+	}
+	return [...found].sort();
+}
+
+/** One spelling of a mount path for the ancestry walk: no trailing slash unless it is `/`. */
+function normalizeMountPath(path: string): string {
+	if (path === "/") return path;
+	const trimmed = path.replace(/\/+$/, "");
+	return trimmed === "" ? "/" : trimmed;
+}
+
+/** The parent of a slash-separated mount path, or `""` at a root. */
+function parentOfPath(path: string): string {
+	if (path === "/" || path === "") return "";
+	const trimmed = path.endsWith("/") ? path.slice(0, -1) : path;
+	const slash = trimmed.lastIndexOf("/");
+	if (slash < 0) return "";
+	if (slash === 0) return "/";
+	const parent = trimmed.slice(0, slash);
+	// A bare drive (`C:`) is its own root; stop rather than walk to "".
+	return /^[A-Za-z]:$/.test(parent) ? "" : parent;
 }
 
 // Long-form design notes: docs/dev/sandbox.md

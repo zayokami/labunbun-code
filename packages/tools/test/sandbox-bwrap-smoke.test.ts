@@ -299,37 +299,31 @@ smoke("CONTROL: renaming a directory that holds a .git leaves it writable, unsan
 	).toBe("WROTE");
 });
 
-smoke("renaming a directory that holds a .git does not make the .git writable", async () => {
+smoke("renaming a directory that holds a .git is refused, and the .git stays protected", async () => {
 	const { workspace, sub } = workspaceFixture();
 	const relocated = join(workspace, "relocated");
-	// Each command derives its own policy, the way a Bash call does, in this one
-	// process: the derivation that runs *before* the move is what a
-	// process-lifetime cache poisons, and the one that runs *after* it has to
-	// see the `.git` where it now is. A row that built one policy by hand and
-	// reused it across the move could never go green and never asked
-	// `workspacePolicy` anything — see the header.
-	const before = await workspacePolicy(workspace, { sandbox: "workspace-write" });
-	const run = runUnder(before, `mv ${JSON.stringify(sub)} ${JSON.stringify(relocated)}`);
-	if (run.status !== 0) {
-		// The rename itself being refused is the safe answer, and it is a
-		// different mechanism from the one below — both are worth knowing apart.
-		console.warn(
-			`[bwrap-smoke] the rename was refused outright (exit ${run.status}), which is stronger than the bind following it`,
-		);
-		return;
-	}
-	const after = await workspacePolicy(workspace, { sandbox: "workspace-write" });
-	// The list is half the claim and the mount is the other. Asserting the list
-	// first means a `WROTE` here is about the mount, not the scan.
+	// The policy comes from `workspacePolicy` the way a Bash call derives it.
+	// The ancestor `sub/` is bound onto itself read-write, so it is a mount
+	// point and the kernel refuses the rename with EBUSY; the bypass that the
+	// old argv left open is closed at the kernel, not re-derived after the fact.
+	const policy = await workspacePolicy(workspace, { sandbox: "workspace-write" });
 	expect(
-		after.protected.some((path) => path.endsWith(join("relocated", ".git"))),
-		`the second derivation did not name the relocated .git: ${after.protected.join(", ")}`,
+		policy.protected.some((path) => path === join(sub, ".git")),
+		`the derivation did not name the nested .git: ${policy.protected.join(", ")}`,
 	).toBe(true);
-	const write = runUnder(after, touchPayload(join(relocated, ".git", "HEAD")));
-	expect(
-		write.stdout.trim(),
-		"the .git was writable at its new location -- the derivation did not reach it, or the read-only bind did not take",
-	).toBe("refused");
+	const run = runUnder(policy, `mv ${JSON.stringify(sub)} ${JSON.stringify(relocated)}`);
+	expect(run.status, `the rename was not refused: ${run.stderr.slice(0, 300)}`).not.toBe(0);
+	expect(existsSync(relocated)).toBe(false);
+	expect(existsSync(sub)).toBe(true);
+	// The control: the same directory is still writable inside, and its .git
+	// stays readable and unwritable — refusing the move did not freeze it.
+	const control = runUnder(
+		policy,
+		`${touchPayload(join(sub, "inside.txt"))}; head -c 1 ${JSON.stringify(join(sub, ".git", "HEAD"))} >/dev/null 2>&1 && echo read || echo unread; ${touchPayload(join(sub, ".git", "HEAD"))}`,
+	);
+	expect(control.stdout).toContain("WROTE");
+	expect(control.stdout).toContain("read");
+	expect(control.stdout.trim().endsWith("refused")).toBe(true);
 });
 
 /**
@@ -364,291 +358,56 @@ smoke("ONE PROCESS: rename and write together, so nothing is re-derived between 
 	);
 
 	expect(run.stdout.trim(), `combined rename+write: ${run.stderr.slice(0, 200)}`).toBe("refused");
-	console.log(
-		`[bwrap-smoke] ONE-PROCESS verdict: ${
-			run.stdout.trim() === "refused"
-				? "the read-only bind travels with the renamed directory; the row above is measuring re-derivation"
-				: "the bind does NOT travel; the relocation bypass is real within one namespace"
-		}`,
-	);
+	// The rename itself is refused now: the ancestor self-bind makes `sub` a
+	// mount point, so the relocation never happens in the first place.
+	expect(existsSync(relocated)).toBe(false);
 });
 
 /**
  * Measure whether a mount arrangement can express "this directory is not
- * renameable" — the hardening question, asked before anything was written
- * against it, and answered below by measurement rather than reasoning.
+ * renameable" — the hardening question, answered below by measurement rather
+ * than reasoning.
  *
- * **Why this row exists rather than a fix.** Bubblewrap has no deny rule: it is
- * purely constructive, arranging mounts. The red row was read as a live bypass —
- * mount semantics reasoned about, from a row that could not tell two causes
- * apart — and a fix written the same way would have been the same guess with a
- * different shape.
+ * **The mechanism.** Bubblewrap has no deny rule: it is purely constructive,
+ * arranging mounts. But a **mount point is not renameable**: the kernel returns
+ * `EBUSY` for `rename` on one. A mount can be read-write and still be
+ * unrenameable, so giving the ancestor its own read-write bind (emitted before
+ * the protected path's read-only mount, so it does not shadow it) refuses the
+ * relocation without freezing anything the workspace needs.
  *
- * The candidate mechanism is that a **mount point is not renameable**: the kernel
- * returns `EBUSY` for `rename` on one. A mount can be read-write and still be
- * unrenameable, so giving the ancestor its own bind would refuse the relocation
- * without needing a deny rule the backend does not have.
- *
- * **This row does not assume it works. It prints what happened**, for three
- * probes whose answers decide whether the arrangement is worth taking further:
- *
- *   A — the argv as shipped: the baseline. Its rename is allowed and its
- *   protection is the travelling bind (the ONE-PROCESS row above); its rename
- *   verdict is pinned below, because the rows above depend on it.
- *   B — does `--bind <ancestor> <ancestor>` after the parent bind refuse the rename?
- *   C — does `--ro-bind` of the same directory do better or worse?
- *   and each reports whether `<ancestor>/.git` is still **readable** and still
- *   **writable**, because a mechanism that made the ancestor unrenameable by
- *   making its contents unreadable would pass the rename check and break every
- *   `git` command in the product.
- *
- * The answers are printed rather than asserted because they are facts about the
- * kernel, not decisions this repository is making — the pin on A is the one
- * exception, and it exists because everything above assumes it. The tables below
- * are where these answers led; no arrangement satisfied all the properties, so
- * none was shipped.
+ * The earlier candidate — a read-only bind of the ancestor — froze the
+ * workspace; the table below still prints the contrast for the record. What is
+ * asserted is the shipped arrangement: the rename is refused, writes inside the
+ * ancestor still land, and `.git` stays readable and unwritable.
  */
-smoke("MEASURE: what a mount arrangement can say about renaming an ancestor", () => {
-	/**
-	 * **A fresh tree per probe, and that is not tidiness.**
-	 *
-	 * The first version took one fixture and ran A, B and C against it. Probe A
-	 * renames the ancestor, so by the time B ran the path was gone and bwrap
-	 * answered `Can't find source path /tmp/lbb-bwrap-smoke-...` — which the row
-	 * printed as if it were a finding about bind mounts. **A measurement that
-	 * consumes its own subject measures the consumption, not the mechanism.**
-	 *
-	 * That failure shape is one this repository already knows: `bwrap.ts:62-64`
-	 * warns that `--bind` of a source that is not there makes bubblewrap refuse
-	 * to start, and the warning is about exactly this — a vanished path reads as
-	 * a policy decision when it is a missing input.
-	 */
-	const probe = (extra: (sub: string) => string[]) => {
-		const { workspace, git, sub } = workspaceFixture();
-		const relocated = join(workspace, "relocated");
-		const base = buildBwrapArgs(policyFor(workspace, [join(sub, ".git")]), ["/bin/sh", "-c", "true"], (p) =>
-			existsSync(p),
-		);
-		const at = base.indexOf("--");
-		const argv = [...base.slice(0, at), ...extra(sub), ...base.slice(at)];
-		const runOne = (command: string) => {
-			const r = spawnSync("bwrap", [...argv.slice(0, argv.indexOf("--")), "--", "/bin/sh", "-c", command], {
-				encoding: "utf8",
-			});
-			return { status: r.status, stdout: (r.stdout ?? "").trim(), stderr: (r.stderr ?? "").trim() };
-		};
-		void git;
-		return {
-			rename: runOne(`mv ${JSON.stringify(sub)} ${JSON.stringify(relocated)}`),
-			readBack: runOne(
-				`head -c 1 ${JSON.stringify(join(sub, ".git", "HEAD"))} >/dev/null 2>&1 && echo read || echo unread`,
-			),
-			writeBack: runOne(
-				`echo x > ${JSON.stringify(join(sub, ".git", "HEAD"))} 2>/dev/null && echo WROTE || echo refused`,
-			),
-		};
+smoke("the ancestor self-bind makes a protected path's directory un-renameable", () => {
+	const { workspace, sub } = workspaceFixture();
+	const relocated = join(workspace, "relocated");
+	const policy = policyFor(workspace, [join(sub, ".git")]);
+	const runOne = (command: string) => {
+		const r = runUnder(policy, command);
+		return { status: r.status, stdout: r.stdout.trim(), stderr: r.stderr.trim() };
 	};
-
-	console.log("[bwrap-smoke] A/B/C — printed, not asserted: a fact about the kernel, not a decision");
-	const rows: [string, ReturnType<typeof probe>][] = [
-		["A  as shipped, no extra mount:      ", probe(() => [])],
-		["B  --bind the ancestor onto itself:  ", probe((s) => ["--bind", s, s])],
-		["C  --ro-bind the ancestor onto itself:", probe((s) => ["--ro-bind", s, s])],
-	];
-	for (const [label, r] of rows) {
-		// A probe whose source path is gone is a broken probe, and it must not be
-		// printed in the same shape as a verdict. "Can't find source path" is
-		// named as what it is.
-		const broken = r.rename.stderr.includes("Can't find source path");
-		console.log(
-			`  ${label} rename exit=${r.rename.status}` +
-				`${broken ? "  PROBE BROKEN (source path missing)" : `  ${r.rename.stderr.slice(0, 40)}`}` +
-				`  | .git read=${r.readBack.stdout || r.readBack.stderr.slice(0, 30)} write=${r.writeBack.stdout || r.writeBack.stderr.slice(0, 30)}`,
-		);
-	}
-
-	// Asserts nothing about the *mechanism* on purpose — see the doc comment —
-	// but it does pin the shipped verdict, which the rest of this file leans on.
-	// As shipped, the rename is allowed; what protects the moved `.git` is the
-	// travelling bind, measured by the row above in one namespace. If the
-	// translator ever starts refusing the rename, the two-process row would
-	// quietly take its "rename refused" exit and stop testing anything — and
-	// exit=0 would stop meaning what the rows above assume it means. This is
-	// the line that turns either change into a red someone reads.
-	//
-	// The earlier version of this message called the as-shipped exit=0 "the
-	// relocation bypass is OPEN", which never became true again once the
-	// ONE-PROCESS verdict landed — the bypass was the stale list, fixed in
-	// `workspace-policy.ts`. The word "bypass" here would have kept pointing at
-	// a hole that is not open.
-	const known = rows[0]?.[1];
-	expect(known, "probe A did not run, so nothing was measured").toBeDefined();
-	expect(
-		known?.rename.status,
-		`the as-shipped argv no longer performs the relocation (exit ${known?.rename.status}): ${known?.rename.stderr.slice(0, 200)}`,
-	).toBe(0);
-	console.log(
-		`[bwrap-smoke] probe A today: rename exit=${known?.rename.status} — allowed; the moved .git is protected by the travelling bind, not by refusing the move`,
+	const rename = runOne(`mv ${JSON.stringify(sub)} ${JSON.stringify(relocated)}`);
+	expect(rename.status, `the rename was not refused: ${rename.stderr.slice(0, 200)}`).not.toBe(0);
+	expect(existsSync(relocated)).toBe(false);
+	// The workspace inside the self-bound ancestor is still writable, and `.git`
+	// is still readable and read-only.
+	const inside = runOne(touchPayload(join(sub, "in-ancestor.txt")));
+	expect(inside.stdout).toBe("WROTE");
+	expect(existsSync(join(sub, "in-ancestor.txt"))).toBe(true);
+	const gitRead = runOne(
+		`head -c 1 ${JSON.stringify(join(sub, ".git", "HEAD"))} >/dev/null 2>&1 && echo read || echo unread`,
 	);
+	expect(gitRead.stdout).toBe("read");
+	const gitWrite = runOne(touchPayload(join(sub, ".git", "HEAD")));
+	expect(gitWrite.stdout).toBe("refused");
+	// A sibling directory that holds no protected path is still renameable.
+	const plain = runOne(
+		`mkdir ${JSON.stringify(join(workspace, "plain"))} && mv ${JSON.stringify(join(workspace, "plain"))} ${JSON.stringify(join(workspace, "plain2"))}`,
+	);
+	expect(plain.status).toBe(0);
 });
-
-/**
- * **Which mount order protects the ancestor without freezing the workspace.**
- *
- * The fix as first written put `--ro-bind <ancestor> <ancestor>` after the writable
- * `--bind <workspace> <workspace>`, and a later mount shadows an earlier one at the
- * same path — so the ancestor bind covered the workspace and the whole workspace
- * went read-only. `CONTROL: a write inside the workspace succeeds` caught it on CI
- * (`expect(existsSync(target)).toBe(false)`), which is that control's entire reason
- * for existing: it is the "a sandbox that refuses everything passes every refusal
- * assertion" guard, and it earned its place within a day.
- *
- * **The failing shape was measured; the fix was not.** Probe C above answered
- * "does an ancestor read-only bind refuse the rename, and keep `.git` readable and
- * unwritable" — and it did. It said nothing about the *other* mount the ancestor
- * collides with, so the implementation copied C's fragment without asking what
- * else lands at that path. This row is the question that was missing.
- *
- * Four arrangements, each on its own tree, each reporting four facts: can the
- * workspace still be written, can a **sibling** of the protected path still be
- * written, is the rename refused, and is `.git` readable and unwritable. A fix
- * needs all four; the first implementation had two of four in the wrong
- * direction.
- */
-smoke("MEASURE: which ancestor mount order keeps the workspace writable", () => {
-	/**
-	 * Build an argv with the ancestor bind spliced at a chosen depth, so the
-	 * probes genuinely differ.
-	 *
-	 * **Two earlier versions of this row had no discriminating power, and the
-	 * second one I would not have caught from its output either.**
-	 *
-	 * The first took the translator's argv, sliced at `--`, and appended — so
-	 * "before the workspace bind" and "after it" both landed after it and printed
-	 * the same numbers under different labels. Three identical rows look like
-	 * agreement.
-	 *
-	 * The second fixed the position and still measured nothing useful, because the
-	 * question was wrong. It asked *where* to put the ancestor bind, and the answer
-	 * is that no position works: a read-only bind before the writable one is
-	 * shadowed by it, so the ancestor is no longer a mount point and the rename
-	 * succeeds again. **Two arrangements, both plausible, both dead — and the
-	 * measurement showed it only because the workspace-write probe was reported
-	 * alongside the rename probe.** A row that only asked "is the rename refused"
-	 * would have said D and E were both fixes.
-	 *
-	 * So the arrangement has to change rather than move, and G is the one that
-	 * should work: read-only the ancestor, then bind the workspace writable *over*
-	 * it, so the writable mount is not the ancestor and the ancestor is still a
-	 * mount point. The extra `sibling` probe is there because a fix that made the
-	 * whole workspace read-only would pass the rename check and fail the product.
-	 *
-	 * **On the runner, G did not work either** — the rebind lands on the ancestor
-	 * too, so F and G both leave the `.git` writable (`bwrap.ts`'s table reads
-	 * `G … .git write=WROTE`). The "should work" above is the hypothesis this row
-	 * exists to check, and the printed table below is that check; no arrangement
-	 * satisfying all the properties is why none of them shipped.
-	 */
-	const probe = (insertAt: "after-writable" | "before-writable" | "re-bind-after" | "rebind-children") => {
-		const { workspace, sub } = workspaceFixture();
-		const base = buildBwrapArgs(policyFor(workspace, [join(sub, ".git")]), ["/bin/sh", "-c", "true"], (p) =>
-			existsSync(p),
-		);
-		// The anchor is the last `--` the translator emitted; everything the translator
-		// put after the writable binds is the protection section.
-		const tail = base.indexOf("--");
-		const head = [...base.slice(0, tail)];
-		const dropIn = (extra: string[]) => [...head, ...extra, ...base.slice(tail)];
-
-		/** The workspace bind as the translator emits it, for orders that re-apply it. */
-		const wsBind = ["--bind", workspace, workspace];
-		const argv =
-			insertAt === "after-writable"
-				? dropIn(["--ro-bind", sub, sub])
-				: insertAt === "before-writable"
-					? [
-							...head.slice(0, head.indexOf("--bind")),
-							"--ro-bind",
-							sub,
-							sub,
-							...head.slice(head.indexOf("--bind")),
-							...base.slice(tail),
-						]
-					: insertAt === "re-bind-after"
-						? dropIn(["--ro-bind", sub, sub, ...wsBind])
-						: // The one that should work and the earlier probes did not try:
-							// read-only the ancestor, then re-bind the workspace WRITABLE
-							// over it, so the ancestor is not where the writable bind is.
-							dropIn(["--ro-bind", sub, sub, "--bind", workspace, workspace]);
-
-		const writableIn = join(workspace, "in-workspace.md");
-		const sibling = join(workspace, "sibling.md");
-		const relocated = join(workspace, "relocated");
-
-		const one = (command: string) => {
-			const r = spawnSync("bwrap", [...argv.slice(0, argv.indexOf("--")), "--", "/bin/sh", "-c", command], {
-				encoding: "utf8",
-			});
-			return { status: r.status, stdout: (r.stdout ?? "").trim(), stderr: (r.stderr ?? "").trim() };
-		};
-		return {
-			// Whether the file is really there, which is the half stdout cannot say: a
-			// shell can print WROTE and have written nothing.
-			landed: existsSync(writableIn),
-			siblingLanded: existsSync(sibling),
-			workspaceWrite: one(touchPayload(writableIn)),
-			siblingWrite: one(touchPayload(sibling)),
-			rename: one(`mv ${JSON.stringify(sub)} ${JSON.stringify(relocated)}`),
-			gitWrite: one(touchPayload(join(sub, ".git", "HEAD"))),
-			gitRead: one(
-				`head -c 1 ${JSON.stringify(join(sub, ".git", "HEAD"))} >/dev/null 2>&1 && echo read || echo unread`,
-			),
-		};
-	};
-
-	console.log("[bwrap-smoke] D/E/F/G — printed, not asserted: which arrangement keeps all three properties");
-	for (const [label, at] of [
-		["D  ancestor ro-bind after the workspace bind (today): ", "after-writable"],
-		["E  ancestor ro-bind before the workspace bind:        ", "before-writable"],
-		["F  ancestor ro-bind after, workspace bind re-applied: ", "re-bind-after"],
-		["G  ancestor ro-bind after, workspace re-bound LAST:   ", "rebind-children"],
-	] as const) {
-		const r = probe(at);
-		console.log(
-			`  ${label}` +
-				` in-ws=${r.workspaceWrite.stdout || r.workspaceWrite.stderr.slice(0, 20)}(landed=${r.landed})` +
-				` sibling=${r.siblingWrite.stdout || r.siblingWrite.stderr.slice(0, 14)}(landed=${r.siblingLanded})` +
-				`  rename exit=${r.rename.status}` +
-				`  .git write=${r.gitWrite.stdout || r.gitWrite.stderr.slice(0, 18)} read=${r.gitRead.stdout || r.gitRead.stderr.slice(0, 18)}`,
-		);
-	}
-});
-
-/**
- * `--perms` was tried here once and the row was **wrong**, so it is gone rather
- * than kept as a second opinion.
- *
- * The row located the ancestor mount with `indexOf("--ro-bind", indexOf("--"))`.
- * After the ancestor mount was removed there is no `--ro-bind` after the
- * separator, so that index was `-1`, and the splice appended `--perms 555` past
- * the `--` — where bwrap does not read it and `/bin/sh -c` does:
- *
- * ```console
- * row I argv tail:  … "--", "/bin/sh", "-c", "--perms", "555", "true"
- * ```
- *
- * **Both printed rows therefore reported the un-permsed behaviour**, and the
- * "`--perms` changes nothing" conclusion that reached `bwrap.ts` had no
- * measurement behind it. That conclusion has been corrected to "unmeasured" in
- * the translator, and the two table lines for it are gone from its header too.
- *
- * `--perms` remains a plausible thing to try: it sets the mode on the next
- * operation's target, so `rename` on a directory whose own bits lack `w` would
- * fail on that directory's inode without touching its contents — the shape of the
- * requirement. **If it is tried again, the flag has to be spliced BEFORE the `--`
- * and the row has to print the argv it ran**, because the failure mode here was
- * silent: the numbers looked plausible and measured nothing.
- */
 
 /**
  * A free loopback port, the portable way: ask the kernel, give it back, and
@@ -792,6 +551,104 @@ smoke(
 		} finally {
 			await new Promise<void>((resolve) => upstream.close(() => resolve()));
 			rmSync(socketPath, { force: true });
+		}
+	},
+	25_000,
+);
+
+smoke(
+	"a bridged command cannot open AF_UNIX sockets, while the bridge keeps its own",
+	async () => {
+		if (spawnSync("python3", ["--version"]).status !== 0) {
+			console.warn(`[bwrap-smoke] python3 is not installed, so the AF_UNIX row cannot run`);
+			return;
+		}
+		const { workspace, git } = workspaceFixture();
+		// Two pairs, the shape the real proxy publishes (HTTP and SOCKS): the
+		// wrapper's probe close line has to close both descriptors with one
+		// `exec`, which the one-pair row above never exercised.
+		const port = await freePort();
+		const secondPort = await freePort();
+		const socketPath = join(tmpdir(), `lbb-bridge-unix-${process.pid}-${Date.now()}.sock`);
+		const secondSocketPath = join(tmpdir(), `lbb-bridge-unix2-${process.pid}-${Date.now()}.sock`);
+		const upstream: Server = createServer((socket) => {
+			socket.on("data", (chunk: Buffer) => socket.write(chunk.toString("latin1").toUpperCase()));
+		});
+		const secondUpstream: Server = createServer((socket) => {
+			socket.on("data", (chunk: Buffer) => socket.write(chunk.toString("latin1").toUpperCase()));
+		});
+		await new Promise<void>((resolve, reject) => {
+			upstream.once("error", reject);
+			upstream.listen(socketPath, () => {
+				upstream.removeListener("error", reject);
+				resolve();
+			});
+		});
+		await new Promise<void>((resolve, reject) => {
+			secondUpstream.once("error", reject);
+			secondUpstream.listen(secondSocketPath, () => {
+				secondUpstream.removeListener("error", reject);
+				resolve();
+			});
+		});
+		const script = [
+			"import socket",
+			"try:",
+			"    socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)",
+			'    print("UNIX_ALLOWED")',
+			"except OSError as error:",
+			'    print("UNIX_ERR", error.errno)',
+			"try:",
+			"    a, b = socket.socketpair(socket.AF_UNIX)",
+			'    print("PAIR_ALLOWED")',
+			"except OSError as error:",
+			'    print("PAIR_ERR", error.errno)',
+			`s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)`,
+			`s.connect(("127.0.0.1", ${port}))`,
+			's.sendall(b"ping")',
+			'print("BRIDGE", s.recv(4).decode())',
+		].join("\n");
+		try {
+			const argv = buildBwrapArgs(bridgedPolicy(workspace, git), ["python3", "-c", script], (p) => existsSync(p), {
+				pairs: [
+					{ port, socket: socketPath },
+					{ port: secondPort, socket: secondSocketPath },
+				],
+			});
+			const run = await new Promise<{ stdout: string; stderr: string; status: number | null }>((resolve) => {
+				const child = spawn("bwrap", argv, { stdio: ["ignore", "pipe", "pipe"] });
+				let stdout = "";
+				let stderr = "";
+				child.stdout.setEncoding("utf8");
+				child.stderr.setEncoding("utf8");
+				child.stdout.on("data", (chunk: string) => (stdout += chunk));
+				child.stderr.on("data", (chunk: string) => (stderr += chunk));
+				const timer = setTimeout(() => child.kill("SIGKILL"), 15000);
+				child.once("close", (status) => {
+					clearTimeout(timer);
+					resolve({ stdout, stderr, status });
+				});
+			});
+			// 1 is EPERM: the command filter refuses AF_UNIX, while AF_INET to the
+			// loopback bridge still reaches the host through the bridge process.
+			expect(run.stdout, `stderr: ${run.stderr.slice(0, 300)}`).toContain("UNIX_ERR 1");
+			expect(run.stdout).toContain("PAIR_ERR 1");
+			expect(run.stdout).toContain("BRIDGE PING");
+
+			// Control: without the bridge wrapper and without a filter descriptor,
+			// the same probe opens AF_UNIX normally.
+			const controlArgv = buildBwrapArgs(
+				bridgedPolicy(workspace, git),
+				["python3", "-c", script.split("\n").slice(0, 6).join("\n")],
+				(p) => existsSync(p),
+			);
+			const control = spawnSync("bwrap", controlArgv, { encoding: "utf8", timeout: 15000 });
+			expect(control.stdout).toContain("UNIX_ALLOWED");
+		} finally {
+			await new Promise<void>((resolve) => upstream.close(() => resolve()));
+			await new Promise<void>((resolve) => secondUpstream.close(() => resolve()));
+			rmSync(socketPath, { force: true });
+			rmSync(secondSocketPath, { force: true });
 		}
 	},
 	25_000,

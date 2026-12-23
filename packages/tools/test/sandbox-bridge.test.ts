@@ -15,6 +15,7 @@ import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bridgeRuntime, parseBridgeArgs, runBridge, wrapWithBridge } from "../src/sandbox/bridge.ts";
+import { seccompExecRuntime } from "../src/sandbox/seccomp-exec.ts";
 
 const pair = (socket: string, port: number) => ({ socket, port });
 
@@ -106,7 +107,12 @@ describe("wrapWithBridge", () => {
 		// made the one unreadable CI failure unreadable.
 		expect(script).toContain("</dev/null >/dev/null &");
 		expect(script).not.toContain(">/dev/null 2>&1 &");
-		expect(script).toContain('exec "$@"');
+		// The command is not exec'd directly: after the bridge is up and probed,
+		// the wrapper execs the seccomp helper, which stacks the command filter
+		// (AF_UNIX refused) on the command while the bridge keeps its socket.
+		const helper = seccompExecRuntime(() => true);
+		expect(script).toContain(`exec '${helper[0]}' '${helper[1]}' -- "$@"`);
+		expect(script).not.toContain('exec "$@"');
 	});
 
 	test("two pairs get two probes and two closes", () => {
@@ -119,7 +125,8 @@ describe("wrapWithBridge", () => {
 		expect(script).toContain(
 			"(exec 7<>/dev/tcp/127.0.0.1/4001) 2>/dev/null && (exec 8<>/dev/tcp/127.0.0.1/4002) 2>/dev/null",
 		);
-		expect(script).toContain("exec 7>&- exec 8>&-");
+		expect(script).toContain("then exec 7>&- 8>&-;");
+		expect(script).not.toContain("exec 7>&- exec 8>&-");
 	});
 
 	test("a socket path with a quote in it cannot break out of its word", () => {

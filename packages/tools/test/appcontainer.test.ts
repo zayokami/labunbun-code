@@ -352,6 +352,185 @@ describeWindows("the grant that lets a confined command touch the workspace", ()
 		expect(existsSync(join(root, "src", "owner-after-read-only.txt"))).toBe(true);
 	});
 
+	test("a read-denied directory and file inside the workspace are unreadable and restored byte for byte", () => {
+		const denyRoot = `${process.env.LOCALAPPDATA}\\Temp\\ac-deny-${process.pid}`;
+		const secrets = `${denyRoot}\\secrets`;
+		const token = `${denyRoot}\\token.txt`;
+		execSync(`cmd /c if exist "${denyRoot}" rmdir /s /q "${denyRoot}"`, { stdio: "ignore" });
+		execSync(`cmd /c mkdir "${denyRoot}\\secrets\\nested"`, { stdio: "ignore" });
+		writeFileSync(`${secrets}\\key.txt`, "directory-secret\n");
+		writeFileSync(`${secrets}\\nested\\deep.txt`, "deep-secret\n");
+		writeFileSync(token, "file-secret\n");
+		writeFileSync(`${denyRoot}\\public.txt`, "public\n");
+		const icaclsOf = (path: string): string => execSync(`icacls "${path}"`, { encoding: "utf8" });
+		const secretsBefore = icaclsOf(secrets);
+		const tokenBefore = icaclsOf(token);
+		const grant = acquireWorkspaceGrant(denyRoot, false, [], [], [], false, false, [secrets, token]);
+		expect(grant.error).toBeUndefined();
+		const profile = grant.profile as AppContainerProfile;
+		try {
+			const secretDirRead = runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c type "${secrets}\\key.txt"`, {
+				cwd: denyRoot,
+			});
+			expect(secretDirRead.exitCode).not.toBe(0);
+			expect(secretDirRead.stdout).not.toContain("directory-secret");
+			// A descendant that predates the grant inherited its full-mask ACE;
+			// the pin-then-fire write has to strip it from the whole subtree too.
+			const nestedRead = runConfined(
+				profile,
+				`"C:\\Windows\\System32\\cmd.exe" /c type "${secrets}\\nested\\deep.txt"`,
+				{
+					cwd: denyRoot,
+				},
+			);
+			expect(nestedRead.exitCode).not.toBe(0);
+			expect(nestedRead.stdout).not.toContain("deep-secret");
+			const secretFileRead = runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c type "${token}"`, {
+				cwd: denyRoot,
+			});
+			expect(secretFileRead.exitCode).not.toBe(0);
+			expect(secretFileRead.stdout).not.toContain("file-secret");
+			const listDenied = runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c dir /b "${secrets}"`, {
+				cwd: denyRoot,
+			});
+			expect(listDenied.stdout).not.toContain("key.txt");
+			const wroteDenied = runConfined(
+				profile,
+				`"C:\\Windows\\System32\\cmd.exe" /c echo x > "${secrets}\\new.txt" && exit 42`,
+				{ cwd: denyRoot },
+			);
+			expect(wroteDenied.exitCode).not.toBe(42);
+			expect(existsSync(`${secrets}\\new.txt`)).toBe(false);
+
+			// The control: the rest of the workspace is still usable.
+			const control = runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c type "${denyRoot}\\public.txt"`, {
+				cwd: denyRoot,
+			});
+			expect(control.exitCode).toBe(0);
+			expect(control.stdout).toContain("public");
+			// The host keeps full access throughout.
+			expect(readFileSync(`${secrets}\\key.txt`, "utf8")).toBe("directory-secret\n");
+		} finally {
+			expect(releaseWorkspaceGrant(denyRoot, false)).toBeNull();
+		}
+		expect(icaclsOf(secrets)).toBe(secretsBefore);
+		expect(icaclsOf(token)).toBe(tokenBefore);
+		writeFileSync(`${secrets}\\owner.txt`, "owner\n");
+		expect(existsSync(`${secrets}\\owner.txt`)).toBe(true);
+		execSync(`cmd /c if exist "${denyRoot}" rmdir /s /q "${denyRoot}"`, { stdio: "ignore" });
+	});
+
+	test("a read-denied path inside a read-only grant is unreadable too", () => {
+		const denyRoot = `${process.env.LOCALAPPDATA}\\Temp\\ac-deny-ro-${process.pid}`;
+		execSync(`cmd /c if exist "${denyRoot}" rmdir /s /q "${denyRoot}"`, { stdio: "ignore" });
+		execSync(`cmd /c mkdir "${denyRoot}\\secrets"`, { stdio: "ignore" });
+		writeFileSync(`${denyRoot}\\secrets\\key.txt`, "ro-secret\n");
+		writeFileSync(`${denyRoot}\\public.txt`, "ro-public\n");
+		const grant = acquireWorkspaceGrant(denyRoot, false, [], [], [], true, false, [`${denyRoot}\\secrets`]);
+		expect(grant.error).toBeUndefined();
+		const profile = grant.profile as AppContainerProfile;
+		try {
+			const publicRead = runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c type "${denyRoot}\\public.txt"`, {
+				cwd: denyRoot,
+			});
+			expect(publicRead.exitCode).toBe(0);
+			expect(publicRead.stdout).toContain("ro-public");
+			const secretRead = runConfined(
+				profile,
+				`"C:\\Windows\\System32\\cmd.exe" /c type "${denyRoot}\\secrets\\key.txt"`,
+				{
+					cwd: denyRoot,
+				},
+			);
+			expect(secretRead.exitCode).not.toBe(0);
+			expect(secretRead.stdout).not.toContain("ro-secret");
+		} finally {
+			expect(releaseWorkspaceGrant(denyRoot, false, true)).toBeNull();
+		}
+		execSync(`cmd /c if exist "${denyRoot}" rmdir /s /q "${denyRoot}"`, { stdio: "ignore" });
+	});
+
+	test("a confined child creates, renames, and deletes files inside its grant", () => {
+		// Re-measured 2026-12-23 on Windows 11 26300 after the capability/ancestor
+		// provisioning: the 2026-10-15 matrix's "cannot delete or rename" no
+		// longer holds — del, ren, move, and rmdir all succeed inside the grant.
+		scaffold(root);
+		const grant = acquireWorkspaceGrant(root);
+		expect(grant.error).toBeUndefined();
+		const profile = grant.profile as AppContainerProfile;
+		try {
+			const cmd = (inner: string) =>
+				runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c ${inner}`, { cwd: root });
+			expect(cmd(`echo child > "${root}\\src\\child.txt"`).exitCode).toBe(0);
+			expect(existsSync(join(root, "src", "child.txt"))).toBe(true);
+
+			expect(cmd(`ren "${root}\\src\\child.txt" renamed.txt`).exitCode).toBe(0);
+			expect(existsSync(join(root, "src", "renamed.txt"))).toBe(true);
+			expect(existsSync(join(root, "src", "child.txt"))).toBe(false);
+
+			expect(cmd(`del "${root}\\src\\renamed.txt"`).exitCode).toBe(0);
+			expect(existsSync(join(root, "src", "renamed.txt"))).toBe(false);
+
+			expect(cmd(`mkdir "${root}\\src\\d"`).exitCode).toBe(0);
+			expect(cmd(`rmdir "${root}\\src\\d"`).exitCode).toBe(0);
+			expect(existsSync(join(root, "src", "d"))).toBe(false);
+		} finally {
+			expect(releaseWorkspaceGrant(root, false)).toBeNull();
+		}
+	});
+
+	test("an absent .git gets a pinned placeholder while the grant is open and is removed on release", () => {
+		const placeRoot = `${process.env.LOCALAPPDATA}\\Temp\\ac-git-placeholder-${process.pid}`;
+		execSync(`cmd /c if exist "${placeRoot}" rmdir /s /q "${placeRoot}"`, { stdio: "ignore" });
+		execSync(`cmd /c mkdir "${placeRoot}"`, { stdio: "ignore" });
+		writeFileSync(`${placeRoot}\\keep.txt`, "keep\n");
+		const gitDir = `${placeRoot}\\.git`;
+		const grant = acquireWorkspaceGrant(placeRoot, false, [], [], [gitDir]);
+		expect(grant.error).toBeUndefined();
+		const profile = grant.profile as AppContainerProfile;
+		try {
+			// The placeholder exists while the grant is open, and the container
+			// cannot put a config or a hook in it.
+			expect(existsSync(gitDir)).toBe(true);
+			const config = runConfined(
+				profile,
+				`"C:\\Windows\\System32\\cmd.exe" /c echo pwn > "${gitDir}\\config" && exit 42`,
+				{
+					cwd: placeRoot,
+				},
+			);
+			expect(config.exitCode).not.toBe(42);
+			expect(existsSync(`${gitDir}\\config`)).toBe(false);
+			const hooks = runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c mkdir "${gitDir}\\hooks" && exit 42`, {
+				cwd: placeRoot,
+			});
+			expect(hooks.exitCode).not.toBe(42);
+			expect(existsSync(`${gitDir}\\hooks`)).toBe(false);
+			// The rest of the workspace is still usable.
+			const normal = runConfined(profile, `"C:\\Windows\\System32\\cmd.exe" /c echo ok > "${placeRoot}\\normal.txt"`, {
+				cwd: placeRoot,
+			});
+			expect(normal.exitCode).toBe(0);
+			expect(existsSync(`${placeRoot}\\normal.txt`)).toBe(true);
+		} finally {
+			expect(releaseWorkspaceGrant(placeRoot, false)).toBeNull();
+		}
+		// Still empty, so release removed the placeholder and the workspace is
+		// exactly as it was found, apart from the file the command wrote.
+		expect(existsSync(gitDir)).toBe(false);
+		execSync(`cmd /c if exist "${placeRoot}" rmdir /s /q "${placeRoot}"`, { stdio: "ignore" });
+	});
+
+	test("a read-denied path that covers the workspace refuses the grant", () => {
+		const denyRoot = `${process.env.LOCALAPPDATA}\\Temp\\ac-deny-cover-${process.pid}`;
+		execSync(`cmd /c if exist "${denyRoot}" rmdir /s /q "${denyRoot}"`, { stdio: "ignore" });
+		execSync(`cmd /c mkdir "${denyRoot}\\ws"`, { stdio: "ignore" });
+		const grant = acquireWorkspaceGrant(`${denyRoot}\\ws`, false, [], [], [], false, false, [denyRoot]);
+		expect(grant.error).toContain("is inside the read-denied path");
+		releaseWorkspaceGrant(`${denyRoot}\\ws`, false);
+		execSync(`cmd /c if exist "${denyRoot}" rmdir /s /q "${denyRoot}"`, { stdio: "ignore" });
+	});
+
 	test("after release the grant's ACEs are gone and the workspace is as it was", () => {
 		scaffold(root);
 		const first = acquireWorkspaceGrant(root);

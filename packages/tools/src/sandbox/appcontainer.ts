@@ -7,7 +7,7 @@
 import { dlopen, FFIType, type Pointer, ptr, toArrayBuffer } from "bun:ffi";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { killProcessTreeSync } from "../process-tree.ts";
 import { prepareMsysForSpawn } from "./msys-runtime.ts";
@@ -1177,6 +1177,12 @@ function sidStringOf(sid: Uint8Array): string | null {
 export interface ProtectedRestore {
 	path: string;
 	aces: Uint8Array[];
+	/**
+	 * The protection state the list carried, when it was already protected
+	 * before this grant touched it (a `.git` or placeholder pinned by another
+	 * profile's grant, for example). Omitted means unprotected, the normal case.
+	 */
+	protected?: boolean;
 }
 
 export interface ProtectOutcome {
@@ -1240,48 +1246,107 @@ export interface ProtectOutcome {
  * of a grant, and it must not be able to reach outside one.
  */
 export function protectDirForGrant(dir: string, sid: Uint8Array, grantRoots: readonly string[]): ProtectOutcome {
+	return narrowDirForGrant(dir, sid, grantRoots, "read-only");
+}
+
+/**
+ * The read-deny twin of `protectDirForGrant`: removes the container SID's
+ * allow ACEs from `dir` entirely and pins the DACL, then fires the reconciling
+ * write so descendants that inherited the grant's ACE lose it too. A `deny`
+ * read entry inside a granted root must be unreadable to the container, and
+ * since a deny ACE for the package SID is inert (measured), the subtractive
+ * form is the only one the access check consults. The same pin-then-fire and
+ * restore rules apply; the original list is written back on release.
+ *
+ * An object that carries no other ACE than the container SID's is refused
+ * rather than left with an empty DACL, which would deny the host's own access
+ * as well.
+ */
+export function denyReadDirForGrant(dir: string, sid: Uint8Array, grantRoots: readonly string[]): ProtectOutcome {
+	return narrowDirForGrant(dir, sid, grantRoots, "deny-read");
+}
+
+function narrowDirForGrant(
+	dir: string,
+	sid: Uint8Array,
+	grantRoots: readonly string[],
+	mode: "read-only" | "deny-read",
+): ProtectOutcome {
 	const canonical = canonicalPathForChild(dir);
 	const inside = grantRoots.map(canonicalPathForChild).some((root) => isWithinRoot(canonical, root));
 	if (!inside) return { error: `${dir} is outside every grant root; refusing to narrow it` };
 	if (!existsSync(canonical)) return {};
-	const existing = readStoredDacl(canonical);
-	if (existing === null) return { error: `${canonical} carries no DACL to narrow` };
+	const stored = readStoredSecurity(canonical);
+	if (stored === null) return { error: `${canonical} carries no DACL to narrow` };
 	const sidString = sidStringOf(sid);
 	if (sidString === null) return { error: `the SID naming ${canonical} does not read back as a string` };
-	const original = acesOf(existing);
-	let narrowed = false;
-	// Only the mask moves, and only on ACCESS_ALLOWED ACEs naming this SID:
-	// the type, the inheritance flags and the length stay byte-identical, so
-	// the write-back at release reverses a mask change rather than rebuilding
-	// an ACE. The SID can be named by more than one ACE — a stale inherited
-	// copy sits beside the fresh one the grant propagated — and every one of
-	// them narrows.
-	const masked = original.map((ace) => {
-		if (ace.length < 16) return ace;
-		const view = new DataView(ace.buffer, ace.byteOffset, ace.length);
-		if (view.getUint8(0) !== 0) return ace; // ACCESS_ALLOWED_ACE_TYPE
-		if (aceSidString(ace) !== sidString) return ace;
-		const copy = ace.slice();
-		new DataView(copy.buffer).setUint32(4, FILE_READ_EXECUTE, true);
-		narrowed = true;
-		return copy;
-	});
-	if (!narrowed) {
-		return { error: `${canonical} carries no allow ACE for the container SID; the grant did not reach it` };
+	const original = acesOf(stored.dacl);
+	const alreadyProtected = stored.protected;
+	let changed = false;
+	let next: Uint8Array[];
+	if (mode === "read-only") {
+		// Only the mask moves, and only on ACCESS_ALLOWED ACEs naming this SID:
+		// the type, the inheritance flags and the length stay byte-identical, so
+		// the write-back at release reverses a mask change rather than rebuilding
+		// an ACE. The SID can be named by more than one ACE — a stale inherited
+		// copy sits beside the fresh one the grant propagated — and every one of
+		// them narrows.
+		next = original.map((ace) => {
+			if (ace.length < 16) return ace;
+			const view = new DataView(ace.buffer, ace.byteOffset, ace.length);
+			if (view.getUint8(0) !== 0) return ace; // ACCESS_ALLOWED_ACE_TYPE
+			if (aceSidString(ace) !== sidString) return ace;
+			const copy = ace.slice();
+			new DataView(copy.buffer).setUint32(4, FILE_READ_EXECUTE, true);
+			changed = true;
+			return copy;
+		});
+		if (!changed) {
+			// A `.git` (or the empty placeholder for an absent one) that is
+			// already protected carries no copy of this grant's ACE because
+			// inheritance is pinned off — another profile for a differently
+			// spelled path of the same workspace, or a placeholder left by an
+			// idle grant. The protection the host chose is respected: a
+			// read-only allow ACE for this SID is added instead of widening
+			// anything else, and the original list and protection state go back
+			// on release. An unprotected object with no ACE for this SID means
+			// the grant never reached it, which stays an error.
+			if (!alreadyProtected) {
+				return { error: `${canonical} carries no allow ACE for the container SID; the grant did not reach it` };
+			}
+			next = [...original, allowAce(sid, FILE_READ_EXECUTE)];
+		}
+	} else {
+		next = original.filter((ace) => {
+			if (ace.length < 16) return true;
+			const view = new DataView(ace.buffer, ace.byteOffset, ace.length);
+			if (view.getUint8(0) !== 0) return true;
+			if (aceSidString(ace) !== sidString) return true;
+			changed = true;
+			return false;
+		});
+		if (!changed) {
+			// Already carries no ACE for the container SID: the path is
+			// unreadable to it already, so there is nothing to narrow.
+			return {};
+		}
+		if (next.length === 0) {
+			return { error: `${canonical} carries no ACE besides the container SID's; removing it would deny the host too` };
+		}
 	}
-	const pinError = writeDaclProtection(canonical, buildDacl(masked), true);
+	const pinError = writeDaclProtection(canonical, buildDacl(next), true);
 	if (pinError !== null) return { error: pinError };
-	const fireError = writeDacl(canonical, buildDacl(masked));
+	const fireError = writeDacl(canonical, buildDacl(next));
 	if (fireError !== null) {
 		// The pin landed but the walk did not: put the bytes back, best
 		// effort — the caller's rollback acts on the error either way. No
 		// descendant has changed yet, because the pin does not descend.
-		writeDaclProtection(canonical, buildDacl(original), false);
+		writeDaclProtection(canonical, buildDacl(original), alreadyProtected);
 		return { error: fireError };
 	}
-	// The list that goes back is the one that was read: the masked copies
+	// The list that goes back is the one that was read: the rewritten copies
 	// are separate slices, so the writes above left `original` untouched.
-	return { restore: { path: canonical, aces: original } };
+	return { restore: { path: canonical, aces: original, ...(alreadyProtected ? { protected: true } : {}) } };
 }
 
 export interface ConfinedRunResult {
@@ -2014,6 +2079,14 @@ interface ActiveGrant {
 	 */
 	protectedAsFound: ProtectedRestore[];
 	/**
+	 * Empty `<root>\.git` directories this grant created because the project
+	 * root had none at grant time, pinned read-only-and-execute like a real
+	 * `.git` so a command cannot create one with a hook in it. Release removes
+	 * each one again when it is still empty; a directory that somehow holds
+	 * host files is left in place with its DACL already restored.
+	 */
+	createdPlaceholders: string[];
+	/**
 	 * The timer that tears an idle grant down after its last reference left.
 	 * Non-null means the grant is installed but nothing runs under it: the next
 	 * command joins it instead of paying the ACL writes again, and the timer is
@@ -2076,6 +2149,39 @@ function sameRoot(path: string, root: string): boolean {
 /** Whether some granted root already covers `path` for the same access: the path itself, or a directory above it. */
 function coveredByGrant(path: string, granted: readonly string[]): boolean {
 	return granted.some((root) => sameRoot(path, root) || isWithinRoot(path, root));
+}
+
+/**
+ * Whether `dir` exists after making sure an absent `<project root>\.git` gets
+ * an empty placeholder directory while its grant is open. The placeholder is
+ * narrowed like a real `.git` so the container cannot put a hook in it, and
+ * release removes it when still empty. Returns false when the path is absent
+ * and its parent is not a writable root (a nested path with no directory to
+ * hold it yet), which keeps the old skip behaviour for that case.
+ */
+function ensureProtectedPlaceholder(dir: string, writeRoots: readonly string[], created: string[]): boolean {
+	const canonical = canonicalPathForChild(dir).replace(/\//g, "\\");
+	if (existsSync(canonical)) return true;
+	const parent = windowsParent(canonical);
+	if (parent === "" || !existsSync(parent) || !writeRoots.some((root) => sameRoot(parent, root))) return false;
+	try {
+		mkdirSync(canonical);
+	} catch {
+		return false;
+	}
+	created.push(canonical);
+	return true;
+}
+
+/** Remove every placeholder this grant created that is still empty; best effort. */
+function removeEmptyPlaceholders(dirs: readonly string[]): void {
+	for (const dir of dirs) {
+		try {
+			if (existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
+		} catch {
+			// A directory the host filled, or one already gone, is left alone.
+		}
+	}
 }
 
 /** The parent directory of a normalised Windows path; `C:\a` → `C:\`, `C:\` → "". */
@@ -2242,6 +2348,7 @@ export function acquireWorkspaceGrant(
 	protectedRoots: readonly string[] = [],
 	readOnly = false,
 	loopbackExempt = false,
+	deniedReadRoots: readonly string[] = [],
 ): GrantOutcome {
 	const profile = ensureAppContainerProfile(workspace, network, readOnly);
 	if ("error" in profile) return { error: profile.error };
@@ -2300,6 +2407,7 @@ export function acquireWorkspaceGrant(
 					protectedRoots,
 					readOnly,
 					loopbackExempt,
+					deniedReadRoots,
 				);
 			}
 			return {
@@ -2318,10 +2426,28 @@ export function acquireWorkspaceGrant(
 			// list is on the release list; narrowing again would capture the
 			// narrowed list as its own restore.
 			if (existing.protectedRestores.some((restore) => sameRoot(restore.path, dir))) continue;
+			if (!ensureProtectedPlaceholder(dir, existing.writeRoots, existing.createdPlaceholders)) continue;
 			const outcome = protectDirForGrant(dir, existing.sid, existing.writeRoots);
 			if (outcome.error !== undefined) return { profile, error: outcome.error };
 			// A directory that does not exist yet carries nothing to narrow; it
 			// stays off the release list, and the next join tries again.
+			if (outcome.restore !== undefined) existing.protectedRestores.push(outcome.restore);
+		}
+		for (const path of [...new Set(deniedReadRoots.map(canonicalPathForChild))]) {
+			// A deny path that covers a granted root cannot be honoured by
+			// narrowing inside it; the whole command would have to be refused.
+			const covering = existing.roots.find((root) => sameRoot(path, root) || isWithinRoot(root, path));
+			if (covering !== undefined) {
+				return {
+					profile,
+					error: `${covering} is inside the read-denied path ${path}; refusing a grant that would expose it`,
+				};
+			}
+			if (!existing.roots.some((root) => isWithinRoot(path, root))) continue;
+			if (existing.protectedRestores.some((restore) => sameRoot(restore.path, path))) continue;
+			if (!existsSync(path)) continue;
+			const outcome = denyReadDirForGrant(path, existing.sid, existing.roots);
+			if (outcome.error !== undefined) return { profile, error: outcome.error };
 			if (outcome.restore !== undefined) existing.protectedRestores.push(outcome.restore);
 		}
 		// The join lands here, and only here: a failure above must leave an idle
@@ -2381,6 +2507,20 @@ export function acquireWorkspaceGrant(
 	const plannedExec = execRoots.filter(
 		(root) => ![...plannedWrites, ...execRoots].some((other) => other !== root && isWithinRoot(root, other)),
 	);
+	const deniedReads = [...new Set(deniedReadRoots.map(canonicalPathForChild))];
+	const allRoots = [...writeRoots, ...execRoots];
+	// A deny path that is one of the granted roots, or sits above one, cannot
+	// be expressed by narrowing something inside the grant; the command would
+	// be allowed to read what the policy denies, so the grant is refused.
+	for (const path of deniedReads) {
+		const covering = allRoots.find((root) => sameRoot(path, root) || isWithinRoot(root, path));
+		if (covering !== undefined) {
+			return {
+				profile,
+				error: `${covering} is inside the read-denied path ${path}; refusing a grant that would expose it`,
+			};
+		}
+	}
 	// Confined tools must be able to stat every parent above a granted root;
 	// user-owned ancestors get the capability's folder-only ACE here, and the
 	// elevated provisioning covers the ones the user cannot rewrite.
@@ -2388,13 +2528,16 @@ export function acquireWorkspaceGrant(
 	const touched: Array<{ root: string; aces: Uint8Array[] }> = [];
 	const protectRestores: ProtectedRestore[] = [];
 	const protectAsFound: ProtectedRestore[] = [];
+	const createdPlaceholders: string[] = [];
 	const fail = (error: string, deniedRoot?: string): GrantOutcome => {
 		// Best effort: the error that got here is the one the caller acts on,
 		// and a rollback that failed would only trade it for a quieter one.
 		// The narrowed directories first — their bytes go back raw and
 		// unprotected, so the root write-back below, which is a reconciling
 		// write, can carry the restoration on down over each one's subtree.
-		for (const restore of protectRestores) writeDaclProtection(restore.path, buildDacl(restore.aces), false);
+		for (const restore of protectRestores) {
+			writeDaclProtection(restore.path, buildDacl(restore.aces), restore.protected ?? false);
+		}
 		for (const { root, aces } of touched) writeDacl(root, buildDacl(aces));
 		// The reconciling writers above clean the tree but do not steward the
 		// explicit-versus-inherited marking of what they touch, so the raw
@@ -2403,7 +2546,9 @@ export function acquireWorkspaceGrant(
 		// lists are storage-faithful reads (`readStoredDacl`), see the capture
 		// below.
 		for (const { root, aces } of touched) writeDaclProtection(root, buildDacl(aces), false);
-		for (const found of protectAsFound) writeDaclProtection(found.path, buildDacl(found.aces), false);
+		for (const found of protectAsFound)
+			writeDaclProtection(found.path, buildDacl(found.aces), found.protected ?? false);
+		removeEmptyPlaceholders(createdPlaceholders);
 		return deniedRoot === undefined ? { profile, error } : { profile, error, deniedRoot };
 	};
 	const plan: Array<{ root: string; mask: number }> = [
@@ -2425,9 +2570,19 @@ export function acquireWorkspaceGrant(
 	for (const dir of [...new Set(protectedRoots.map(canonicalPathForChild))]) {
 		if (!writeRoots.some((root) => isWithinRoot(dir, root))) continue;
 		if (!existsSync(dir)) continue;
-		const prior = readStoredDacl(dir);
+		const prior = readStoredSecurity(dir);
 		if (prior === null) continue;
-		protectAsFound.push({ path: dir, aces: acesOf(prior) });
+		protectAsFound.push({ path: dir, aces: acesOf(prior.dacl), ...(prior.protected ? { protected: true } : {}) });
+	}
+	// Read-denied paths inside the grant are captured the same way, before the
+	// grant's ACE propagates into them: this is the list release and rollback
+	// replay as the last raw write.
+	for (const path of deniedReads) {
+		if (!allRoots.some((root) => isWithinRoot(path, root))) continue;
+		if (!existsSync(path)) continue;
+		const prior = readStoredSecurity(path);
+		if (prior === null) continue;
+		protectAsFound.push({ path, aces: acesOf(prior.dacl), ...(prior.protected ? { protected: true } : {}) });
 	}
 	for (const { root, mask } of plan) {
 		// Storage-faithful for the same reason as the protected list above:
@@ -2456,10 +2611,29 @@ export function acquireWorkspaceGrant(
 	// write this grant never grants.
 	if (!readOnly) {
 		for (const dir of [...new Set(protectedRoots.map(canonicalPathForChild))]) {
+			// An absent `<root>\.git` gets an empty placeholder pinned like a
+			// real one, so a command cannot create a writable `.git` (with a
+			// hook in it) while the grant is open. Release removes it again
+			// when still empty; git treats an empty `.git` directory as no
+			// repository and keeps searching upward, so tools are unaffected.
+			if (!ensureProtectedPlaceholder(dir, writeRoots, createdPlaceholders)) continue;
 			const outcome = protectDirForGrant(dir, sid, writeRoots);
 			if (outcome.error !== undefined) return fail(outcome.error);
 			if (outcome.restore !== undefined) protectRestores.push(outcome.restore);
 		}
+	}
+	// Read-denied paths inside the grant lose the container SID's ACE entirely:
+	// the grant has just propagated it there, and the allow-side subtraction is
+	// what the container's access check consults. This runs under read-only
+	// grants too — the read+execute ACE is still a read the policy denies.
+	// Paths outside every granted root are already unreachable and skipped;
+	// paths that do not exist yet carry nothing to narrow.
+	for (const path of deniedReads) {
+		if (!allRoots.some((root) => isWithinRoot(path, root))) continue;
+		if (!existsSync(path)) continue;
+		const outcome = denyReadDirForGrant(path, sid, allRoots);
+		if (outcome.error !== undefined) return fail(outcome.error);
+		if (outcome.restore !== undefined) protectRestores.push(outcome.restore);
 	}
 	activeGrants.set(profile.name, {
 		sid,
@@ -2468,6 +2642,7 @@ export function acquireWorkspaceGrant(
 		roots: [...writeRoots, ...execRoots],
 		protectedRestores: protectRestores,
 		protectedAsFound: protectAsFound,
+		createdPlaceholders,
 		idleTimer: null,
 	});
 	return { profile };
@@ -2556,7 +2731,10 @@ function finishGrant(grant: ActiveGrant): string | null {
 	// own ACE along with the rest of the original list, and the sweep is
 	// what proves the path itself is clean.
 	for (const restore of grant.protectedRestores) {
-		const restoreError = writeDaclProtection(restore.path, buildDacl(restore.aces), false);
+		// The workspace (or `.git` inside it) can be gone by the time an idle
+		// grant's window ends; there is nothing left to restore on it.
+		if (!existsSync(restore.path)) continue;
+		const restoreError = writeDaclProtection(restore.path, buildDacl(restore.aces), restore.protected ?? false);
 		const dropError = dropAcesFor(restore.path, grant.sid);
 		const error = restoreError ?? dropError;
 		if (error !== null && firstError === null) firstError = error;
@@ -2581,9 +2759,13 @@ function finishGrant(grant: ActiveGrant): string | null {
 	// storage-faithful: through an advapi32 reader the promoted INHERITED
 	// bits would ride along, and this raw write would store them for real.
 	for (const found of grant.protectedAsFound) {
-		const error = writeDaclProtection(found.path, buildDacl(found.aces), false);
+		if (!existsSync(found.path)) continue;
+		const error = writeDaclProtection(found.path, buildDacl(found.aces), found.protected ?? false);
 		if (error !== null && firstError === null) firstError = error;
 	}
+	// Placeholders created for absent `.git` directories are removed only after
+	// the DACL restore above has landed on them, and only while still empty.
+	removeEmptyPlaceholders(grant.createdPlaceholders);
 	return firstError;
 }
 

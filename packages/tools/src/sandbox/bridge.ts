@@ -9,6 +9,7 @@
 import { existsSync } from "node:fs";
 import { createServer, connect as netConnect, type Server } from "node:net";
 import { join } from "node:path";
+import { seccompExecRuntime } from "./seccomp-exec.ts";
 
 // Long-form design notes: docs/dev/sandbox.md
 /**
@@ -71,13 +72,23 @@ export function wrapWithBridge(
 	if (!exists("/bin/bash")) return undefined;
 
 	const runtime = bridgeRuntime(exists).map(quote);
+	// The bridge needs AF_UNIX for its host socket, so bwrap's filter allows
+	// AF_UNIX for the whole namespace. The command gets the stricter filter
+	// stacked on by this helper *after* the bridge is up and probed — the bridge
+	// is a sibling started before it and keeps its socket; the command and its
+	// descendants cannot open one.
+	const commandWrapper = seccompExecRuntime(exists).map(quote);
 	const pairs = bridge.pairs.flatMap((pair) => [quote(pair.socket), String(pair.port)]);
 	// The probe opens both ports in a subshell per try, so a failed connect
 	// leaves no descriptor behind in the shell that later `exec`s the command.
 	const probes = bridge.pairs
 		.map((pair, index) => `(exec ${index + 7}<>/dev/tcp/127.0.0.1/${pair.port}) 2>/dev/null`)
 		.join(" && ");
-	const closes = bridge.pairs.map((_, index) => `exec ${index + 7}>&-`).join(" ");
+	// The closes are redirections for ONE `exec`, not one `exec` per descriptor:
+	// joining `exec 7>&-` and `exec 8>&-` made bash read the second `exec` as the
+	// command to run (`exec: exec: not found`), which broke every two-port
+	// bridge (HTTP + SOCKS) while the one-port smoke row stayed green.
+	const closes = bridge.pairs.map((_, index) => `${index + 7}>&-`).join(" ");
 
 	const script = [
 		"if command -v ip >/dev/null 2>&1; then ip link set lo up 2>/dev/null; ip addr add 127.0.0.1/8 dev lo 2>/dev/null; fi",
@@ -88,9 +99,9 @@ export function wrapWithBridge(
 		"_lbb_bridge=$!",
 		"_lbb_ok=0",
 		"_lbb_tries=0",
-		`while [ "$_lbb_tries" -lt 100 ]; do if ${probes}; then ${closes}; _lbb_ok=1; break; fi; kill -0 "$_lbb_bridge" 2>/dev/null || break; _lbb_tries=$((_lbb_tries + 1)); sleep 0.05; done`,
+		`while [ "$_lbb_tries" -lt 100 ]; do if ${probes}; then exec ${closes}; _lbb_ok=1; break; fi; kill -0 "$_lbb_bridge" 2>/dev/null || break; _lbb_tries=$((_lbb_tries + 1)); sleep 0.05; done`,
 		`if [ "$_lbb_ok" -ne 1 ]; then printf '%s\\n' 'labunbun: the network bridge did not start; the command runs with no network reachable' >&2; kill -0 "$_lbb_bridge" 2>/dev/null && printf '%s\\n' 'labunbun: the bridge process is still running' >&2 || printf '%s\\n' 'labunbun: the bridge process has exited' >&2; fi`,
-		'exec "$@"',
+		`exec ${commandWrapper.join(" ")} -- "$@"`,
 	].join("\n");
 
 	// The trailing argv is the command itself, reached by `"$@"`: the shell's

@@ -23,8 +23,14 @@ const SECCOMP_RET_ERRNO = 0x00050000;
 /** `ENOSYS`: the call is reported as one this kernel does not implement. */
 const ENOSYS = 38;
 
+/** `EPERM`: the sandbox refuses a call the kernel itself implements. */
+const EPERM = 1;
+
 /** The socket family that reaches a host outside the network namespace. */
 const AF_VSOCK = 40;
+
+/** The local socket family: filesystem and abstract host sockets live here. */
+const AF_UNIX = 1;
 
 /** Offset of `seccomp_data.arch` and `seccomp_data.nr`. */
 const DATA_ARCH_OFFSET = 4;
@@ -42,6 +48,8 @@ interface FilterArchitecture {
 	readonly ioUring: readonly [number, number, number];
 	/** `socket`; its first argument is the address family. */
 	readonly socket: number;
+	/** `socketpair`; its first argument is the address family. */
+	readonly socketpair: number;
 	/** Whether the ABI shares this architecture's number space with a high-bit variant. */
 	readonly hasX32: boolean;
 }
@@ -53,8 +61,8 @@ interface FilterArchitecture {
  * 32-bit target, and the x32 variant is refused below rather than mapped.
  */
 const ARCHITECTURES: Record<string, FilterArchitecture> = {
-	x64: { audit: 0xc000003e, ioUring: [425, 426, 427], socket: 41, hasX32: true },
-	arm64: { audit: 0xc00000b7, ioUring: [425, 426, 427], socket: 198, hasX32: false },
+	x64: { audit: 0xc000003e, ioUring: [425, 426, 427], socket: 41, socketpair: 53, hasX32: true },
+	arm64: { audit: 0xc00000b7, ioUring: [425, 426, 427], socket: 198, socketpair: 199, hasX32: false },
 };
 
 interface Instruction {
@@ -113,6 +121,26 @@ function encode(program: readonly Instruction[]): Uint8Array {
  * the user about.
  */
 export function seccompFilter(arch: string): Uint8Array | undefined {
+	return buildFilter(arch, false);
+}
+
+/**
+ * The command's own syscall filter, installed by the seccomp-exec helper after
+ * the namespace setup is complete. It adds the two local-socket entry points
+ * (`socket` and `socketpair` with `AF_UNIX`, refused with `EPERM`) to the base
+ * filter, so a confined command cannot open host Unix sockets — the bridge,
+ * which runs under the base filter and needs its Unix socket, is a sibling
+ * process that was started before this filter existed.
+ *
+ * The refusal is `EPERM` rather than `ENOSYS`: the kernel implements these
+ * calls, the sandbox is what refuses them, and a runtime probing for local
+ * IPC should see a permission refusal rather than infer a missing feature.
+ */
+export function seccompCommandFilter(arch: string): Uint8Array | undefined {
+	return buildFilter(arch, true);
+}
+
+function buildFilter(arch: string, denyUnix: boolean): Uint8Array | undefined {
 	const table = ARCHITECTURES[arch];
 	if (table === undefined) return undefined;
 
@@ -134,14 +162,37 @@ export function seccompFilter(arch: string): Uint8Array | undefined {
 		program.push(jump(BPF_JMP_JEQ_K, number, 0, 1), statement(BPF_RET_K, SECCOMP_RET_ERRNO | ENOSYS));
 	}
 
-	// A socket call carries its family in `args[0]`. Any other syscall skips
-	// the argument read and the family guard in one jump and is allowed.
+	if (!denyUnix) {
+		// A socket call carries its family in `args[0]`. Any other syscall skips
+		// the argument read and the family guard in one jump and is allowed.
+		program.push(
+			jump(BPF_JMP_JEQ_K, table.socket, 0, 4),
+			statement(BPF_LD_W_ABS, DATA_ARG0_OFFSET),
+			jump(BPF_JMP_JEQ_K, AF_VSOCK, 0, 1),
+			statement(BPF_RET_K, SECCOMP_RET_ERRNO | ENOSYS),
+			statement(BPF_RET_K, SECCOMP_RET_ALLOW),
+			statement(BPF_RET_K, SECCOMP_RET_ALLOW),
+		);
+		return encode(program);
+	}
+
+	// socket block: skip six instructions to the socketpair block when this is
+	// not `socket`; otherwise check AF_VSOCK (ENOSYS) then AF_UNIX (EPERM) and
+	// allow the remaining families.
 	program.push(
-		jump(BPF_JMP_JEQ_K, table.socket, 0, 4),
+		jump(BPF_JMP_JEQ_K, table.socket, 0, 6),
 		statement(BPF_LD_W_ABS, DATA_ARG0_OFFSET),
 		jump(BPF_JMP_JEQ_K, AF_VSOCK, 0, 1),
 		statement(BPF_RET_K, SECCOMP_RET_ERRNO | ENOSYS),
+		jump(BPF_JMP_JEQ_K, AF_UNIX, 0, 1),
+		statement(BPF_RET_K, SECCOMP_RET_ERRNO | EPERM),
 		statement(BPF_RET_K, SECCOMP_RET_ALLOW),
+		// socketpair block: skip three instructions when this is not
+		// `socketpair`; otherwise refuse AF_UNIX and let the rest through.
+		jump(BPF_JMP_JEQ_K, table.socketpair, 0, 3),
+		statement(BPF_LD_W_ABS, DATA_ARG0_OFFSET),
+		jump(BPF_JMP_JEQ_K, AF_UNIX, 0, 1),
+		statement(BPF_RET_K, SECCOMP_RET_ERRNO | EPERM),
 		statement(BPF_RET_K, SECCOMP_RET_ALLOW),
 	);
 

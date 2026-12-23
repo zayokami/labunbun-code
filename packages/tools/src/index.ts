@@ -124,6 +124,10 @@ export {
 // re-enters the CLI's main with `__relay` — see `relayRuntime` in
 // `sandbox/relay.ts`.
 export { runRelay } from "./sandbox/relay.ts";
+// The command syscall wrapper, reached the same two ways: the script
+// `sandbox/seccomp-exec-main.ts` in a checkout and `__seccomp-exec` in a
+// compiled binary — see `seccompExecRuntime` in `sandbox/seccomp-exec.ts`.
+export { runSeccompExec } from "./sandbox/seccomp-exec.ts";
 // The policy builder itself, for callers that exec a command outside the Bash
 // tool — the "!" shell passthrough — and must run it under the same sandbox the
 // tool would have built.

@@ -38,7 +38,8 @@ import {
 } from "./sandbox/index.ts";
 import { type NetworkProxy, portsOf, startNetworkProxy } from "./sandbox/proxy.ts";
 import { encodeRelayConfig, relayRuntime } from "./sandbox/relay.ts";
-import { feedSeccompFilter, SECCOMP_FD, seccompFilter } from "./sandbox/seccomp.ts";
+import { feedSeccompFilter, SECCOMP_FD, seccompCommandFilter, seccompFilter } from "./sandbox/seccomp.ts";
+import { seccompExecArgv } from "./sandbox/seccomp-exec.ts";
 import {
 	installRootOf,
 	isFileSync,
@@ -852,6 +853,7 @@ export class ChildProcessExecOperations implements ExecOperations {
 				resolution.protectedRoots,
 				resolution.readOnly,
 				!resolution.network,
+				resolution.deniedReadRoots,
 			);
 			if (grant.error !== undefined || grant.profile === undefined) {
 				throw new Error(grant.error ?? "the container profile could not be established");
@@ -878,12 +880,29 @@ export class ChildProcessExecOperations implements ExecOperations {
 			};
 		}
 		if (resolution.kind === "native") {
-			return {
-				command: resolution.execution.argv[0],
-				args: resolution.execution.argv.slice(1),
-				env,
-				cwd: options.cwd,
-			};
+			const argv = resolution.execution.argv;
+			const [command, ...args] = argv;
+			if (command === undefined)
+				return { command: options.command, args: [...(options.args ?? [])], env, cwd: options.cwd };
+			// This caller owns its spawn and has no seccomp descriptor to hand
+			// bwrap, so the filter arrives the other way: the command tail is
+			// wrapped in the seccomp-exec helper, which installs the filter
+			// itself and execs the real command. A restricted network axis gets
+			// the strict command filter (AF_UNIX refused); an enabled one gets
+			// the base filter, where local sockets are legitimate. Without this,
+			// MCP stdio servers and hook commands on Linux ran with no filter.
+			if (this.#runtime.platform === "linux" && seccompCommandFilter(process.arch) !== undefined) {
+				const separator = argv.lastIndexOf("--");
+				if (separator >= 0) {
+					const mode = options.policy.network === "enabled" ? "base" : "strict";
+					const wrapped = [...argv.slice(0, separator + 1), ...seccompExecArgv(mode), ...argv.slice(separator + 1)];
+					const [wrappedCommand, ...wrappedArgs] = wrapped;
+					if (wrappedCommand !== undefined) {
+						return { command: wrappedCommand, args: wrappedArgs, env, cwd: options.cwd };
+					}
+				}
+			}
+			return { command, args, env, cwd: options.cwd };
 		}
 		return { command: options.command, args: [...(options.args ?? [])], env, cwd: options.cwd };
 	}
@@ -1026,6 +1045,7 @@ export class ChildProcessExecOperations implements ExecOperations {
 				resolution.protectedRoots,
 				resolution.readOnly,
 				!resolution.network,
+				resolution.deniedReadRoots,
 			);
 			if (grant.error !== undefined || grant.profile === undefined) {
 				// Fail closed and legibly: no grant means the child could not

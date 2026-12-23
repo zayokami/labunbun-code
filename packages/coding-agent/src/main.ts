@@ -411,6 +411,15 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 		await runBridge(argv.slice(1));
 		return 0;
 	}
+	// The command syscall wrapper uses the same re-entry. It runs after the
+	// Linux bridge is up, stacks the stricter AF_UNIX-refusing filter on the
+	// command, and execs it; `runSeccompExec` only returns by exiting when exec
+	// fails.
+	if (argv[0] === "__seccomp-exec") {
+		const { runSeccompExec } = await import("@labunbun/tools");
+		await runSeccompExec(argv.slice(1));
+		return 0;
+	}
 	// The Windows container relay uses the same re-entry: a confined MCP stdio
 	// server or hook command is spawned through this executable when there is no
 	// script to point at, exactly as `relayRuntime` describes.

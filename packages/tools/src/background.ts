@@ -866,6 +866,7 @@ export class BackgroundShellManager {
 				resolution.protectedRoots,
 				resolution.readOnly,
 				!resolution.network,
+				resolution.deniedReadRoots,
 			);
 			if (grant.error !== undefined || grant.profile === undefined) {
 				// Fail closed and legibly, as the foreground path does: no grant

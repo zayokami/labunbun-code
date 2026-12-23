@@ -1011,6 +1011,25 @@ describe("the Windows AppContainer branch, selected by the resolver", () => {
 		expect(filtered.protectedRoots).toEqual([]);
 	});
 
+	test("read-denied entries ride the policy onto the resolution", () => {
+		// The AppContainer grant is what strips the container SID's ACE from a
+		// deny path inside a granted root, so the resolution must carry them.
+		const cwd = workspace();
+		const secret = join(cwd, "secrets");
+		const base = policy("workspace-write", cwd);
+		const withDeny = {
+			...base,
+			fileSystem: {
+				...base.fileSystem,
+				entries: [...base.fileSystem.entries, { path: secret, access: "deny" as const }],
+			},
+		};
+		const resolution = resolveSandboxExecution({ ...win32, policy: withDeny });
+		expect(resolution.kind).toBe("appcontainer");
+		if (resolution.kind !== "appcontainer") return;
+		expect(resolution.deniedReadRoots).toEqual([secret]);
+	});
+
 	test("a nested protected path survives a workspace reached through a link", () => {
 		// `findProtectedPaths` returns realpath spellings, while the policy root
 		// keeps the spelling the session was started with. A lexical prefix
@@ -1405,6 +1424,42 @@ describeWindowsExec("the container path reaches a real spawn", () => {
 				expect(result.stderr).not.toContain("denied");
 				expect(existsSync(target)).toBe(true);
 			}
+		} finally {
+			void exec.close?.();
+		}
+	});
+
+	test("a deny entry inside the workspace is unreadable through the container path", async () => {
+		const cwd = workspace();
+		mkdirSync(join(cwd, "secrets"), { recursive: true });
+		writeFileSync(join(cwd, "secrets", "key.txt"), "wiring-secret\n");
+		writeFileSync(join(cwd, "public.txt"), "wiring-public\n");
+		const base = containerPolicy(cwd);
+		const policy: SandboxPolicy = {
+			...base,
+			fileSystem: {
+				...base.fileSystem,
+				entries: [...base.fileSystem.entries, { path: join(cwd, "secrets"), access: "deny" }],
+			},
+		};
+		const exec = new ChildProcessExecOperations(CONTAINER_RUNTIME, CONTAINER_SHELL);
+		try {
+			const secret = await exec.exec({
+				command: `type "${join(cwd, "secrets", "key.txt")}"`,
+				cwd,
+				sandbox: policy,
+				timeoutMs: 10_000,
+			});
+			expect(secret.stdout).not.toContain("wiring-secret");
+			expect(secret.exitCode).not.toBe(0);
+			const control = await exec.exec({
+				command: `type "${join(cwd, "public.txt")}"`,
+				cwd,
+				sandbox: policy,
+				timeoutMs: 10_000,
+			});
+			expect(control.exitCode).toBe(0);
+			expect(control.stdout).toContain("wiring-public");
 		} finally {
 			void exec.close?.();
 		}
@@ -2020,6 +2075,37 @@ describe("the confiner hands the non-Bash spawns exec's own answer", () => {
 			// And nothing else: a full environment under this key would hand every
 			// non-Bash spawn this process's own environment and call it the policy.
 			expect(spec.env?.PATH).toBeUndefined();
+		} finally {
+			await exec.close();
+		}
+	});
+
+	test("confineSpawn wraps the command tail in the seccomp helper on linux", async () => {
+		// The caller owns the spawn and has no seccomp descriptor to pass, so the
+		// filter travels by wrapping the command: helper `--` real command.
+		const cwd = workspace();
+		const exec = new ChildProcessExecOperations(FAKE_LINUX);
+		try {
+			const policy = buildSandboxPolicy({ sandbox: "workspace-write", workspace: cwd, network: "enabled" });
+			const spec = await exec.confineSpawn({ policy, command: "node", args: ["-e", "1"] });
+			expect(spec.command).toBe("bwrap");
+			const tail = spec.args.slice(-7);
+			expect(tail.slice(-4)).toEqual(["--", "node", "-e", "1"]);
+			expect(tail[0]).toBe(process.execPath);
+			expect(tail[1]?.endsWith("seccomp-exec-main.ts")).toBe(true);
+			// Network enabled: the base filter, where AF_UNIX sockets still work.
+			expect(tail[2]).toBe("--base");
+
+			// Restricted network: the strict command filter, with no `--base`.
+			const restricted = buildSandboxPolicy({
+				sandbox: "workspace-write",
+				workspace: cwd,
+				network: "restricted",
+				networkRules: [{ pattern: "registry.npmjs.org", permission: "allow" }],
+			});
+			const strict = await exec.confineSpawn({ policy: restricted, command: "node", args: ["-e", "1"] });
+			expect(strict.args.slice(-4)).toEqual(["--", "node", "-e", "1"]);
+			expect(strict.args).not.toContain("--base");
 		} finally {
 			await exec.close();
 		}

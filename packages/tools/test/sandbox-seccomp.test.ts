@@ -3,10 +3,12 @@
 // compared lengths would pass for a filter that refuses the wrong calls.
 import { describe, expect, test } from "bun:test";
 import type { ChildProcess } from "node:child_process";
-import { feedSeccompFilter, SECCOMP_FD, seccompFilter } from "../src/sandbox/seccomp.ts";
+import { feedSeccompFilter, SECCOMP_FD, seccompCommandFilter, seccompFilter } from "../src/sandbox/seccomp.ts";
+import { seccompExecRuntime, wrapWithSeccompExec } from "../src/sandbox/seccomp-exec.ts";
 
 const ALLOW = 0x7fff0000;
 const ERRNO_ENOSYS = 0x00050000 | 38;
+const ERRNO_EPERM = 0x00050000 | 1;
 const KILL = 0x80000000;
 
 const AUDIT_X64 = 0xc000003e;
@@ -115,6 +117,76 @@ describe("seccompFilter", () => {
 		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 198, arg0: 2 })).toBe(ALLOW);
 		// 41 is x86-64's socket number; on arm64 it is an unrelated syscall.
 		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 41, arg0: 40 })).toBe(ALLOW);
+	});
+});
+
+describe("seccompCommandFilter", () => {
+	function commandFilter(arch: string): Uint8Array {
+		const program = seccompCommandFilter(arch);
+		if (program === undefined) throw new Error(`no command filter for ${arch}`);
+		return program;
+	}
+
+	test("refuses AF_UNIX for both socket and socketpair on x86-64", () => {
+		const program = commandFilter("x64");
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 41, arg0: 1 })).toBe(ERRNO_EPERM); // socket(AF_UNIX)
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 53, arg0: 1 })).toBe(ERRNO_EPERM); // socketpair(AF_UNIX)
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 53, arg0: 2 })).toBe(ALLOW); // socketpair(AF_INET)
+	});
+
+	test("keeps the base refusals and lets ordinary families through", () => {
+		const program = commandFilter("x64");
+		for (const nr of [425, 426, 427]) {
+			expect(runFilter(program, { arch: AUDIT_X64, nr })).toBe(ERRNO_ENOSYS);
+		}
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 41, arg0: 40 })).toBe(ERRNO_ENOSYS); // AF_VSOCK
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 41, arg0: 2 })).toBe(ALLOW); // AF_INET
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 41, arg0: 10 })).toBe(ALLOW); // AF_INET6
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 0 })).toBe(ALLOW); // read
+		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 0 })).toBe(KILL);
+	});
+
+	test("uses the arm64 socketpair number", () => {
+		const program = commandFilter("arm64");
+		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 198, arg0: 1 })).toBe(ERRNO_EPERM);
+		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 199, arg0: 1 })).toBe(ERRNO_EPERM);
+		// 53 is x86-64's socketpair number; on arm64 it is an unrelated syscall.
+		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 53, arg0: 1 })).toBe(ALLOW);
+		expect(seccompCommandFilter("ia32")).toBeUndefined();
+	});
+});
+
+describe("seccompExecRuntime", () => {
+	test("a source checkout runs the script beside the module", () => {
+		const runtime = seccompExecRuntime(() => true);
+		expect(runtime).toHaveLength(2);
+		expect(runtime[0]).toBe(process.execPath);
+		expect(runtime[1]?.endsWith("seccomp-exec-main.ts")).toBe(true);
+	});
+
+	test("a compiled build re-enters its own entry point with __seccomp-exec", () => {
+		expect(seccompExecRuntime(() => false)).toEqual([process.execPath, "__seccomp-exec"]);
+	});
+
+	test("wrapping keeps the command verbatim after --", () => {
+		expect(wrapWithSeccompExec(["sh", "-c", "echo hi"])).toEqual([
+			process.execPath,
+			expect.stringMatching(/seccomp-exec-main\.ts$/),
+			"--",
+			"sh",
+			"-c",
+			"echo hi",
+		]);
+	});
+
+	test("the base mode asks for the filter without the AF_UNIX refusal", () => {
+		expect(wrapWithSeccompExec(["sh"], "base")).toEqual([
+			process.execPath,
+			expect.stringMatching(/seccomp-exec-main\.ts$/),
+			"--base",
+			"--",
+			"sh",
+		]);
 	});
 });
 

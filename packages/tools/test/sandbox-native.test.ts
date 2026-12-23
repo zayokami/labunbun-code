@@ -682,7 +682,14 @@ describe("buildBwrapArgs", () => {
 		const argv = buildBwrapArgs({ ...UNRESTRICTED, network: "restricted" }, COMMAND, undefined, undefined, 7);
 		const separator = argv.indexOf("--");
 		expect(argv.slice(separator - 2, separator)).toEqual(["--seccomp", "7"]);
-		expect(wrapperOf(argv, COMMAND).slice(-2)).toEqual(["--seccomp", "7"]);
+		// A restricted command with no bridge wrapper still runs through the
+		// seccomp-exec helper, which stacks the AF_UNIX-refusing command filter.
+		const tail = argv.slice(separator + 1);
+		expect(tail.slice(-(COMMAND.length + 1))).toEqual(["--", ...COMMAND]);
+		const helper = tail.slice(0, -(COMMAND.length + 1));
+		expect(helper).toHaveLength(2);
+		expect(helper[0]).toBe(process.execPath);
+		expect(helper[1]?.endsWith("seccomp-exec-main.ts")).toBe(true);
 	});
 
 	test("a .git path is never in a writable position", () => {
@@ -695,36 +702,51 @@ describe("buildBwrapArgs", () => {
 	});
 
 	/**
-	 * **The `.git` relocation bypass: pinned as a known gap, because it is one.**
+	 * **The `.git` relocation fix: the directory holding a protected path is
+	 * itself a mount point.**
 	 *
-	 * `test (bwrap on PATH)` measured it — a directory carrying a protected path
-	 * can be renamed out from under its parent, and the `.git` is writable at its
-	 * new location. Every arrangement that closed it cost the workspace instead:
-	 * an ancestor `--ro-bind` freezes everything under it, and an ancestor
-	 * `--ro-bind` plus a writable rebind makes the `.git` writable again. So none
-	 * is shipped, and `bwrap.ts`'s header carries the full table.
-	 *
-	 * **This row exists so that silence is not the answer.** It asserts the shape
-	 * of the gap rather than the bypass itself — the bypass needs a real bwrap and
-	 * lives in `sandbox-bwrap-smoke.test.ts`, which fails on it today. What belongs
-	 * here is the property that makes the gap what it is: **nothing in the argv
-	 * mentions the directory holding the protected path.** The day someone adds a
-	 * mitigation that works, this row goes red and names what changed. The day
-	 * someone adds one that does not, the smoke file catches it — which is exactly
-	 * what happened to the first attempt.
+	 * `test (bwrap on PATH)` measured the bypass — renaming `sub/` moved
+	 * `sub/.git` to a path the old policy no longer covered and it became
+	 * writable. A mount point cannot be renamed: the kernel answers `EBUSY`, so
+	 * binding `sub` onto itself read-write makes it un-renameable while leaving
+	 * everything inside it writable. It has to land before the `.git` read-only
+	 * bind, because a later mount at `sub` shadows the earlier `.git` mount.
 	 */
-	test("no ancestor mount is emitted, because none of the measured arrangements works", () => {
+	test("an ancestor of a protected path is bound onto itself so it cannot be renamed", () => {
 		const nested: SandboxPolicy = { ...POLICY, protected: ["/w/repo/sub/.git"] };
-		const mounts = mountsOf(buildBwrapArgs(nested, COMMAND));
+		const argv = buildBwrapArgs(nested, COMMAND);
+		const mounts = mountsOf(argv);
 
-		// The protected path is bound read-only — that part works and is pinned by
-		// the row above.
-		const git = mounts.find((mount) => mount.source === "/w/repo/sub/.git");
+		const git = mounts.find((mount) => mount.target === "/w/repo/sub/.git");
 		expect(git?.flag).toBe("--ro-bind");
-		// And its parent gets no mount of any kind. This is the assertion that would
-		// fail when a mitigation lands, so it is written as "nothing" rather than as
-		// an expectation of what the mitigation looks like.
-		expect(mounts.some((mount) => mount.source === "/w/repo/sub")).toBe(false);
+		const selfBind = mounts.find((mount) => mount.source === "/w/repo/sub" && mount.target === "/w/repo/sub");
+		expect(selfBind?.flag).toBe("--bind");
+		// The self-bind must precede the protected bind; a later `--bind sub sub`
+		// would shadow the read-only `.git` mount beneath it.
+		expect(selfBind?.index).toBeLessThan(git?.index ?? -1);
+		// The writable root is already a mount point and is not duplicated.
+		expect(mounts.filter((mount) => mount.source === WORKSPACE && mount.target === WORKSPACE)).toHaveLength(1);
+	});
+
+	test("every ancestor between the writable root and a protected path gets its own bind", () => {
+		const deep: SandboxPolicy = { ...POLICY, protected: ["/w/repo/a/b/.git"] };
+		const argv = buildBwrapArgs(deep, COMMAND);
+		const mounts = mountsOf(argv);
+		const git = mounts.find((mount) => mount.target === "/w/repo/a/b/.git");
+		const a = mounts.find((mount) => mount.flag === "--bind" && mount.source === "/w/repo/a");
+		const ab = mounts.find((mount) => mount.flag === "--bind" && mount.source === "/w/repo/a/b");
+
+		expect(a).toBeDefined();
+		expect(ab).toBeDefined();
+		expect(a?.index).toBeLessThan(ab?.index ?? -1);
+		expect(ab?.index).toBeLessThan(git?.index ?? -1);
+	});
+
+	test("a self-bind is only emitted for ancestors that exist", () => {
+		const nested: SandboxPolicy = { ...POLICY, protected: ["/w/repo/sub/.git"] };
+		const argv = buildBwrapArgs(nested, COMMAND, (path) => path !== "/w/repo/sub");
+
+		expect(argv.some((arg, index) => arg === "--bind" && argv[index + 1] === "/w/repo/sub")).toBe(false);
 	});
 
 	test("a protected path outside every writable root is still protected on its own", () => {
@@ -756,11 +778,9 @@ describe("buildBwrapArgs", () => {
 			),
 		);
 
-		// Two protections now, and the order matters between them: the ancestor
-		// `/w/repo` has to land before the `.git` it exists to protect, or the
-		// `.git` bind would shadow it and the directory would be renameable again.
-		// Both are `--ro-bind`, so this is not the writable-shadowing case above —
-		// it is that a protection may not be shadowed by another protection.
+		// Only the `.git` itself is read-only here. An ancestor self-bind is
+		// `--bind` (read-write) and is checked in its own row above: it must
+		// land before this protection so it does not shadow it.
 		expect(protections.map((mount) => mount.source)).toEqual([GIT]);
 		expect(defeated).toEqual([]);
 	});
