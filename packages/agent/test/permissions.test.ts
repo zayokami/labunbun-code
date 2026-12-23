@@ -502,13 +502,20 @@ describe("evaluatePermissions", () => {
 	/**
 	 * Folding one side only was the second half of the same defect: a rule
 	 * carrying an upper-case segment never met a call spelled in lower case,
-	 * even though both name one file on Windows and default APFS. The relative
-	 * spelling is used so the assertion does not depend on a drive existing.
+	 * even though both name one file on Windows and default APFS. The anchor is
+	 * a real temporary directory so the volume probe sees a mounted filesystem
+	 * on every runner, including ones that do not have a G: drive.
 	 */
 	test.skipIf(process.platform !== "win32" && process.platform !== "darwin")(
 		"a rule and a path spelled in different cases still meet",
 		() => {
-			expect(inputMatchesSpecifier("Read", "src/SECRET/**", { file_path: "src/secret/key" }, CWD)).toBe(true);
+			const root = mkdtempSync(join(tmpdir(), "lbb-perm-case-"));
+			try {
+				const workspace = realpathSync(root).replace(/^\\\\\?\\/, "");
+				expect(inputMatchesSpecifier("Read", "src/SECRET/**", { file_path: "src/secret/key" }, workspace)).toBe(true);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
 		},
 	);
 

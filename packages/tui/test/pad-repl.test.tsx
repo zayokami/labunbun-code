@@ -85,7 +85,17 @@ function setup(options: { commands?: Array<[string, string]>; phrases?: string[]
 		/>,
 	);
 	// The wipe is for terminals only, and the REPL asks the stream it renders to.
-	(view.stdout as { isTTY?: boolean }).isTTY = true;
+	const stdout = view.stdout as { isTTY?: boolean; write: (frame: string) => void };
+	stdout.isTTY = true;
+	// Ink enables/disables bracketed paste by writing directly to stdout when
+	// `usePaste` activates (the wheel's modal prompt toggles it). The mock stdout
+	// records every write as a frame, so those terminal-mode bytes would replace
+	// the last rendered frame and make the assertion race the effect order.
+	const write = stdout.write.bind(stdout);
+	stdout.write = (frame: string) => {
+		if (frame === "\u001B[?2004h" || frame === "\u001B[?2004l") return;
+		write(frame);
+	};
 
 	const answers: Array<[boolean, boolean]> = [];
 	const openDialog = (toolName = "Write") =>
