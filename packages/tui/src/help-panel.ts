@@ -9,10 +9,10 @@ import type { EditorKind } from "./editing-mode.ts";
  * accepts both, and an alias that completes is an alias nobody has to know.
  */
 const BUILT_IN_COMMANDS: Array<[string, string]> = [
-	["/clear", "Clear the conversation display"],
+	["/clear", "Clear transcript"],
 	["/exit", "Exit"],
-	["/quit", "Exit (same as /exit)"],
-	["/help", "Show this help"],
+	["/quit", "Exit"],
+	["/help", "List commands"],
 ];
 
 /**
@@ -34,7 +34,7 @@ export const KEYS_HELP = `Keys:
  * the one thing vim mode changes: the editor claims Escape first, so the press
  * that leaves insert (or drops a half-typed command) never reaches the session.
  */
-export const VIM_KEYS_HELP = `  vim: i a insert · Esc leave insert · v/V Esc cancel selection · Esc interrupt when idle`;
+export const VIM_KEYS_HELP = `  vim: i/a insert · v/V select · Esc normal`;
 
 /**
  * The same promise for modeless editing. Unlike vim this one does not change what
@@ -45,7 +45,7 @@ export const VIM_KEYS_HELP = `  vim: i a insert · Esc leave insert · v/V Esc c
  * advertised key against the engine, so a row here for a command that has not
  * landed is a failing test rather than a lie that ships.
  */
-export const EMACS_KEYS_HELP = `  emacs: Ctrl-A/E line ends · Ctrl-F/B char · Alt-F/B word · Ctrl-K kill line · Ctrl-W kill region · Ctrl-X U undo`;
+export const EMACS_KEYS_HELP = `  emacs: C-a/e ends · C-f/b char · M-f/b word · C-k line · C-w region · C-x u undo`;
 
 /**
  * Help text built from the command table the REPL was given, so a command added
@@ -201,16 +201,38 @@ export function splitCommandDescription(name: string, description: string): { de
 	return usage ? { description: summary, usage } : { description: summary };
 }
 
+/** Longest description `/help` prints before cutting it at a boundary. */
+export const HELP_DESCRIPTION_MAX = 64;
+
+/**
+ * Keep a help description to one short line. Built-in commands already state a
+ * terse summary, but skill and plugin descriptions are written for the model
+ * and can run for sentences; the panel takes the first clause or word-bounded
+ * prefix so the list stays scannable.
+ */
+export function conciseHelpDescription(text: string): string {
+	const line = (text.split("\n")[0] ?? "").trim();
+	if (line.length <= HELP_DESCRIPTION_MAX) return line;
+	const boundary = line.search(/[.;:](?=\s)/);
+	if (boundary >= 12 && boundary <= HELP_DESCRIPTION_MAX) return line.slice(0, boundary).trim();
+	const cut = line.lastIndexOf(" ", HELP_DESCRIPTION_MAX - 1);
+	return `${line.slice(0, cut > 12 ? cut : HELP_DESCRIPTION_MAX - 1).trimEnd()}…`;
+}
+
 /** Build the structured `/help` panel from the same table `helpText` prints. */
 export function helpPanelData(
 	commandSuggestions?: Array<[string, string]>,
 	editor: EditorKind = "none",
 ): HelpPanelData {
-	const rows = suggestionTable(commandSuggestions).map(([name, description]) => ({
-		name,
-		group: helpGroupFor(name),
-		...splitCommandDescription(name, description),
-	}));
+	const rows = suggestionTable(commandSuggestions).map(([name, description]) => {
+		const parsed = splitCommandDescription(name, description);
+		return {
+			name,
+			group: helpGroupFor(name),
+			description: conciseHelpDescription(parsed.description),
+			...(parsed.usage ? { usage: parsed.usage } : {}),
+		};
+	});
 	const groups = HELP_GROUP_ORDER.map((title) => ({
 		title,
 		commands: rows
@@ -219,12 +241,9 @@ export function helpPanelData(
 	})).filter((group) => group.commands.length > 0);
 	const editorLine =
 		editor === "vim"
-			? { label: "vim", what: "i a insert · Esc leave insert · v/V Esc cancel selection · Esc interrupt when idle" }
+			? { label: "vim", what: "i/a insert · v/V select · Esc normal" }
 			: editor === "emacs"
-				? {
-						label: "emacs",
-						what: "Ctrl-A/E line ends · Ctrl-F/B char · Alt-F/B word · Ctrl-K kill line · Ctrl-W kill region · Ctrl-X U undo",
-					}
+				? { label: "emacs", what: "C-a/e ends · C-f/b char · M-f/b word · C-k line · C-w region · C-x u undo" }
 				: undefined;
 	return {
 		groups,

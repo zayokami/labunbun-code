@@ -3,6 +3,8 @@ import { renderToString } from "ink";
 import { HelpView } from "../src/components/HelpView.tsx";
 import { MessageList } from "../src/components/MessageList.tsx";
 import {
+	conciseHelpDescription,
+	HELP_DESCRIPTION_MAX,
 	HELP_GROUP_ORDER,
 	helpGroupFor,
 	helpPanelData,
@@ -29,15 +31,37 @@ describe("splitCommandDescription", () => {
 	});
 
 	test("keeps a description that names no usage", () => {
-		expect(splitCommandDescription("/clear", "Clear the conversation display")).toEqual({
-			description: "Clear the conversation display",
+		expect(splitCommandDescription("/clear", "Clear transcript")).toEqual({
+			description: "Clear transcript",
 		});
 	});
 
 	test("does not split on a command name that is only a prefix", () => {
-		expect(splitCommandDescription("/map", "Show the map: /map-refresh is separate")).toEqual({
-			description: "Show the map: /map-refresh is separate",
+		expect(splitCommandDescription("/map", "Ranked map: /map-refresh is separate")).toEqual({
+			description: "Ranked map: /map-refresh is separate",
 		});
+	});
+});
+
+describe("conciseHelpDescription", () => {
+	test("leaves a short line alone", () => {
+		expect(conciseHelpDescription("Switch model")).toBe("Switch model");
+	});
+
+	test("cuts a long skill description at its first clause", () => {
+		expect(
+			conciseHelpDescription(
+				"Use when investigating a binary, package, bundle, or app: classify each conclusion as observed, inferred, or unknown.",
+			),
+		).toBe("Use when investigating a binary, package, bundle, or app");
+	});
+
+	test("cuts an unpunctuated long line at a word boundary", () => {
+		const result = conciseHelpDescription(
+			"Orchestrate a thorough code review by fanning out one subagent per code-review leaf skill then merge into a report",
+		);
+		expect(result.endsWith("…")).toBe(true);
+		expect(result.length).toBeLessThanOrEqual(HELP_DESCRIPTION_MAX);
 	});
 });
 

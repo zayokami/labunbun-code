@@ -272,7 +272,7 @@ describe("helpText", () => {
 		const plain = helpText(suggestions());
 		const vim = helpText(suggestions(), "vim");
 		expect(vim.startsWith(plain)).toBe(true);
-		expect(vim).toContain("Esc leave insert");
+		expect(vim).toContain("i/a insert");
 
 		const added = vim
 			.slice(plain.length)
@@ -290,7 +290,7 @@ describe("helpText", () => {
 		const emacs = helpText(suggestions(), "emacs");
 		expect(emacs.startsWith(plain)).toBe(true);
 		expect(emacs).toContain("Esc interrupt");
-		expect(emacs).not.toContain("Esc leave insert");
+		expect(emacs).not.toContain("i/a insert");
 
 		const added = emacs
 			.slice(plain.length)

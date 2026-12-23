@@ -201,14 +201,14 @@ describe("/emacs and the prompt", () => {
 
 		// Before: no editor, so no emacs line at all.
 		await submit(h.stdin, "/help");
-		expect(h.frame()).not.toContain("Ctrl-A/E line ends");
+		expect(h.frame()).not.toContain("C-a/e ends");
 
 		// Exactly what `/emacs on` does to the store.
 		h.store.set((s) => ({ ...s, emacs: true }));
 		await delay(40);
 
 		await submit(h.stdin, "/help");
-		expect(h.frame().replace(/\s+/g, " ")).toContain("emacs Ctrl-A/E line ends");
+		expect(h.frame().replace(/\s+/g, " ")).toContain("emacs C-a/e ends");
 
 		// And the promise it just made is one the buffer keeps. The submit cleared it, so
 		// this starts from empty.

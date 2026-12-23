@@ -250,9 +250,7 @@ describe("/gamepad with no argument", () => {
 		// Named in both families' language: the row is what `/help` shows before
 		// anyone has held a controller, and "DualShock 4" alone would hide half the
 		// pads `/gamepad switch` can move between.
-		expect(row).toBe(
-			"Control the session from a DualShock 4 or Xbox controller: /gamepad [on|off|status|watch|list|reset|approve|rumble|switch]",
-		);
+		expect(row).toBe("DualShock/Xbox controller: /gamepad [on|off|status|watch|list|reset|approve|rumble|switch]");
 
 		// The scan has to be finding something, or the loop below is vacuous.
 		expect(dispatchedPadArgs().length).toBeGreaterThan(3);

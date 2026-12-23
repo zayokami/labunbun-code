@@ -210,7 +210,7 @@ export function builtInCommands(): Command[] {
 	return [
 		{
 			name: "compact",
-			description: "Summarize the conversation to free context; optional focus instructions",
+			description: "Summarize conversation to free context: /compact [focus]",
 			type: "local",
 			// The summary is a full-prefix model call; Esc must be able to stop it.
 			cancellable: true,
@@ -275,7 +275,7 @@ export function builtInCommands(): Command[] {
 		},
 		{
 			name: "btw",
-			description: "Ask a side question about the conversation without adding it to the history: /btw [question]",
+			description: "Side question, not saved to history: /btw [question]",
 			type: "local",
 			// The answer is one model call; Esc must be able to stop it.
 			cancellable: true,
@@ -303,7 +303,7 @@ export function builtInCommands(): Command[] {
 		},
 		{
 			name: "explain",
-			description: "Ask the model to explain code or a concept: /explain [target]",
+			description: "Explain code or a concept: /explain [target]",
 			type: "prompt",
 			getPrompt: (args) =>
 				`Explain ${args || "the most recently discussed code"}. Cover what it does, why it is written this way, and any gotchas. Reference specific files and line numbers.`,
@@ -311,7 +311,7 @@ export function builtInCommands(): Command[] {
 		{
 			name: "yoshi",
 			aliases: ["migrate"],
-			description: "Import from another agent tool: /yoshi asks, or pass [--from <sources>] [--apply] [--force]",
+			description: "Import from another agent tool: /yoshi [--from <sources>] [--apply] [--force]",
 			type: "local",
 			call: async (ctx, args) => {
 				const tokens = args.split(/\s+/).filter(Boolean);
@@ -346,7 +346,7 @@ export function builtInCommands(): Command[] {
 		},
 		{
 			name: "init",
-			description: "Generate a LABUNBUN.md project guide by analyzing the codebase",
+			description: "Generate LABUNBUN.md",
 			type: "prompt",
 			getPrompt: () =>
 				`Analyze this codebase and create a LABUNBUN.md file at the project root:\n` +
@@ -368,7 +368,7 @@ export function builtInCommands(): Command[] {
 			// not gated to Vim mode: Vim does not hide its charityware page behind
 			// an option, and the sentence addresses whoever typed the command.
 			name: "help-uganda",
-			description: "Where the Vim mode came from, and the Uganda charity Vim asks you to support",
+			description: "Vim's Uganda charity note",
 			type: "local",
 			call: () =>
 				"LaBunbun’s Vim feature was inspired by Vim’s source code.\n" +
@@ -377,7 +377,7 @@ export function builtInCommands(): Command[] {
 		},
 		{
 			name: "trim",
-			description: "Replace old tool results with short previews to free context without summarizing",
+			description: "Replace old tool results with previews",
 			type: "local",
 			call: (ctx) => {
 				if (!ctx.compaction) return "Trimming is not available in this session.";
@@ -411,7 +411,7 @@ export function builtInCommands(): Command[] {
 		},
 		{
 			name: "map",
-			description: "Show the ranked repository map: /map [path] [--tokens N]",
+			description: "Ranked repository map: /map [path] [--tokens N]",
 			type: "local",
 			// Esc stops a cold scan of a large tree; the scan checks the signal per
 			// file and the walk checks it per entry.
@@ -420,7 +420,7 @@ export function builtInCommands(): Command[] {
 		},
 		{
 			name: "map-refresh",
-			description: "Rebuild the repository map from disk: /map-refresh [path] [--tokens N]",
+			description: "Rebuild repository map: /map-refresh [path] [--tokens N]",
 			type: "local",
 			cancellable: true,
 			call: (ctx, args) => showRepoMap(ctx, args, true),
