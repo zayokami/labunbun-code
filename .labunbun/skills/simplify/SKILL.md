@@ -25,4 +25,4 @@ Only after the user picks: apply the agreed subset with focused edits, then run 
 
 - No refactors the user did not agree to. This skill proposes; it does not perform unrequested modernization.
 - Behaviour must be identical after the change. If a finding would change behaviour, it is a bug report, not a cleanup — move it out and say so.
-- Never touch a file to satisfy a formatting tool without checking the line-ending situation first (repo-wide biome is red on Windows from CRLF; only changed files are in scope).
+- When a formatting finding is only pre-existing CRLF noise in a file you did not touch, leave it alone; never convert line endings as drive-by cleanup. Run the repo gates (`bun run typecheck`, `bun run lint`, relevant tests) after applying the agreed subset.

@@ -19,3 +19,7 @@ AGENTS.md
 
 # labunbun local state
 .labunbun/settings.local.json
+
+# Python bytecode from skill scripts
+__pycache__/
+*.pyc

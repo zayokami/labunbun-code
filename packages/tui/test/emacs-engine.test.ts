@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
 	CTL_X_RESERVED,
 	EmacsEngine,
@@ -30,7 +31,8 @@ import {
  *     implementation's citations against the reference tree, so a citation that has drifted is
  *     caught where it is written instead of being copied into a test that would go on passing.
  *   - **Nothing here requires the reference trees.** These run in a bare checkout. The Emacs tree
- *     is `G:\Bunttta\emacs-master\` and the uemacs tree is `G:\Bunttta\uemacs-master\`, and a
+ *     is a sibling `emacs-master/` checkout and the uemacs tree is a sibling `uemacs-master/`
+ *     checkout next to the repository root, and a
  *     test that only passes with them present fails on CI for a reason that has nothing to do with
  *     the engine. The citation guard is `existsSync`-gated for the same reason: present, it
  *     checks; absent, it skips and says so.
@@ -2529,7 +2531,7 @@ describe("emacs: the exported helpers, directly", () => {
 /**
  * The reference trees, and the reason nothing above depends on them.
  *
- * `G:\Bunttta\emacs-master\` and `G:\Bunttta\uemacs-master\` are this checkout's read-only
+ * The sibling `emacs-master/` and `uemacs-master/` checkouts are this checkout's read-only
  * copies of the Emacs and uEmacs/PK sources. They are *not* test fixtures: the guard below is
  * `existsSync`-gated so that a clone without them skips rather than fails, because a test that
  * only passes on a machine with second source-tree checkouts fails CI for a reason that has
@@ -2545,8 +2547,9 @@ describe("emacs: the exported helpers, directly", () => {
  * the rot the header is about. The citations are read out of `emacs.ts` itself, so there is
  * exactly one copy and this test is what checks it.
  */
-const EMACS_TREE = "G:/Bunttta/emacs-master";
-const UEMACS_TREE = "G:/Bunttta/uemacs-master";
+const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
+const EMACS_TREE = resolve(REPO_ROOT, "..", "emacs-master");
+const UEMACS_TREE = resolve(REPO_ROOT, "..", "uemacs-master");
 const treePresent = existsSync(EMACS_TREE);
 const uemacsPresent = existsSync(UEMACS_TREE);
 
@@ -2561,7 +2564,7 @@ function readCited(spelling: string): string[] | null {
 	// **The Emacs tree is tried first, and that is the collision rule**: `fileio.c`, `window.c`
 	// and `buffer.c` exist in both trees with different contents, so a uemacs citation must name
 	// a file the Emacs tree does not have. The uemacs batch cites `word.c`, `region.c`,
-	// `random.c`, `basic.c` and `ebind.h` — none of which exists under `G:\Bunttta\emacs-master\`
+	// `random.c`, `basic.c` and `ebind.h` — none of which exists under the `emacs-master` checkout
 	// — and deliberately does *not* cite uemacs's `fileio.c` for the line model, because that
 	// spelling would be read from the GNU tree.
 	for (const prefix of ["", "lisp/", "src/", "lisp/progmodes/", "admin/unidata/"]) {

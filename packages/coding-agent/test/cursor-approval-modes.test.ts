@@ -13,7 +13,7 @@
  * *dead* table also has.
  *
  * So the guard here is against the bundle, not against the code: the declared
- * list is read out of `G:\Bunttta\cursor-cli-lab\index.js` and compared to the
+ * list is read out of the sibling `cursor-cli-lab/index.js` checkout and compared to the
  * table's keys in both directions. A row the CLI cannot produce and a value the
  * CLI can produce that has no row are different bugs and both are checked.
  *
@@ -31,7 +31,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { MODE_CHOICES, PERMISSION_MODES, SANDBOX_MODES } from "@labunbun/agent";
 import { CURSOR_APPROVAL_MODE_NOTES, CURSOR_APPROVAL_MODES } from "../src/cursor-plan.ts";
 import { type MigrationPlan, planMigration, readSources } from "../src/migrate.ts";
@@ -122,7 +122,8 @@ function line(planned: MigrationPlan, needle: string) {
  * entry chunk; the picker presets that *write* them live in a separate chunk,
  * which is why this file cites only this one and does not claim the presets.
  */
-const CURSOR_BUNDLE = "G:/Bunttta/cursor-cli-lab/index.js";
+const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
+const CURSOR_BUNDLE = resolve(REPO_ROOT, "..", "cursor-cli-lab", "index.js");
 const bundlePresent = existsSync(CURSOR_BUNDLE);
 
 /** An enum as the bundle declares it: the values, and the default it writes. */

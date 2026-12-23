@@ -23,15 +23,33 @@ import f13 from "../../../.labunbun/skills/code-review-testing/SKILL.md" with { 
 import f14 from "../../../.labunbun/skills/code-review-truthfulness/SKILL.md" with { type: "file" };
 import f15 from "../../../.labunbun/skills/code-review/SKILL.md" with { type: "file" };
 import f16 from "../../../.labunbun/skills/commit/SKILL.md" with { type: "file" };
-import f17 from "../../../.labunbun/skills/fewer-permission-prompts/SKILL.md" with { type: "file" };
-import f18 from "../../../.labunbun/skills/fix-ci/SKILL.md" with { type: "file" };
-import f19 from "../../../.labunbun/skills/labunbun-api/SKILL.md" with { type: "file" };
-import f20 from "../../../.labunbun/skills/pr-body/SKILL.md" with { type: "file" };
-import f21 from "../../../.labunbun/skills/simplify/SKILL.md" with { type: "file" };
-import f22 from "../../../.labunbun/skills/skill-writing/SKILL.md" with { type: "file" };
-import f23 from "../../../.labunbun/skills/verify/SKILL.md" with { type: "file" };
-import f24 from "../../../.labunbun/skills/workflow/SKILL.md" with { type: "file" };
-import f25 from "../../../.labunbun/skills/workflow/references/review-changes.js" with { type: "file" };
+import f17 from "../../../.labunbun/skills/doc-coauthoring/SKILL.md" with { type: "file" };
+import f18 from "../../../.labunbun/skills/docx/SKILL.md" with { type: "file" };
+import f19 from "../../../.labunbun/skills/docx/references/REFERENCE.md" with { type: "file" };
+import f20 from "../../../.labunbun/skills/docx/scripts/merge_runs.py" with { type: "file" };
+import f21 from "../../../.labunbun/skills/docx/scripts/read_docx.py" with { type: "file" };
+import f22 from "../../../.labunbun/skills/docx/scripts/validate_docx.py" with { type: "file" };
+import f23 from "../../../.labunbun/skills/fewer-permission-prompts/SKILL.md" with { type: "file" };
+import f24 from "../../../.labunbun/skills/fix-ci/SKILL.md" with { type: "file" };
+import f25 from "../../../.labunbun/skills/labunbun-api/SKILL.md" with { type: "file" };
+import f26 from "../../../.labunbun/skills/pdf/SKILL.md" with { type: "file" };
+import f27 from "../../../.labunbun/skills/pdf/references/FORMS.md" with { type: "file" };
+import f28 from "../../../.labunbun/skills/pdf/references/REFERENCE.md" with { type: "file" };
+import f29 from "../../../.labunbun/skills/pdf/scripts/pdf_tool.py" with { type: "file" };
+import f30 from "../../../.labunbun/skills/pptx/SKILL.md" with { type: "file" };
+import f31 from "../../../.labunbun/skills/pptx/references/REFERENCE.md" with { type: "file" };
+import f32 from "../../../.labunbun/skills/pptx/scripts/slide_text.py" with { type: "file" };
+import f33 from "../../../.labunbun/skills/pptx/scripts/validate_pptx.py" with { type: "file" };
+import f34 from "../../../.labunbun/skills/pr-body/SKILL.md" with { type: "file" };
+import f35 from "../../../.labunbun/skills/simplify/SKILL.md" with { type: "file" };
+import f36 from "../../../.labunbun/skills/skill-writing/SKILL.md" with { type: "file" };
+import f37 from "../../../.labunbun/skills/verify/SKILL.md" with { type: "file" };
+import f38 from "../../../.labunbun/skills/workflow/SKILL.md" with { type: "file" };
+import f39 from "../../../.labunbun/skills/workflow/references/review-changes.js" with { type: "file" };
+import f40 from "../../../.labunbun/skills/xlsx/SKILL.md" with { type: "file" };
+import f41 from "../../../.labunbun/skills/xlsx/references/REFERENCE.md" with { type: "file" };
+import f42 from "../../../.labunbun/skills/xlsx/scripts/inspect_workbook.py" with { type: "file" };
+import f43 from "../../../.labunbun/skills/xlsx/scripts/recalc.py" with { type: "file" };
 import type { BundledSkillFile } from "./bundled-skills.ts";
 
 /** Every built-in skill file, keyed by its path under the skills root. */
@@ -53,13 +71,31 @@ export const BUNDLED_SKILL_FILES: ReadonlyArray<BundledSkillFile> = [
 	["code-review-truthfulness/SKILL.md", f14],
 	["code-review/SKILL.md", f15],
 	["commit/SKILL.md", f16],
-	["fewer-permission-prompts/SKILL.md", f17],
-	["fix-ci/SKILL.md", f18],
-	["labunbun-api/SKILL.md", f19],
-	["pr-body/SKILL.md", f20],
-	["simplify/SKILL.md", f21],
-	["skill-writing/SKILL.md", f22],
-	["verify/SKILL.md", f23],
-	["workflow/SKILL.md", f24],
-	["workflow/references/review-changes.js", f25],
+	["doc-coauthoring/SKILL.md", f17],
+	["docx/SKILL.md", f18],
+	["docx/references/REFERENCE.md", f19],
+	["docx/scripts/merge_runs.py", f20],
+	["docx/scripts/read_docx.py", f21],
+	["docx/scripts/validate_docx.py", f22],
+	["fewer-permission-prompts/SKILL.md", f23],
+	["fix-ci/SKILL.md", f24],
+	["labunbun-api/SKILL.md", f25],
+	["pdf/SKILL.md", f26],
+	["pdf/references/FORMS.md", f27],
+	["pdf/references/REFERENCE.md", f28],
+	["pdf/scripts/pdf_tool.py", f29],
+	["pptx/SKILL.md", f30],
+	["pptx/references/REFERENCE.md", f31],
+	["pptx/scripts/slide_text.py", f32],
+	["pptx/scripts/validate_pptx.py", f33],
+	["pr-body/SKILL.md", f34],
+	["simplify/SKILL.md", f35],
+	["skill-writing/SKILL.md", f36],
+	["verify/SKILL.md", f37],
+	["workflow/SKILL.md", f38],
+	["workflow/references/review-changes.js", f39],
+	["xlsx/SKILL.md", f40],
+	["xlsx/references/REFERENCE.md", f41],
+	["xlsx/scripts/inspect_workbook.py", f42],
+	["xlsx/scripts/recalc.py", f43],
 ];

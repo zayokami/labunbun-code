@@ -29,7 +29,13 @@ The load-bearing rule: **the agent loop never imports a provider adapter.** Adap
 
 ## Skills
 
-`.labunbun/skills/<name>/SKILL.md`, flat `key: value` frontmatter, project tier gated by trust. The discovery block and name rules are in `packages/coding-agent/src/skills.ts`; the authoring conventions are the `skill-writing` skill. Skill bodies are sent whole on invocation — keep them lean and point at files for detail.
+`.labunbun/skills/<name>/SKILL.md`, flat `key: value` frontmatter (plus single-line `>`/`|` block descriptions), project tier gated by trust. The discovery block and name rules are in `packages/coding-agent/src/skills.ts`; the authoring conventions are the `skill-writing` skill. Skill bodies are sent whole on invocation — keep them lean and point at `references/` and `scripts/` files for detail.
+
+The repository's built-in skills are embedded into the binary through
+`packages/coding-agent/src/bundled-skills.generated.ts` (and materialized under
+`~/.labunbun/bundled-skills/<version>/`). After editing `.labunbun/skills/`, run
+`bun run skills:bundle`; `bundled-skills.test.ts` fails if the generated module is stale,
+and `skills-freshness.test.ts` checks backticked repo citations in every `SKILL.md`.
 
 ## Where state lives
 

@@ -965,7 +965,7 @@ const CURSOR_CLI_PROJECT_HANDLED = new Set(["permissions"]);
  * Cursor's `approvalMode` → this build's two mode axes.
  *
  * The values are the ones the bundled CLI actually declares, read out of
- * `cursor-cli-lab/index.js`: `s.k5(["allowlist","unrestricted","auto-review"])
+ * the Cursor CLI bundle (`index.js`): `s.k5(["allowlist","unrestricted","auto-review"])
  * .default("allowlist")`, with `"allowlist"` also the value its own default
  * config writes. The table used to be keyed `ask` / `auto` / `yolo` — none of
  * which that CLI can produce — so it matched nothing, every real value fell

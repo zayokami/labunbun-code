@@ -1,6 +1,6 @@
 ---
 name: commit
-description: Stage and commit the current changes with a clear, well-scoped message — checks the working tree and diff first, refuses to bundle unrelated changes into one commit, and always shows the message for user confirmation before committing.
+description: Stage and commit the current changes with a clear, well-scoped message — checks the working tree and diff first, refuses to bundle unrelated changes into one commit, and shows the message for confirmation unless the user already asked you to commit.
 ---
 
 ## Checking the working tree
@@ -17,7 +17,7 @@ Group the changed files by the concern they serve. Two hunks belong in the same 
 
 ## Matching this repo's commit style
 
-**Standing user instruction (2026-10-09): commit messages are written in English, not Chinese.** This reverses an earlier instruction given the same day, and it overrides what `git log` shows — the recent commits are in Chinese, the older ones in English, and the current rule is the user's word rather than either history. Keep the repository's shape (scope: summary, short summary, optional body); file paths, symbol names, and command names stay as they are.
+**Commit messages are written in English.** Keep the repository's shape (scope: summary, short summary, optional body); file paths, symbol names, and command names stay as they are.
 
 Run `git log --oneline -15` before writing anything, and match what it shows. The history has two shapes and it moved between them, so a description of "the style" that doesn't say which is current will send you the wrong way:
 
@@ -30,7 +30,11 @@ A body is now the norm rather than the exception, and the recent ones earn their
 
 ## Showing it and waiting for confirmation
 
-Print the exact message and the exact paths about to be staged before touching the repo. Do not run `git add` or `git commit` until the user confirms — this posts to shared history once done, and the cost of asking first is far lower than the cost of an unwanted commit.
+Print the exact message and the exact paths about to be staged before touching the repo.
+If the user has explicitly asked you to commit in this turn or has given a standing
+instruction to commit verified work, proceed; otherwise do not run `git add` or `git
+commit` until the user confirms — this posts to shared history once done, and the cost of
+asking first is far lower than the cost of an unwanted commit.
 
 ## Committing
 

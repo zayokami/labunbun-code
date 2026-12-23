@@ -25,7 +25,7 @@ A migration that guesses a path can import a tree the product itself no longer r
 
 Codewhale is a rename of DeepSeek-TUI, and `~/.deepseek` is a live fallback root. A user who used the product under its old name has the whole tree there and nothing under `.codewhale`. A reader that looked only at `.codewhale` reports that user as absent.
 
-The reference workspace is a Rust Cargo tree at `G:\Bunttta\Codewhale-main`. Every path claim in the Codewhale modules carries the source file and line it came from, because readable Rust gives real anchors. Qoder is the opposite case: its citations are literals from a 12 MB minified bundle, because no line number there is stable. Read the Codewhale citations as claims to check, not as decoration. Two of them were corrected once, and both corrections are named below.
+The reference workspace is a Rust Cargo tree from the `Codewhale-main` checkout. Every path claim in the Codewhale modules carries the source file and line it came from, because readable Rust gives real anchors. Qoder is the opposite case: its citations are literals from a 12 MB minified bundle, because no line number there is stable. Read the Codewhale citations as claims to check, not as decoration. Two of them were corrected once, and both corrections are named below.
 
 Evidence anchors:
 
@@ -2172,7 +2172,7 @@ That is the failure `qoder-read.ts` documents in its own header, and a first dra
 
 **The source of the source**
 
-- OpenCode is the one source with a development checkout named here. Every fact in this section is transcribed from the OpenCode source at `G:\Bunttta\opencode-dev` rather than from its documentation. Where the source and a blog post disagree, this module follows the source and says so.
+- OpenCode is the one source with a development checkout named here. Every fact in this section is transcribed from the `opencode-dev` source checkout rather than from its documentation. Where the source and a blog post disagree, this module follows the source and says so.
 - OpenCode's user state is the three merged settings documents, the provider and MCP tables they hold, the instruction file, and the skill trees.
 
 **The two spellings, v1 and v2**
@@ -2246,7 +2246,7 @@ That is the failure `qoder-read.ts` documents in its own header, and a first dra
 
 ### Command Code
 
-Command Code writes one root, `~/.commandcode`, and reads no environment variable that moves it. Every claim below comes from a minified bundle (`G:\Bunttta\command-code\dist\cli.mjs`): the names cited are the bundle's own function names, which `__name` keeps through minification.
+Command Code writes one root, `~/.commandcode`, and reads no environment variable that moves it. Every claim below comes from a minified bundle (`command-code/dist/cli.mjs`): the names cited are the bundle's own function names, which `__name` keeps through minification.
 
 **The session format**
 

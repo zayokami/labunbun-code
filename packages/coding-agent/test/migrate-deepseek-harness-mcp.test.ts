@@ -20,7 +20,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { McpServerConfigSchema } from "@labunbun/mcp";
 import { readDshMcpServers } from "../src/dsh-cordis.ts";
 import { runMigration } from "../src/migrate.ts";
@@ -652,7 +652,8 @@ describe("migrate: DeepSeek Harness MCP reader, the flow guard", () => {
 	// that has nothing to do with the reader. The gate means the coverage is
 	// genuinely lost where the tree is absent — it is not a fixture, and writing
 	// one "to suit it" would destroy the only property this test has.
-	const HARNESS_TREE = "G:/Bunttta/deepseek-harness-master";
+	const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
+	const HARNESS_TREE = resolve(REPO_ROOT, "..", "deepseek-harness-master");
 	const harnessPresent = existsSync(HARNESS_TREE);
 
 	// 16.

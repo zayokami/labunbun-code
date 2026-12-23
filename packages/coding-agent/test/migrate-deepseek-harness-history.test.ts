@@ -23,7 +23,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { SessionStore } from "@labunbun/agent";
 import { type AgentMessage, INTERRUPTED_TOOL_RESULT_TEXT } from "@labunbun/ai";
 import { type DshEntry, type DshRead, listDshSessions, readDshLog } from "../src/dsh-session.ts";
@@ -877,7 +877,8 @@ describe("migrate: history from DeepSeek Harness snapshot logs", () => {
 	 * at all where the tree is absent — which is a real loss of coverage, and is
 	 * the reason these tests read the writer's output rather than a copy of it.
 	 */
-	const HARNESS_SNAPSHOTS = "G:/Bunttta/deepseek-harness-master/snapshots/session";
+	const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
+	const HARNESS_SNAPSHOTS = resolve(REPO_ROOT, "..", "deepseek-harness-master", "snapshots", "session");
 	const snapshotsPresent = existsSync(HARNESS_SNAPSHOTS);
 
 	/** Copy one snapshot's live generation into a fake harness root. */

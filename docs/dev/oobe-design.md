@@ -285,7 +285,7 @@ Keep `wizard.ts:421`'s header, add what the machine already knows (built at `wiz
 
 ```
 Welcome to labunbun — first-time setup. Press Enter to accept [defaults].
-Project directory: G:\Bunttta\labunbun
+Project directory: C:\work\labunbun
 
 Found on this machine:
   Claude Code    ~/.claude            18 projects, 4 MCP servers, 12 skills
