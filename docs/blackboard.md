@@ -4,6 +4,49 @@ The `/beetle` band used to be a message relay: a member handed work to another b
 
 The three pieces already exist in some form. The board is `TaskStore` (`packages/tools/src/tasks.ts:26-123`), shared by every seat and persisted in the session file (`task-snapshot.ts`). The pattern for a board-driven, zero-model control loop is `createTaskNudges` (`packages/coding-agent/src/task-nudges.ts:100`). The bounded cut is `cutText` (`packages/agent/src/output-limits.ts:81`). This page records how they are composed and the invariants the composition must keep.
 
+## Using the band
+
+> **NOTE**: Read this section before you use the band. Each member uses your money on every request.
+
+`/beetle <task>` starts four members:
+
+| Member | Role | Tools |
+|--------|------|-------|
+| John | Lead | `Read`, `Grep`, `Glob`, `Bash` |
+| Paul | Implementer | All tools |
+| George | Research and verification | `Read`, `Grep`, `Glob`, `Bash` |
+| Ringo | Build and run | `Read`, `Grep`, `Glob`, `Bash` |
+
+Each member also has `BandMessage` and the four task tools.
+
+> **NOTE**: The tool list is a structural guide. It is not a sandbox. A member can still change files through Bash.
+
+The four members work through one shared task board (`TaskCreate`, `TaskUpdate`, `TaskList`, `TaskGet`). Work moves only through board writes: a deterministic dispatcher — no model call — claims ready tasks, renders a task card, and wakes the owner. Each claim runs in a worker session scoped to that task and destroyed when the task reaches a terminal state, so one task's conversation does not leak into the next. A `build` or `verify` task declares its commands and closes itself from the exit codes; a failing run leaves a bounded error summary and creates one fix task (capped by `beetle.maxFixRounds`), and claims whose `files` overlap are serialized so two members do not edit the same files at once. `BandMessage` is only a one-call-per-task emergency channel from a worker to John; humans use `/beetle say <member> <text>` and `@john <text>`. A band that has no message is not running. A band that has no message costs nothing. Only `/beetle off` stops a band.
+
+The tool asks you for one model per member on the first run. The tool saves the four answers in `beetle.models`. Only the user tier can set `beetle`. Use `/beetle models` to change the answers later.
+
+The `beetle` block can hold two budgets. Both keys are optional. `beetle.maxTurns` limits the turns in one run of a member. A run that needs more turns ends there. `beetle.maxCostUSD` stops the whole band when the total cost of the four members passes the amount. With no budget, a band runs until `/beetle off`. Only the user tier can set these keys. The cost of a member with no price does not count toward the total.
+
+The `beetle` block can also hold `beetle.stallNoticeMinutes`. A live member that sends no event for this time gets one notice in the transcript. The notice tells you the last action of the member. The notice does not stop anything. The default is five minutes. The value `0` turns the notice off. Only the user tier can set this key.
+
+The band writes a ledger to `~/.labunbun/beetle-state.json`. The ledger holds the last band and the totals of all bands. A new launch reads this file. If a process stops before `/beetle off`, the next start adds that band to the totals. `/beetle status` shows the last band when no band is on stage. The status also shows the lifetime totals.
+
+Use these commands:
+
+| Command | Purpose |
+|---------|---------|
+| `/beetle <task>` | Start a band, or start one more turn. |
+| `/beetle status` | Show the members, their models, their turn counts, and their costs. |
+| `/beetle models` | Choose the model for each member. |
+| `/beetle say <member> <text>` | Send a message to one member. |
+| `/beetle off` | Stop all four members. |
+
+You can also send a message with `@john <text>`. This form works while the main session runs, too. If the band is off, the main session reads the line. After Esc stops the main session, the line goes to the main session.
+
+The four members use the same working directory. `/rewind` does not restore the files that a member changed.
+
+> **NOTE**: Press Esc to stop the main session. Esc does not stop the band. Use `/beetle off`.
+
 ## The model
 
 ```

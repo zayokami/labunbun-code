@@ -162,15 +162,15 @@ describe("the tenth source", () => {
 		expect(MIGRATION_SOURCE_LABELS.opencode).toBe("OpenCode");
 	});
 
-	test("the README names every source the importer knows", () => {
-		// The one source list TypeScript cannot reach: `README.md` spells `--from`'s
+	test("the importer docs name every source the importer knows", () => {
+		// The one source list TypeScript cannot reach: `docs/yoshi.md` spells `--from`'s
 		// values out in prose for a reader who is deciding before running anything.
 		// Every other list in the repository is a `Record<MigrationSourceId, …>` that
 		// a missing entry fails to compile, so this one needed something else — a test
 		// that reads it, which makes a source registered without being documented
-		// fail here rather than ship.
-		const readme = readFileSync(resolve(import.meta.dir, "..", "..", "..", "README.md"), "utf8");
-		const line = readme.split("\n").find((text) => text.includes("one source:"));
+		// fail here rather than ship. The README links to that page.
+		const docs = readFileSync(resolve(import.meta.dir, "..", "..", "..", "docs", "yoshi.md"), "utf8");
+		const line = docs.split("\n").find((text) => text.includes("one source:"));
 		expect(line).toBeDefined();
 		// The names are compared as a set, not with `toContain`. A `toContain` per id
 		// is satisfied by `opencodeX` just as well as by `opencode`, so a mistyped

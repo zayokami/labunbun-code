@@ -38,3 +38,22 @@ This directory holds the long-form design notes for the labunbun repository. Eac
 - [YOLO mode](yolo-mode.md): the session-only override that turns off the classifier and approval prompts while keeping the sandbox — its confirmation phrase, its permission-engine order, and the checks that remain.
 
 Every document is in English. Each claim cites its source as `path:line`.
+
+## Development scripts
+
+```bash
+bun run scripts/smoke.ts anthropic/claude-sonnet-5
+bun run packages/coding-agent/scripts/cache-check.ts anthropic/claude-opus-5 6
+bun run scripts/gamepad-probe.ts
+bun run scripts/gamepad-probe.ts --touch
+```
+
+> **WARNING**: The cache script sends real requests. It costs money.
+
+## What CI does not check
+
+Three checks are not in CI:
+
+- The `vim-differential` tests need the `vim` program. They are not part of `bun test`.
+- The Emacs citation test and the DeepSeek Harness test skip when they do not find their source.
+- `tsconfig.check.json` does not cover `packages/coding-agent/bin/`.

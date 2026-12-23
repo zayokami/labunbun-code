@@ -5,7 +5,7 @@
  * It renders strings and moves tasks; it never calls a model. A wake costs only
  * the woken member's own turn, and that turn starts from the task card rather
  * than from a transcript of everything the band has said. The rules it enforces
- * are the invariants `docs/dev/blackboard.md` records — a task is claimable only
+ * are the invariants `docs/blackboard.md` records — a task is claimable only
  * when its dependencies are completed, one `in_progress` task per seat, one
  * wake per `(seat, task, rev)`, and two tasks whose files intersect never run
  * together.

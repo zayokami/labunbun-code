@@ -10,7 +10,7 @@
  * completes — its memory is the board. `BandMessage` survives as a one-per-task
  * clarification channel from a worker to John; John answers by editing the
  * board. The human's `/beetle say` and `@john` are the intervention channels.
- * `docs/dev/blackboard.md` is the long form.
+ * `docs/blackboard.md` is the long form.
  *
  * Without a board (`"session"`, also the fallback when `"task"` is asked for
  * with no store) the original message-driven relay runs: a delivery to a member

@@ -11,7 +11,7 @@
  * nothing in a transcript can: once every declared command has a run, the
  * verdict is `passed` iff every latest run exited zero, and a pass closes the
  * task. This is the deterministic exception to "completion is a writer's fact"
- * that `docs/dev/blackboard.md` records; a failure only writes the verdict and
+ * that `docs/blackboard.md` records; a failure only writes the verdict and
  * the error pheromone, leaving the task open for the worker to repair.
  *
  * Written as pure helpers plus a small recorder, the way `blackboard.ts` and
