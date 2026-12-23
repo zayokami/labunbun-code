@@ -963,6 +963,73 @@ describe("the Windows AppContainer branch, selected by the resolver", () => {
 		expect(resolution.grantRoots).toEqual([canonical(cwd), canonical(cache)]);
 	});
 
+	test("the OS temp root is redirected to a per-profile sandbox temp directory", () => {
+		// Granting the shared %TEMP% tree recursively took ~29 s per acquire on a
+		// large temp directory and exposed every other process's temp files; the
+		// resolver swaps that root for this profile's own directory and hands the
+		// path back for the child environment.
+		const cwd = workspace();
+		const resolution = resolveSandboxExecution({
+			...win32,
+			policy: confined(cwd, { access: "enabled", domains: [] }, [tmpdir(), cwd]),
+		});
+		expect(resolution.kind).toBe("appcontainer");
+		if (resolution.kind !== "appcontainer") return;
+		const tempDir = resolution.tempDir;
+		expect(tempDir).toBeDefined();
+		if (tempDir === undefined) return;
+		expect(tempDir).toContain("Packages");
+		expect(tempDir).toContain("AC");
+		expect(resolution.env).toMatchObject({ TEMP: tempDir, TMP: tempDir });
+		// The shared temp root is not granted at all; only the workspace remains.
+		expect(resolution.grantRoots).toEqual([canonical(cwd)]);
+		expect(resolution.grantRoots).not.toContain(canonical(tmpdir()));
+		// A policy that never names the OS temp root carries no redirect.
+		const bare = resolveSandboxExecution({ ...win32, policy: confined(cwd, { access: "enabled", domains: [] }) });
+		expect(bare.kind).toBe("appcontainer");
+		if (bare.kind !== "appcontainer") return;
+		expect(bare.tempDir).toBeUndefined();
+		expect(bare.env).toBeUndefined();
+	});
+
+	test("the home package caches are redirected to the profile temp directory", () => {
+		const previous = process.env.USERPROFILE;
+		process.env.USERPROFILE = "C:\\Users\\lbb-profile-test";
+		try {
+			const cwd = workspace();
+			const bunRoot = join(process.env.USERPROFILE, ".bun");
+			const npmRoot = join(process.env.USERPROFILE, ".npm");
+			const policy = policyFor({
+				sandbox: "workspace-write",
+				workspace: cwd,
+				network: { access: "enabled", domains: [] },
+				writableRoots: [bunRoot, npmRoot],
+			});
+			const resolution = resolveSandboxExecution({ ...win32, policy });
+			expect(resolution.kind).toBe("appcontainer");
+			if (resolution.kind !== "appcontainer") return;
+			const tempDir = resolution.tempDir;
+			expect(tempDir).toBeDefined();
+			if (tempDir === undefined) return;
+			const roots = resolution.grantRoots.map((root) => root.toLowerCase());
+			expect(roots).toContain(canonical(cwd).toLowerCase());
+			// The huge cache trees are not granted; only bun's small bin and global
+			// directories survive so global installs keep working.
+			expect(roots).not.toContain(canonical(bunRoot).toLowerCase());
+			expect(roots).not.toContain(canonical(npmRoot).toLowerCase());
+			expect(roots).toContain(`${canonical(bunRoot)}/bin`.toLowerCase());
+			expect(roots).toContain(`${canonical(bunRoot)}/install/global`.toLowerCase());
+			expect(resolution.env?.BUN_INSTALL_CACHE_DIR).toBe(join(tempDir, "bun-cache"));
+			expect(resolution.env?.npm_config_cache).toBe(join(tempDir, "npm-cache"));
+			expect(resolution.env?.NPM_CONFIG_CACHE).toBe(join(tempDir, "npm-cache"));
+			expect(resolution.env?.TEMP).toBe(tempDir);
+			expect(resolution.env?.TMP).toBe(tempDir);
+		} finally {
+			if (previous === undefined) delete process.env.USERPROFILE;
+			else process.env.USERPROFILE = previous;
+		}
+	});
+
 	test("the executable roots ride the runtime onto the resolution, and none are invented", () => {
 		// The toolchain roots are a fact about the machine, so they arrive from
 		// the runtime rather than being derived here — and they arrive verbatim:
@@ -1464,6 +1531,112 @@ describeWindowsExec("the container path reaches a real spawn", () => {
 			void exec.close?.();
 		}
 	});
+
+	test("the container's TEMP points at a per-profile sandbox temp directory, not the shared one", async () => {
+		const cwd = workspace();
+		const policy = buildSandboxPolicy({
+			sandbox: "workspace-write",
+			workspace: cwd,
+			network: "enabled",
+			networkRules: [],
+			writableRoots: [{ path: tmpdir(), kind: "data" }],
+		});
+		const resolution = resolveSandboxExecution({
+			policy,
+			command: ["cmd.exe"],
+			platform: "win32",
+			hasAppContainer: true,
+			exists: () => true,
+		});
+		expect(resolution.kind).toBe("appcontainer");
+		if (resolution.kind !== "appcontainer") return;
+		const tempDir = resolution.tempDir;
+		expect(tempDir).toBeDefined();
+		const exec = new ChildProcessExecOperations(CONTAINER_RUNTIME, CONTAINER_SHELL);
+		const probeName = "lbb-sandbox-temp-probe.txt";
+		const sharedTarget = join(tmpdir(), `lbb-shared-temp-${process.pid}-${Date.now()}.txt`);
+		try {
+			const result = await exec.exec({
+				command: `echo %TEMP%& echo probe > "%TEMP%\\${probeName}"& type "%TEMP%\\${probeName}"`,
+				cwd,
+				sandbox: policy,
+				timeoutMs: 10_000,
+			});
+			expect(result.exitCode, result.stderr).toBe(0);
+			expect(result.stdout).toContain(tempDir as string);
+			expect(result.stdout).toContain("probe");
+			expect(existsSync(join(tempDir as string, probeName))).toBe(true);
+			// The shared temp root is no longer granted: writing there is refused.
+			const refused = await exec.exec({
+				command: `echo bad > "${sharedTarget.replace(/\//g, "\\")}" && exit 42`,
+				cwd,
+				sandbox: policy,
+				timeoutMs: 10_000,
+			});
+			expect(refused.exitCode).not.toBe(42);
+			expect(existsSync(sharedTarget)).toBe(false);
+		} finally {
+			await exec.close?.();
+			if (tempDir !== undefined) rmSync(join(tempDir, probeName), { force: true });
+		}
+	}, 20_000);
+
+	test("the home bun cache is redirected into the profile temp directory", async () => {
+		const previous = process.env.USERPROFILE;
+		const fakeHome = mkdtempSync(join(tmpdir(), "lbb-fake-home-"));
+		const bunRoot = join(fakeHome, ".bun");
+		mkdirSync(join(bunRoot, "bin"), { recursive: true });
+		mkdirSync(join(bunRoot, "install", "cache"), { recursive: true });
+		process.env.USERPROFILE = fakeHome;
+		const cwd = workspace();
+		const policy = buildSandboxPolicy({
+			sandbox: "workspace-write",
+			workspace: cwd,
+			network: "enabled",
+			networkRules: [],
+			writableRoots: [{ path: bunRoot, kind: "data" }],
+		});
+		const resolution = resolveSandboxExecution({
+			policy,
+			command: ["cmd.exe"],
+			platform: "win32",
+			hasAppContainer: true,
+		});
+		expect(resolution.kind).toBe("appcontainer");
+		if (resolution.kind !== "appcontainer") return;
+		const tempDir = resolution.tempDir;
+		expect(tempDir).toBeDefined();
+		if (tempDir === undefined) return;
+		const cacheDir = join(tempDir, "bun-cache");
+		const exec = new ChildProcessExecOperations(CONTAINER_RUNTIME, CONTAINER_SHELL);
+		const escapeTarget = join(bunRoot, "escape.txt");
+		try {
+			const result = await exec.exec({
+				command: `echo %BUN_INSTALL_CACHE_DIR%& if not exist "%BUN_INSTALL_CACHE_DIR%" mkdir "%BUN_INSTALL_CACHE_DIR%"& echo probe > "%BUN_INSTALL_CACHE_DIR%\\probe.txt"& type "%BUN_INSTALL_CACHE_DIR%\\probe.txt"`,
+				cwd,
+				sandbox: policy,
+				timeoutMs: 10_000,
+			});
+			expect(result.exitCode, result.stderr).toBe(0);
+			expect(result.stdout).toContain(cacheDir);
+			expect(result.stdout).toContain("probe");
+			expect(existsSync(join(cacheDir, "probe.txt"))).toBe(true);
+			const refused = await exec.exec({
+				command: `echo bad > "${escapeTarget.replace(/\//g, "\\")}" && exit 42`,
+				cwd,
+				sandbox: policy,
+				timeoutMs: 10_000,
+			});
+			expect(refused.exitCode).not.toBe(42);
+			expect(existsSync(escapeTarget)).toBe(false);
+		} finally {
+			await exec.close?.();
+			rmSync(cacheDir, { recursive: true, force: true });
+			rmSync(fakeHome, { recursive: true, force: true });
+			if (previous === undefined) delete process.env.USERPROFILE;
+			else process.env.USERPROFILE = previous;
+		}
+	}, 20_000);
 
 	test("an already-aborted signal kills the child before it can run", async () => {
 		// The one abort case this build can honour: the signal is checked

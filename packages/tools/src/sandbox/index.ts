@@ -3,6 +3,7 @@
 // check as a sandbox — and the sentence a user reads is derived, not carried here.
 // Long-form design notes: docs/dev/sandbox.md
 import { existsSync, realpathSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import {
 	buildSandboxPolicy,
@@ -13,7 +14,7 @@ import {
 	type SandboxPolicy,
 	type WritableRoot,
 } from "@labunbun/agent";
-import { canonicalPathForChild, isWithinRoot } from "./appcontainer.ts";
+import { appContainerProfileTempDir, canonicalPathForChild, isWithinRoot } from "./appcontainer.ts";
 import { type ProbeShell, probeAppContainerSelection } from "./appcontainer-probe.ts";
 import type { UnixBridge } from "./bridge.ts";
 import { buildBwrapArgs, type DeniedPathInfo } from "./bwrap.ts";
@@ -56,7 +57,12 @@ export type SandboxResolution =
 			 */
 			workspace: string;
 			// Long-form design notes: docs/dev/sandbox.md
-			/** Every root the ACL grant must cover, the workspace first and each path once. */
+			/**
+			 * Every root the ACL grant must cover, the workspace first and each path
+			 * once. On Windows the shared OS temp directory and the home package
+			 * caches are redirected out of this list (see `tempDir` and `env`); the
+			 * small bun `bin` and `install/global` directories stay.
+			 */
 			grantRoots: string[];
 			/**
 			 * Toolchain install roots outside the policy, granted read+execute and
@@ -82,6 +88,23 @@ export type SandboxResolution =
 			 * already unreachable for the container and skipped there.
 			 */
 			deniedReadRoots: string[];
+			/**
+			 * The profile's Windows package temp directory when the policy's
+			 * shared OS temp root, its home package caches (`~\.bun`, `~\.npm`),
+			 * or both were redirected there. The shared temp tree and cache trees
+			 * are dropped from the grant: propagating an ACE over a large `%TEMP%`
+			 * cost tens of seconds per acquire and release, and `~\.bun` can hold
+			 * tens of thousands of cache files. The directory is ensured to exist
+			 * before the grant is acquired.
+			 */
+			tempDir?: string;
+			/**
+			 * Environment overrides for the confined child that make the redirect
+			 * real: TEMP/TMP pointing at the profile temp directory, and the cache
+			 * directory variables (`BUN_INSTALL_CACHE_DIR`, `npm_config_cache`)
+			 * pointing at subdirectories of it. Applied case-insensitively.
+			 */
+			env?: Record<string, string>;
 			/**
 			 * Whether the profile carries the `internetClient` capability. `true`
 			 * for an enabled network axis; `false` under `restricted`, where the
@@ -453,7 +476,61 @@ export function resolveSandboxExecution(options: ResolveSandboxOptions): Sandbox
 		const anchor = (readOnly ? readable : writable).find((entry) => entry.missingPathBehavior !== "skip");
 		if (anchor !== undefined) {
 			const granted = readOnly ? readable : writable;
-			const grantRoots = [...new Set([anchor.path, ...granted.map((entry) => entry.path)])];
+			const rawRoots = [...new Set([anchor.path, ...granted.map((entry) => entry.path)])];
+			const network = policy.network === "enabled";
+			// The shared OS temp directory and the home package caches are dropped
+			// from the grant in favour of this profile's Windows package temp
+			// directory. The policy stays platform-neutral; the grant, child
+			// environment and relay all read the redirect from the resolution.
+			const systemTemp = canonicalPathForChild(tmpdir());
+			const sameSpelling = (a: string, b: string): boolean =>
+				canonicalPathForChild(a).replace(/\\/g, "/").toLowerCase() ===
+				canonicalPathForChild(b).replace(/\\/g, "/").toLowerCase();
+			const anchorIsTemp = sameSpelling(anchor.path, systemTemp);
+			const profileTemp = appContainerProfileTempDir(anchor.path, network, readOnly);
+			const userProfile = (process.env.USERPROFILE ?? "").replace(/[\\/]+$/, "");
+			const bunHome = userProfile === "" ? null : join(userProfile, ".bun");
+			const npmHome = userProfile === "" ? null : join(userProfile, ".npm");
+			const env: Record<string, string> = {};
+			let redirected = false;
+			const grantRoots: string[] = [];
+			for (const root of rawRoots) {
+				if (root === anchor.path || readOnly || anchorIsTemp) {
+					grantRoots.push(root);
+					continue;
+				}
+				if (sameSpelling(root, systemTemp)) {
+					redirected = true;
+					continue;
+				}
+				if (bunHome !== null && sameSpelling(root, bunHome)) {
+					// ~/.bun is mostly install/cache (tens of thousands of files on a
+					// real machine). Point bun's cache at the profile temp directory and
+					// keep only the small directories a global install writes.
+					redirected = true;
+					env.BUN_INSTALL_CACHE_DIR = join(profileTemp, "bun-cache");
+					const base = root.replace(/[\\/]+$/, "");
+					for (const sub of ["bin", "install/global"]) {
+						const candidate = `${base}/${sub}`;
+						if (exists(candidate)) grantRoots.push(candidate);
+					}
+					continue;
+				}
+				if (npmHome !== null && sameSpelling(root, npmHome)) {
+					redirected = true;
+					const cache = join(profileTemp, "npm-cache");
+					env.npm_config_cache = cache;
+					env.NPM_CONFIG_CACHE = cache;
+					continue;
+				}
+				grantRoots.push(root);
+			}
+			const tempDir = redirected ? profileTemp : undefined;
+			if (tempDir !== undefined) {
+				env.TEMP = tempDir;
+				env.TMP = tempDir;
+			}
+			const sandboxEnv = Object.keys(env).length === 0 ? undefined : env;
 			return {
 				kind: "appcontainer",
 				readOnly,
@@ -464,7 +541,9 @@ export function resolveSandboxExecution(options: ResolveSandboxOptions): Sandbox
 				deniedReadRoots: present.fileSystem.entries
 					.filter((entry) => entry.access === "deny")
 					.map((entry) => entry.path),
-				network: policy.network === "enabled",
+				...(tempDir === undefined ? {} : { tempDir }),
+				...(sandboxEnv === undefined ? {} : { env: sandboxEnv }),
+				network,
 			};
 		}
 	}

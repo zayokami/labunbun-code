@@ -11,6 +11,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+	applyAppContainerEnv,
 	canonicalPathForChild,
 	confinedCommandLine,
 	confinedEnvBlock,
@@ -29,6 +30,8 @@ export interface RelayConfig {
 	args: readonly string[];
 	cwd: string;
 	rewrites: readonly ToolchainRewrite[];
+	/** Environment overrides for the confined child (TEMP/TMP and cache variables when redirected). */
+	env?: Record<string, string>;
 }
 
 // Long-form design notes: docs/dev/sandbox.md
@@ -89,6 +92,19 @@ export function decodeRelayConfig(encoded: string): RelayConfig {
 		}
 		parsedRewrites.push({ from: rewrite.from, to: rewrite.to });
 	}
+	let parsedEnv: Record<string, string> | undefined;
+	if (value.env !== undefined) {
+		if (value.env === null || typeof value.env !== "object" || Array.isArray(value.env)) {
+			throw new Error("the Windows sandbox relay configuration carries malformed environment overrides");
+		}
+		parsedEnv = {};
+		for (const [key, entry] of Object.entries(value.env as Record<string, unknown>)) {
+			if (typeof entry !== "string") {
+				throw new Error("the Windows sandbox relay configuration carries malformed environment overrides");
+			}
+			parsedEnv[key] = entry;
+		}
+	}
 	return {
 		workspace: value.workspace,
 		network: value.network,
@@ -97,6 +113,7 @@ export function decodeRelayConfig(encoded: string): RelayConfig {
 		args,
 		cwd: value.cwd,
 		rewrites: parsedRewrites,
+		...(parsedEnv === undefined ? {} : { env: parsedEnv }),
 	};
 }
 
@@ -138,7 +155,7 @@ export async function runRelay(args: readonly string[]): Promise<void> {
 	const argv = [config.command, ...config.args];
 	const child = spawnConfined(profile, isCmd ? confinedCommandLine(argv) : windowsArgvCommandLine(argv), {
 		cwd: canonicalPathForChild(config.cwd),
-		env: confinedEnvBlock(remapToolchainEnv(env, config.rewrites)),
+		env: confinedEnvBlock(remapToolchainEnv(applyAppContainerEnv(env, config.env), config.rewrites)),
 	});
 	if ("error" in child) {
 		process.stderr.write(`${child.error}\n`);

@@ -24,6 +24,18 @@ describe("the relay configuration token", () => {
 		expect(decodeRelayConfig(encoded)).toEqual(sample);
 	});
 
+	test("round-trips environment overrides and refuses a malformed map", () => {
+		const withEnv: RelayConfig = {
+			...sample,
+			env: { TEMP: "C:\\profile-temp", BUN_INSTALL_CACHE_DIR: "C:\\profile-temp\\bun-cache" },
+		};
+		expect(decodeRelayConfig(encodeRelayConfig(withEnv))).toEqual(withEnv);
+		const badValue = Buffer.from(JSON.stringify({ ...sample, env: { TEMP: 7 } }), "utf8").toString("base64url");
+		expect(() => decodeRelayConfig(badValue)).toThrow(/malformed environment overrides/);
+		const badShape = Buffer.from(JSON.stringify({ ...sample, env: ["TEMP"] }), "utf8").toString("base64url");
+		expect(() => decodeRelayConfig(badShape)).toThrow(/malformed environment overrides/);
+	});
+
 	test("refuses a malformed or incomplete token instead of guessing", () => {
 		expect(() => decodeRelayConfig("not-json")).toThrow();
 		const missing = encodeRelayConfig({ ...sample, command: "" });

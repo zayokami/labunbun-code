@@ -15,6 +15,7 @@ import { createStreamCapture, nextSpillPath } from "./output-capture.ts";
 import { killProcessTree } from "./process-tree.ts";
 import {
 	acquireWorkspaceGrant,
+	applyAppContainerEnv,
 	canonicalPathForChild,
 	confinedCommandLine,
 	confinedEnvBlock,
@@ -854,6 +855,7 @@ export class ChildProcessExecOperations implements ExecOperations {
 				resolution.readOnly,
 				!resolution.network,
 				resolution.deniedReadRoots,
+				resolution.tempDir,
 			);
 			if (grant.error !== undefined || grant.profile === undefined) {
 				throw new Error(grant.error ?? "the container profile could not be established");
@@ -870,6 +872,7 @@ export class ChildProcessExecOperations implements ExecOperations {
 				args: (options.args ?? []).map((arg) => remapToolchainText(arg, rewrites)),
 				cwd,
 				rewrites: [...rewrites],
+				...(resolution.env === undefined ? {} : { env: resolution.env }),
 			});
 			const relay = relayRuntime();
 			return {
@@ -1046,6 +1049,7 @@ export class ChildProcessExecOperations implements ExecOperations {
 				resolution.readOnly,
 				!resolution.network,
 				resolution.deniedReadRoots,
+				resolution.tempDir,
 			);
 			if (grant.error !== undefined || grant.profile === undefined) {
 				// Fail closed and legibly: no grant means the child could not
@@ -1062,7 +1066,9 @@ export class ChildProcessExecOperations implements ExecOperations {
 			// the block format `CreateProcessW` demands, all from the one value
 			// defined above — `confinedEnv` is that value with the undefined
 			// pseudo-variables removed, for the reason given where it is built.
-			const envBlock = confinedEnvBlock(remapToolchainEnv(confinedEnv, toolchainRewrites));
+			const envBlock = confinedEnvBlock(
+				remapToolchainEnv(applyAppContainerEnv(confinedEnv, resolution.env), toolchainRewrites),
+			);
 			// Declared outside the try so the `finally` can append the cleanup
 			// error to whatever result the run produced, without the run's own
 			// assignment having to know the cleanup exists.

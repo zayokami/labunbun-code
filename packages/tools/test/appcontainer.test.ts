@@ -14,7 +14,17 @@
  */
 import { describe, expect, test } from "bun:test";
 import { execSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -22,6 +32,8 @@ import {
 	acquireWorkspaceGrant,
 	appContainerAvailable,
 	appContainerProfileName,
+	appContainerProfileTempDir,
+	applyAppContainerEnv,
 	confinedCommandLine,
 	confinedEnvBlock,
 	confinedProgramName,
@@ -87,6 +99,53 @@ describe("the profile name", () => {
 		// Case and separators still fold, and a different workspace still differs.
 		expect(readOnly).toBe(appContainerProfileName("c:/ws", true, true));
 		expect(readOnly).not.toBe(appContainerProfileName("C:\\Other", true, true));
+	});
+
+	test("a link and its target resolve to one profile and one sandbox temp directory", () => {
+		const base = mkdtempSync(join(tmpdir(), "lbb-ac-name-"));
+		try {
+			const real = join(base, "real");
+			mkdirSync(real);
+			const link = join(base, "link");
+			symlinkSync(real, link, process.platform === "win32" ? "junction" : "dir");
+			expect(appContainerProfileName(link)).toBe(appContainerProfileName(real));
+			expect(appContainerProfileTempDir(link, true)).toBe(appContainerProfileTempDir(real, true));
+		} finally {
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	test("the profile temp directory is one directory per profile under the package storage", () => {
+		const offline = appContainerProfileTempDir("C:\\Ws");
+		const net = appContainerProfileTempDir("C:\\Ws", true);
+		const readOnly = appContainerProfileTempDir("C:\\Ws", true, true);
+		expect(offline).toContain(join("Packages", appContainerProfileName("C:\\Ws"), "AC", "Temp"));
+		expect(offline).not.toBe(net);
+		expect(net).not.toBe(readOnly);
+		expect(offline).toBe(appContainerProfileTempDir("c:/ws"));
+	});
+
+	test("applyAppContainerEnv rewrites TEMP, TMP, an existing TMPDIR and cache variables whatever the casing", () => {
+		const dir = "C:\\profile-temp\\p";
+		const overrides = { TEMP: dir, TMP: dir };
+		const minimal: Record<string, string | undefined> = { Temp: "C:\\old", PATH: "C:\\bin" };
+		expect(applyAppContainerEnv(minimal, overrides)).toEqual({
+			Temp: dir,
+			PATH: "C:\\bin",
+			TMP: dir,
+		});
+		expect(applyAppContainerEnv({ TEMP: "a", TMP: "b", TMPDIR: "c", FOO: "d" }, overrides)).toEqual({
+			TEMP: dir,
+			TMP: dir,
+			TMPDIR: dir,
+			FOO: "d",
+		});
+		// Cache variables are matched case-insensitively and keep the existing spelling.
+		expect(applyAppContainerEnv({ bun_install_cache_dir: "old" }, { BUN_INSTALL_CACHE_DIR: "new" })).toEqual({
+			bun_install_cache_dir: "new",
+		});
+		const unchanged = { TEMP: "a" };
+		expect(applyAppContainerEnv(unchanged, undefined)).toBe(unchanged);
 	});
 });
 

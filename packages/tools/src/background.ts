@@ -17,6 +17,7 @@ import {
 import { killProcessTree } from "./process-tree.ts";
 import {
 	acquireWorkspaceGrant,
+	applyAppContainerEnv,
 	type ConfinedProcess,
 	canonicalPathForChild,
 	confinedCommandLine,
@@ -867,6 +868,7 @@ export class BackgroundShellManager {
 				resolution.readOnly,
 				!resolution.network,
 				resolution.deniedReadRoots,
+				resolution.tempDir,
 			);
 			if (grant.error !== undefined || grant.profile === undefined) {
 				// Fail closed and legibly, as the foreground path does: no grant
@@ -893,7 +895,7 @@ export class BackgroundShellManager {
 					: [shellProgram, ...args(confinedCommand)];
 			const spawned = spawnConfined(grant.profile, confinedCommandLine(confinedArgv), {
 				cwd: canonicalPathForChild(cwd),
-				env: confinedEnvBlock(remapToolchainEnv(confinedEnv, toolchainRewrites)),
+				env: confinedEnvBlock(remapToolchainEnv(applyAppContainerEnv(confinedEnv, resolution.env), toolchainRewrites)),
 			});
 			if ("error" in spawned) {
 				// The grant was acquired for this spawn, and there is no shell

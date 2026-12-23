@@ -8,6 +8,8 @@ import { dlopen, FFIType, type Pointer, ptr, toArrayBuffer } from "bun:ffi";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { killProcessTreeSync } from "../process-tree.ts";
 import { prepareMsysForSpawn } from "./msys-runtime.ts";
@@ -594,9 +596,10 @@ function buildSecurityCapabilities(
  * neither can be mistaken for the other.
  */
 export function appContainerProfileName(workspace: string, network = false, readOnly = false): string {
-	// Backslash and forward slash are the same separator on Windows; two
-	// spellings of one directory must not get two profiles.
-	const normalized = workspace.toLowerCase().replace(/\\/g, "/");
+	// One canonical spelling, so an 8.3 short name, a junction, a different case,
+	// and the long path all derive the same profile, SID, grant and sandbox temp
+	// directory instead of fighting over one workspace with several identities.
+	const normalized = canonicalPathForChild(workspace).toLowerCase().replace(/\\/g, "/");
 	const digest = createHash("sha256").update(normalized).digest("hex").slice(0, 16);
 	const mode = readOnly ? (network ? "net-ro" : "ro") : network ? "net" : "";
 	// The capability generation (`c1`) rides in the name: capabilities are baked
@@ -604,6 +607,52 @@ export function appContainerProfileName(workspace: string, network = false, read
 	// list, so a profile made before the sandbox capability existed is a
 	// different identity rather than a broken spawn.
 	return mode === "" ? `labunbun-c1-${digest}` : `labunbun-${mode}-c1-${digest}`;
+}
+
+/**
+ * The dedicated temp directory Windows gives one AppContainer profile:
+ * `%LOCALAPPDATA%\Packages\<profile name>\AC\Temp`. The container owns and can
+ * write its own package storage; this is also the TEMP/TMP Windows substitutes
+ * into an AppContainer child's environment. The policy's shared OS temp root
+ * is dropped from the grant and pointed here instead, because granting the
+ * whole `%TEMP%` tree recursively cost 29–30 s per acquire and release on a
+ * large temp directory and let the container read every other process's temp
+ * files.
+ */
+export function appContainerProfileTempDir(workspace: string, network = false, readOnly = false): string {
+	const local = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+	return join(local, "Packages", appContainerProfileName(workspace, network, readOnly), "AC", "Temp");
+}
+
+/**
+ * Apply the container environment overrides the resolver produced (TEMP/TMP
+ * pointing at the profile temp directory, cache directory variables such as
+ * `BUN_INSTALL_CACHE_DIR` and `npm_config_cache`). Windows environment names
+ * are case-insensitive, so an existing spelling (`Temp`, `Path`) is updated in
+ * place and a missing variable is added under the override's own spelling.
+ * When TEMP is overridden, an existing TMPDIR is rewritten to match but not
+ * invented, so msys tools keep using TEMP/TMP as they did before.
+ */
+export function applyAppContainerEnv<T extends Record<string, string | undefined>>(
+	env: T,
+	overrides: Readonly<Record<string, string>> | undefined,
+): T {
+	if (overrides === undefined) return env;
+	const byUpper = new Map<string, string>();
+	for (const [key, value] of Object.entries(overrides)) byUpper.set(key.toUpperCase(), value);
+	const before = new Set(Object.keys(env).map((key) => key.toUpperCase()));
+	const out: Record<string, string | undefined> = { ...env };
+	const tempValue = byUpper.get("TEMP");
+	for (const key of Object.keys(out)) {
+		const upper = key.toUpperCase();
+		const value = byUpper.get(upper);
+		if (value !== undefined) out[key] = value;
+		else if (upper === "TMPDIR" && tempValue !== undefined) out[key] = tempValue;
+	}
+	for (const [key, value] of Object.entries(overrides)) {
+		if (!before.has(key.toUpperCase())) out[key] = value;
+	}
+	return out as T;
 }
 
 // Long-form design notes: docs/dev/sandbox.md
@@ -1266,11 +1315,19 @@ export function denyReadDirForGrant(dir: string, sid: Uint8Array, grantRoots: re
 	return narrowDirForGrant(dir, sid, grantRoots, "deny-read");
 }
 
+/**
+ * `pin-read` is the acquire-time form of `read-only`: the directory is pinned
+ * before the grant propagates, so inheritance never carries the full-mask ACE
+ * into it and the tree walk from the workspace root skips the protected
+ * subtree. It adds a read-only+execute ACE for the container when none is
+ * there yet (the normal pre-grant state) instead of expecting the grant to
+ * have reached it.
+ */
 function narrowDirForGrant(
 	dir: string,
 	sid: Uint8Array,
 	grantRoots: readonly string[],
-	mode: "read-only" | "deny-read",
+	mode: "read-only" | "deny-read" | "pin-read",
 ): ProtectOutcome {
 	const canonical = canonicalPathForChild(dir);
 	const inside = grantRoots.map(canonicalPathForChild).some((root) => isWithinRoot(canonical, root));
@@ -1284,7 +1341,24 @@ function narrowDirForGrant(
 	const alreadyProtected = stored.protected;
 	let changed = false;
 	let next: Uint8Array[];
-	if (mode === "read-only") {
+	if (mode === "deny-read") {
+		next = original.filter((ace) => {
+			if (ace.length < 16) return true;
+			const view = new DataView(ace.buffer, ace.byteOffset, ace.length);
+			if (view.getUint8(0) !== 0) return true;
+			if (aceSidString(ace) !== sidString) return true;
+			changed = true;
+			return false;
+		});
+		if (!changed) {
+			// Already carries no ACE for the container SID: the path is
+			// unreadable to it already, so there is nothing to narrow.
+			return {};
+		}
+		if (next.length === 0) {
+			return { error: `${canonical} carries no ACE besides the container SID's; removing it would deny the host too` };
+		}
+	} else {
 		// Only the mask moves, and only on ACCESS_ALLOWED ACEs naming this SID:
 		// the type, the inheritance flags and the length stay byte-identical, so
 		// the write-back at release reverses a mask change rather than rebuilding
@@ -1302,36 +1376,28 @@ function narrowDirForGrant(
 			return copy;
 		});
 		if (!changed) {
-			// A `.git` (or the empty placeholder for an absent one) that is
-			// already protected carries no copy of this grant's ACE because
-			// inheritance is pinned off — another profile for a differently
-			// spelled path of the same workspace, or a placeholder left by an
-			// idle grant. The protection the host chose is respected: a
-			// read-only allow ACE for this SID is added instead of widening
-			// anything else, and the original list and protection state go back
-			// on release. An unprotected object with no ACE for this SID means
-			// the grant never reached it, which stays an error.
-			if (!alreadyProtected) {
-				return { error: `${canonical} carries no allow ACE for the container SID; the grant did not reach it` };
+			if (mode === "pin-read") {
+				// Acquire-time pin before the grant: no copy of this SID's ACE
+				// exists yet because inheritance never reached the protected
+				// subtree. Add the read-only+execute ACE (inheritable, so the
+				// reconciling write below gives it to existing descendants) and
+				// pin the DACL so the workspace grant's propagation skips it.
+				next = [...original, allowAce(sid, FILE_READ_EXECUTE)];
+			} else {
+				// A `.git` (or the empty placeholder for an absent one) that is
+				// already protected carries no copy of this grant's ACE because
+				// inheritance is pinned off — another profile for a differently
+				// spelled path of the same workspace, or a placeholder left by an
+				// idle grant. The protection the host chose is respected: a
+				// read-only allow ACE for this SID is added instead of widening
+				// anything else, and the original list and protection state go back
+				// on release. An unprotected object with no ACE for this SID means
+				// the grant never reached it, which stays an error.
+				if (!alreadyProtected) {
+					return { error: `${canonical} carries no allow ACE for the container SID; the grant did not reach it` };
+				}
+				next = [...original, allowAce(sid, FILE_READ_EXECUTE)];
 			}
-			next = [...original, allowAce(sid, FILE_READ_EXECUTE)];
-		}
-	} else {
-		next = original.filter((ace) => {
-			if (ace.length < 16) return true;
-			const view = new DataView(ace.buffer, ace.byteOffset, ace.length);
-			if (view.getUint8(0) !== 0) return true;
-			if (aceSidString(ace) !== sidString) return true;
-			changed = true;
-			return false;
-		});
-		if (!changed) {
-			// Already carries no ACE for the container SID: the path is
-			// unreadable to it already, so there is nothing to narrow.
-			return {};
-		}
-		if (next.length === 0) {
-			return { error: `${canonical} carries no ACE besides the container SID's; removing it would deny the host too` };
 		}
 	}
 	const pinError = writeDaclProtection(canonical, buildDacl(next), true);
@@ -2349,9 +2415,17 @@ export function acquireWorkspaceGrant(
 	readOnly = false,
 	loopbackExempt = false,
 	deniedReadRoots: readonly string[] = [],
+	sandboxTempDir?: string,
 ): GrantOutcome {
 	const profile = ensureAppContainerProfile(workspace, network, readOnly);
 	if ("error" in profile) return { error: profile.error };
+	if (sandboxTempDir !== undefined && !existsSync(sandboxTempDir)) {
+		try {
+			mkdirSync(sandboxTempDir, { recursive: true });
+		} catch {
+			return { profile, error: `could not create the sandbox temp directory ${sandboxTempDir}` };
+		}
+	}
 	if (loopbackExempt) {
 		const exemptionError = ensureAppContainerLoopbackExemption(profile.sid);
 		if (exemptionError !== null) return { profile, error: exemptionError };
@@ -2408,6 +2482,7 @@ export function acquireWorkspaceGrant(
 					readOnly,
 					loopbackExempt,
 					deniedReadRoots,
+					sandboxTempDir,
 				);
 			}
 			return {
@@ -2584,6 +2659,29 @@ export function acquireWorkspaceGrant(
 		if (prior === null) continue;
 		protectAsFound.push({ path, aces: acesOf(prior.dacl), ...(prior.protected ? { protected: true } : {}) });
 	}
+	// Pin the protected directories BEFORE the grant is written. Each gets a
+	// read-only+execute ACE for the container and a protected DACL, then a
+	// reconciling write gives that ACE to the existing descendants. The later
+	// workspace grant's propagation stops at the protected directory, so the
+	// full-mask ACE never lands on `.git`'s tree and the workspace walk skips
+	// it — the biggest single saving on a repository with many objects.
+	// Nothing is writable under a read-only grant, so there is nothing to
+	// pin: the mask already refuses every write the protection would. A
+	// protected path handed in anyway is dropped, not refused — it names a
+	// write this grant never grants.
+	if (!readOnly) {
+		for (const dir of [...new Set(protectedRoots.map(canonicalPathForChild))]) {
+			// An absent `<root>\.git` gets an empty placeholder pinned like a
+			// real one, so a command cannot create a writable `.git` (with a
+			// hook in it) while the grant is open. Release removes it again
+			// when still empty; git treats an empty `.git` directory as no
+			// repository and keeps searching upward, so tools are unaffected.
+			if (!ensureProtectedPlaceholder(dir, writeRoots, createdPlaceholders)) continue;
+			const outcome = narrowDirForGrant(dir, sid, writeRoots, "pin-read");
+			if (outcome.error !== undefined) return fail(outcome.error);
+			if (outcome.restore !== undefined) protectRestores.push(outcome.restore);
+		}
+	}
 	for (const { root, mask } of plan) {
 		// Storage-faithful for the same reason as the protected list above:
 		// the rollback replays this through the raw writer.
@@ -2600,27 +2698,6 @@ export function acquireWorkspaceGrant(
 		// can stage a copy the user owns (see toolchain-stage.ts).
 		if (grantError !== null) return fail(grantError, grantError.endsWith("failed (5)") ? root : undefined);
 		touched.push({ root, aces });
-	}
-	// The protected directories, narrowed now that the grant is on disk: each
-	// one has just received the SID's ACE by inheritance, and that copy is
-	// what narrows in place. Part of the same all-or-nothing rule — a failure
-	// here rolls the whole grant back through `fail`.
-	// Nothing is writable under a read-only grant, so there is nothing to
-	// narrow: the mask already refuses every write the protection would. A
-	// protected path handed in anyway is dropped, not refused — it names a
-	// write this grant never grants.
-	if (!readOnly) {
-		for (const dir of [...new Set(protectedRoots.map(canonicalPathForChild))]) {
-			// An absent `<root>\.git` gets an empty placeholder pinned like a
-			// real one, so a command cannot create a writable `.git` (with a
-			// hook in it) while the grant is open. Release removes it again
-			// when still empty; git treats an empty `.git` directory as no
-			// repository and keeps searching upward, so tools are unaffected.
-			if (!ensureProtectedPlaceholder(dir, writeRoots, createdPlaceholders)) continue;
-			const outcome = protectDirForGrant(dir, sid, writeRoots);
-			if (outcome.error !== undefined) return fail(outcome.error);
-			if (outcome.restore !== undefined) protectRestores.push(outcome.restore);
-		}
 	}
 	// Read-denied paths inside the grant lose the container SID's ACE entirely:
 	// the grant has just propagated it there, and the allow-side subtraction is
