@@ -28,6 +28,7 @@ export function createFileCompleter(cwd: string, opts: { ttlMs?: number; max?: n
 		if (cache && Date.now() - cache.at < ttlMs) return cache.files;
 		if (!inflight) {
 			const requestedAt = generation;
+			// The walker stats matches in bounded parallel batches for this mtime sort.
 			const walk = walkProjectFiles(cwd, fsOps, {}).then(
 				(files) => {
 					// The walker returns absolute paths; relative forward-slash ones read

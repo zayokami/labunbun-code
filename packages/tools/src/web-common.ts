@@ -131,5 +131,5 @@ export async function readCapped(
 		options.signal?.removeEventListener("abort", onAbort);
 		reader.releaseLock?.();
 	}
-	return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+	return Buffer.concat(chunks).toString("utf8");
 }

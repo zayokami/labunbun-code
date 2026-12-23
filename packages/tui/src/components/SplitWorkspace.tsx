@@ -244,11 +244,14 @@ export function wrapText(text: string, width: number, firstLead = "", restLead =
 		while (rest.length > 0) {
 			const lead = first ? firstLead : restLead;
 			const available = Math.max(1, width - displayWidth(lead));
-			if (displayWidth(rest) <= available) {
+			// breakPoint returns rest.length when the whole remainder fits; checking
+			// that directly avoids re-measuring the full remainder (quadratic on a
+			// very long unwrapped line).
+			const cut = breakPoint(rest, available);
+			if (cut >= rest.length) {
 				lines.push(lead + rest);
 				break;
 			}
-			const cut = breakPoint(rest, available);
 			lines.push((lead + rest.slice(0, cut)).trimEnd());
 			rest = rest.slice(cut).trimStart();
 			first = false;

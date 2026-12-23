@@ -8,19 +8,29 @@ import { formatCutMarker } from "@labunbun/agent";
 /** Holds the last `maxChars` of a stream without rejoining it on every chunk. */
 export function createTailBuffer(maxChars: number): { push(chunk: string): void; read(): string } {
 	const chunks: string[] = [];
+	let start = 0;
 	let size = 0;
 	return {
 		push(chunk: string): void {
 			if (!chunk) return;
 			chunks.push(chunk);
 			size += chunk.length;
-			while (chunks.length > 1 && size - chunks[0].length >= maxChars) {
-				size -= chunks[0].length;
-				chunks.shift();
+			while (chunks.length - start > 1) {
+				const first = chunks[start] ?? "";
+				if (size - first.length < maxChars) break;
+				size -= first.length;
+				chunks[start] = "";
+				start++;
+			}
+			// Compact the consumed prefix occasionally so a stream of tiny chunks
+			// does not grow the backing array without bound.
+			if (start > 1024 && start * 2 > chunks.length) {
+				chunks.splice(0, start);
+				start = 0;
 			}
 		},
 		read(): string {
-			const joined = chunks.join("");
+			const joined = start === 0 ? chunks.join("") : chunks.slice(start).join("");
 			return joined.length > maxChars ? joined.slice(-maxChars) : joined;
 		},
 	};

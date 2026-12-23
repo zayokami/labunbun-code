@@ -936,6 +936,17 @@ export function VirtualMessageList({
  * response. The parser tolerates half-arrived marks and unterminated fences,
  * which is what makes this safe to run on every delta.
  */
+const STREAM_PREVIEW_MAX_CHARS = 32_000;
+
+/** Only the newest part of a long streaming answer can be visible; bound the per-delta parse. */
+function streamPreviewTail(text: string): string {
+	if (text.length <= STREAM_PREVIEW_MAX_CHARS) return text;
+	let start = text.length - STREAM_PREVIEW_MAX_CHARS;
+	const newline = text.indexOf("\n", start);
+	if (newline !== -1 && newline < text.length - 1) start = newline + 1;
+	return text.slice(start);
+}
+
 export function StreamingPreview({ text }: { text: string; thinking?: string }) {
 	const theme = useTheme();
 	const { columns, rows } = useWindowSize();
@@ -943,7 +954,7 @@ export function StreamingPreview({ text }: { text: string; thinking?: string }) 
 		theme: Theme;
 		entries: Map<string, { signature: string; node: ReactNode }>;
 	}>({ theme, entries: new Map() });
-	const sanitized = useMemo(() => (text ? stripAnsi(text) : ""), [text]);
+	const sanitized = useMemo(() => (text ? stripAnsi(streamPreviewTail(text)) : ""), [text]);
 	const blocks = useMemo(() => (sanitized ? parseBlocks(sanitized) : []), [sanitized]);
 	// Only the newest blocks that fit the live area are drawn: the full answer
 	// still lives in the transcript entry at turn end, but laying out every

@@ -130,6 +130,30 @@ describe("Read tool", () => {
 		expect(state.getState(resolveCanonical(file, dir))?.partialView).toBe(true);
 	});
 
+	test("a large file streams with the same paging, line caps and total count", async () => {
+		const dir = tempDir();
+		const file = join(dir, "large.txt");
+		const lines = Array.from({ length: 5000 }, (_, i) =>
+			i === 4999 ? "z".repeat(5000) : `line ${i + 1} ${"x".repeat(120)}`,
+		);
+		writeFileSync(file, `${lines.join("\n")}\n`);
+		const tool = createReadTool(dir, defaultOperations());
+
+		const first = (await call(tool, { file_path: file })).content[0].text as string;
+		expect(first).toContain("     1\tline 1 ");
+		expect(first).toContain("  2000\tline 2000 ");
+		expect(first).toContain("[Showing lines 1-2000 of 5000. Use offset=2001 for the next page.]");
+
+		const last = (await call(tool, { file_path: file, offset: 5000, limit: 1 })).content[0].text as string;
+		expect(last).toContain("  5000\t");
+		expect(last).toContain("…");
+		expect(last).not.toContain("z".repeat(2001));
+
+		const beyond = await call(tool, { file_path: file, offset: 5001 });
+		expect(beyond.isError).toBe(true);
+		expect((beyond.content[0] as any).text).toContain("5000 lines total");
+	});
+
 	test("missing file is an error result", async () => {
 		const tool = createReadTool(tempDir(), defaultOperations());
 		const result = await call(tool, { file_path: join(tmpdir(), "definitely-missing-xyz.txt") });

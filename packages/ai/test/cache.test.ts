@@ -123,6 +123,23 @@ describe("cacheCapability", () => {
 		}
 	});
 
+	test("Gemini implicit caching uses its documented per-model floors and no routing key", () => {
+		const google4 = cacheCapability(model({ id: "gemini-4-carbon", provider: "google", api: "openai-completions" }));
+		expect(google4.mode).toBe("automatic");
+		expect(google4.minPrefixTokens).toBe(4096);
+		expect(google4.promptCacheKey).toBe(false);
+		expect(
+			cacheCapability(model({ id: "gemini-helium", provider: "google", api: "openai-completions" })).minPrefixTokens,
+		).toBe(4096);
+		expect(
+			cacheCapability(model({ id: "gemini-3.1-pro-preview", provider: "gemini", api: "gemini-code-assist" }))
+				.minPrefixTokens,
+		).toBe(4096);
+		expect(
+			cacheCapability(model({ id: "gemini-2.5-pro", provider: "gemini", api: "gemini-code-assist" })).minPrefixTokens,
+		).toBe(2048);
+	});
+
 	test("an unmeasured provider falls back to the conservative row", () => {
 		const cap = cacheCapability(model({ provider: "someone-elses-gateway", api: "openai-completions" }));
 		expect(cap.mode).toBe("automatic");

@@ -1,7 +1,7 @@
 // Long-form design notes: docs/dev/ai-layer.md
 /** Watching a prefix across requests, so a rewind cannot happen quietly. */
 
-import { CACHE_TTL_MS, type CacheNotice, hash64, prefixIdentity } from "./cache.ts";
+import { CACHE_TTL_MS, type CacheNotice, hash64, prefixIdentity, toolsPrefixText } from "./cache.ts";
 import type { AgentMessage, Context, Model, StreamFn, StreamOptions } from "./types.ts";
 
 /**
@@ -138,7 +138,7 @@ function fingerprintOf(message: AgentMessage): string {
 /** The request as comparable units: tools, system prompt, then one per message. */
 export function contextFingerprints(context: Context): string[] {
 	const units: string[] = [];
-	units.push(hash64(`tools\x00${context.tools?.length ? JSON.stringify(context.tools) : ""}`));
+	units.push(hash64(`tools\x00${toolsPrefixText(context.tools)}`));
 	units.push(hash64(`system\x00${context.systemPrompt}`));
 	for (const message of context.messages) units.push(fingerprintOf(message));
 	return units;

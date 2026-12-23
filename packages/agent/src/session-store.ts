@@ -7,13 +7,13 @@ import {
 	mkdirSync,
 	openSync,
 	readdirSync,
-	readFileSync,
 	readSync,
 	renameSync,
 	statSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import type { AgentMessage } from "@labunbun/ai";
 
 export type SessionEntry =
@@ -345,8 +345,52 @@ export class SessionStore {
 		const store = new SessionStore(path);
 		if (!existsSync(path)) return store;
 		try {
-			let text = options.maxBytes === undefined ? readFileSync(path, "utf8") : readHead(path, options.maxBytes);
-			if (options.maxBytes !== undefined) {
+			if (options.maxBytes === undefined) {
+				// Stream lines from the file instead of loading it as one string and
+				// splitting it into a second array of every line: a long session with
+				// large tool results is the file this store is asked to open most.
+				const descriptor = openSync(path, "r");
+				try {
+					const decoder = new StringDecoder("utf8");
+					const buffer = Buffer.allocUnsafe(256 * 1024);
+					let carry = "";
+					let size = 0;
+					let lastWasNewline = false;
+					const acceptLine = (line: string): void => {
+						if (!line.trim()) return;
+						const entry = parseSessionLine(line);
+						if (!entry) {
+							store.#skippedLines++;
+							return;
+						}
+						store.entries.push(entry);
+					};
+					for (;;) {
+						const read = readSync(descriptor, buffer, 0, buffer.length, null);
+						if (read <= 0) break;
+						size += read;
+						lastWasNewline = buffer[read - 1] === 0x0a;
+						const previousLength = carry.length;
+						carry += decoder.write(buffer.subarray(0, read));
+						let start = 0;
+						// New newlines can only be in the appended part; starting there keeps
+						// a long single-line entry linear instead of rescanning the carry.
+						let newline = carry.indexOf("\n", previousLength);
+						while (newline !== -1) {
+							acceptLine(carry.slice(start, newline));
+							start = newline + 1;
+							newline = carry.indexOf("\n", start);
+						}
+						if (start > 0) carry = carry.slice(start);
+					}
+					carry += decoder.end();
+					if (carry !== "") acceptLine(carry);
+					store.#unterminatedTail = size > 0 && !lastWasNewline;
+				} finally {
+					closeSync(descriptor);
+				}
+			} else {
+				let text = readHead(path, options.maxBytes);
 				// The size, not the read: a file that is exactly the cap was read whole.
 				store.#truncated = statSync(path).size > options.maxBytes;
 				if (store.#truncated) {
@@ -356,18 +400,18 @@ export class SessionStore {
 					const lastBreak = text.lastIndexOf("\n");
 					text = lastBreak === -1 ? "" : text.slice(0, lastBreak);
 				}
-			}
-			// A capped read was cut by the caller, not by a crash; only a whole read
-			// can say how the file itself ends.
-			store.#unterminatedTail = !store.#truncated && text.length > 0 && !text.endsWith("\n");
-			for (const line of text.split("\n")) {
-				if (!line.trim()) continue;
-				const entry = parseSessionLine(line);
-				if (!entry) {
-					store.#skippedLines++;
-					continue;
+				// A capped read was cut by the caller, not by a crash; only a whole read
+				// can say how the file itself ends.
+				store.#unterminatedTail = !store.#truncated && text.length > 0 && !text.endsWith("\n");
+				for (const line of text.split("\n")) {
+					if (!line.trim()) continue;
+					const entry = parseSessionLine(line);
+					if (!entry) {
+						store.#skippedLines++;
+						continue;
+					}
+					store.entries.push(entry);
 				}
-				store.entries.push(entry);
 			}
 		} catch (error) {
 			// A path that disappeared between the existence check and the read is

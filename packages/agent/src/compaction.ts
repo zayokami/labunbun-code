@@ -362,8 +362,20 @@ const CHARS_PER_TOKEN_JSON = 3;
  * with a large toolset can be over its window while `messages` still looks
  * small. Compacting on the transcript alone is compacting the wrong number.
  */
+const toolSchemaCharsCache = new WeakMap<readonly unknown[], number>();
+
+/** Tool schemas are stable between setTools calls; stringify them once per table. */
+function toolSchemaChars(tools: Context["tools"]): number {
+	if (!tools?.length) return 0;
+	const cached = toolSchemaCharsCache.get(tools);
+	if (cached !== undefined) return cached;
+	const chars = JSON.stringify(tools).length;
+	toolSchemaCharsCache.set(tools, chars);
+	return chars;
+}
+
 export function estimateContextUsage(context: Context): number {
-	const schemaChars = context.tools?.length ? JSON.stringify(context.tools).length : 0;
+	const schemaChars = toolSchemaChars(context.tools);
 	return (
 		estimateContextTokens(context.messages) +
 		Math.ceil(context.systemPrompt.length / CHARS_PER_TOKEN) +

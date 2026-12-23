@@ -218,57 +218,79 @@ export function createGrepTool(cwd: string, ops: Operations): AnyTool {
 			let skippedBinaryFiles = 0;
 			let safetyCapped = false;
 			const deadline = Date.now() + REGEX_TIMEOUT_MS;
-			outer: for (const file of files) {
-				try {
-					const stat = await ops.stat(file);
-					if (stat.size > 1_000_000) {
+			// Read small batches of files concurrently (bounded memory: at most eight
+			// files under the 1 MB cap), then scan them in deterministic order.
+			type LoadedFile =
+				| { kind: "text"; file: string; text: string }
+				| { kind: "large" }
+				| { kind: "unreadable" }
+				| { kind: "binary" };
+			const READ_BATCH = 8;
+			outer: for (let base = 0; base < files.length; base += READ_BATCH) {
+				const batch = files.slice(base, base + READ_BATCH);
+				const loaded = await Promise.all(
+					batch.map(async (file): Promise<LoadedFile> => {
+						try {
+							const stat = await ops.stat(file);
+							if (stat.size > 1_000_000) return { kind: "large" };
+						} catch {
+							return { kind: "unreadable" };
+						}
+						try {
+							const text = await ops.readTextFile(file);
+							return text.includes("\0") ? { kind: "binary" } : { kind: "text", file, text };
+						} catch {
+							return { kind: "unreadable" };
+						}
+					}),
+				);
+				for (const item of loaded) {
+					if (item.kind === "large") {
 						skippedLargeFiles++;
 						continue;
 					}
-				} catch {
-					// Listed by the walk, gone or unreadable by the time it was opened.
-					// The result cannot claim the tree was searched; the count says so.
-					skippedFiles++;
-					continue;
-				}
-				let text: string;
-				try {
-					text = await ops.readTextFile(file);
-				} catch {
-					skippedFiles++;
-					continue; // unreadable
-				}
-				if (text.includes("\0")) {
-					skippedBinaryFiles++;
-					continue;
-				}
-				const shownPath = displayPath(root, file);
-				const fileLines = text.split("\n");
-				for (let i = 0; i < fileLines.length; i++) {
-					if (Date.now() > deadline) {
-						return {
-							content: [
-								{
-									type: "text",
-									text: `Search aborted: pattern took too long to match (possible catastrophic backtracking).`,
-								},
-							],
-							isError: true,
-						};
+					if (item.kind === "binary") {
+						skippedBinaryFiles++;
+						continue;
 					}
-					// The `\r` of a CRLF line is not part of the line: left in, a
-					// `$`-anchored pattern misses and every quoted line ends in an
-					// invisible control character. The line's *indentation*, by
-					// contrast, is part of what the file says — the old code
-					// `.trim()`ed it away, and a model copying a result back out
-					// got a string the file does not contain.
-					const line = fileLines[i].replace(/\r$/, "");
-					if (!regex.test(line)) continue;
-					if (matches.length >= SAFETY_MATCH_CAP) {
-						safetyCapped = true;
-						break outer;
+					if (item.kind === "unreadable") {
+						// Listed by the walk, gone or unreadable by the time it was opened.
+						// The result cannot claim the tree was searched; the count says so.
+						skippedFiles++;
+						continue;
 					}
-					matches.push({ path: shownPath, lineNumber: i + 1, text: line });
+					const file = item.file;
+					const shownPath = displayPath(root, file);
+					const fileLines = item.text.split("\n");
+					for (let i = 0; i < fileLines.length; i++) {
+						// Checking the clock every 64 lines keeps the bound without a
+						// Date.now call on every line of a large search.
+						if ((i & 63) === 0 && Date.now() > deadline) {
+							return {
+								content: [
+									{
+										type: "text",
+										text: `Search aborted: pattern took too long to match (possible catastrophic backtracking).`,
+									},
+								],
+								isError: true,
+							};
+						}
+						// The `\r` of a CRLF line is not part of the line: left in, a
+						// `$`-anchored pattern misses and every quoted line ends in an
+						// invisible control character. The line's *indentation*, by
+						// contrast, is part of what the file says — the old code
+						// `.trim()`ed it away, and a model copying a result back out
+						// got a string the file does not contain.
+						const rawLine = fileLines[i] ?? "";
+						const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+						if (!regex.test(line)) continue;
+						if (matches.length >= SAFETY_MATCH_CAP) {
+							safetyCapped = true;
+							break outer;
+						}
+						matches.push({ path: shownPath, lineNumber: i + 1, text: line });
+					}
 				}
 			}
 

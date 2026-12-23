@@ -166,17 +166,11 @@ export async function walkProjectFiles(
 				await walk(full, depth + 1, here);
 			} else {
 				if (ignored) continue;
-				if (!glob || (await glob.match(relative(root, full).split("\\").join("/")))) {
-					if (!sortByMtime) {
-						matches.push({ path: full, mtimeMs: 0 });
-						continue;
-					}
-					try {
-						const s = await ops.stat(full);
-						matches.push({ path: full, mtimeMs: s.mtimeMs });
-					} catch {
-						matches.push({ path: full, mtimeMs: 0 });
-					}
+				if (!glob || glob.match(relative(root, full).split("\\").join("/"))) {
+					// Mtimes are filled in one bounded-parallel pass after the walk:
+					// awaiting one stat per matched file made a large Glob pay a full
+					// round trip per file, sequentially.
+					matches.push({ path: full, mtimeMs: 0 });
 				}
 			}
 		}
@@ -190,7 +184,25 @@ export async function walkProjectFiles(
 			opts.onTruncated?.(maxFiles);
 		}
 	}
-	if (sortByMtime) matches.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	if (sortByMtime && matches.length > 0) {
+		let cursor = 0;
+		const workers = Math.min(32, matches.length);
+		const statWorker = async (): Promise<void> => {
+			for (;;) {
+				const index = cursor++;
+				if (index >= matches.length) return;
+				const match = matches[index];
+				if (!match) continue;
+				try {
+					match.mtimeMs = (await ops.stat(match.path)).mtimeMs;
+				} catch {
+					// Keep 0: the file vanished or could not be stat'ed mid-walk.
+				}
+			}
+		};
+		await Promise.all(Array.from({ length: workers }, () => statWorker()));
+		matches.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	}
 	return matches.map((m) => m.path.split("\\").join("/"));
 }
 

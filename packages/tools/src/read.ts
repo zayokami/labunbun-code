@@ -65,75 +65,104 @@ export function createReadTool(
 					isError: true,
 				};
 			}
-			// The rejection is the failure, and it is kept rather than folded into a
-			// boolean: the errno on it is the difference between a wrong path, a
-			// directory, and a permission problem — three different next moves the
-			// old single message ("does not exist or cannot be read") named as one.
-			// `typeof` rather than `instanceof Error` because a rejection value is
-			// whatever the executor treats as one, and this branch has to hold for a
-			// string rejection too.
-			const text = await ops.readTextFile(path).catch((error: unknown) => error);
-			if (typeof text !== "string") {
+			const start = (input.offset ?? 1) - 1;
+			const requestedLimit = input.limit ?? MAX_LINES;
+			const endIndex = start + requestedLimit;
+			let shownLines: string[];
+			let totalLines: number;
+			let lineTruncated: boolean;
+			let fullText: string | undefined;
+			let statInfo: { mtimeMs: number; size: number } | undefined;
+			try {
+				try {
+					statInfo = await ops.stat(path);
+				} catch {}
+				const size = statInfo?.size;
+				if (ops.readTextChunks !== undefined && size !== undefined && size > STREAM_READ_THRESHOLD) {
+					const streamed = await readStreamedLines(ops.readTextChunks.bind(ops), path, start, endIndex);
+					shownLines = streamed.lines;
+					totalLines = streamed.totalLines;
+					lineTruncated = streamed.lineTruncated;
+					fullText = streamed.fullText;
+				} else {
+					const text = await ops.readTextFile(path).catch((error: unknown) => error);
+					if (typeof text !== "string") {
+						return {
+							content: [{ type: "text", text: describeReadFailure(path, text) }],
+							isError: true,
+						};
+					}
+					fullText = text;
+					// A trailing newline terminates the last line; it does not start an
+					// empty one. Counting the empty string `split` leaves behind would show
+					// a phantom numbered line on almost every file, and — at exactly the
+					// 2000-line window — report the file as longer than it is, record the
+					// read as a partial view, and leave Write refusing a full read that was
+					// in fact full. An empty file still renders as one empty line.
+					const allLines = text.split("\n");
+					if (allLines.length > 1 && allLines.at(-1) === "") allLines.pop();
+					totalLines = allLines.length;
+					const end = Math.min(endIndex, totalLines);
+					const rawSlice = allLines.slice(start, end);
+					shownLines = rawSlice.map((line) =>
+						line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}…` : line,
+					);
+					lineTruncated = shownLines.some((shown, i) => shown !== rawSlice[i]);
+				}
+			} catch (error) {
 				return {
-					content: [{ type: "text", text: describeReadFailure(path, text) }],
+					content: [{ type: "text", text: describeReadFailure(path, error) }],
 					isError: true,
 				};
 			}
-
-			// A trailing newline terminates the last line; it does not start an
-			// empty one. Counting the empty string `split` leaves behind would show
-			// a phantom numbered line on almost every file, and — at exactly the
-			// 2000-line window — report the file as longer than it is, record the
-			// read as a partial view, and leave Write refusing a full read that was
-			// in fact full. An empty file still renders as one empty line.
-			const allLines = text.split("\n");
-			if (allLines.length > 1 && allLines.at(-1) === "") allLines.pop();
-			const start = (input.offset ?? 1) - 1;
-			const end = Math.min(start + (input.limit ?? MAX_LINES), allLines.length);
-
-			if (start >= allLines.length && allLines.length > 0) {
+			const end = Math.min(endIndex, totalLines);
+			if (start >= totalLines && totalLines > 0) {
 				return {
 					content: [
 						{
 							type: "text",
-							text: `Offset ${input.offset} is beyond the end of the file (${allLines.length} lines total).`,
+							text: `Offset ${input.offset} is beyond the end of the file (${totalLines} lines total).`,
 						},
 					],
 					isError: true,
 				};
 			}
 
-			const shownLines = allLines
-				.slice(start, end)
-				.map((line) => (line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}…` : line));
 			const numbered = shownLines.map((line, i) => `${String(start + i + 1).padStart(6)}\t${line}`).join("\n");
 
 			const notice =
-				end < allLines.length
-					? `\n[Showing lines ${start + 1}-${end} of ${allLines.length}. Use offset=${end + 1} for the next page.]`
+				end < totalLines
+					? `\n[Showing lines ${start + 1}-${end} of ${totalLines}. Use offset=${end + 1} for the next page.]`
 					: "";
 			const rendered = `${numbered}${notice}`;
 
 			// The record: only a read the model received is recorded, and `content`
 			// is the shown lines — not the whole file when a cut was not asked for.
 			// Long-form design notes: docs/dev/tools.md
-			const cutUnasked = input.offset === undefined && input.limit === undefined && end < allLines.length;
-			const cutLine = shownLines.some((shown, i) => shown !== allLines[start + i]);
+			const cutUnasked = input.offset === undefined && input.limit === undefined && end < totalLines;
+			const cutLine = lineTruncated;
 			const cutByResultLimit = rendered.length > MAX_RESULT_CHARS;
 			// The file's own mtime, the baseline the staleness check compares for a
 			// view it cannot compare by content (see `ReadFileStateEntry.mtime`). A
 			// stat losing a race with a deletion costs only the baseline — the
 			// content the model saw is still what gets recorded.
-			let mtime: number | undefined;
-			try {
-				mtime = (await ops.stat(path)).mtimeMs;
-			} catch {}
+			let mtime = statInfo?.mtimeMs;
+			if (mtime === undefined) {
+				try {
+					mtime = (await ops.stat(path)).mtimeMs;
+				} catch {}
+			}
 			// A full read with nothing cut records the file's own text, trailing
 			// newline included: the edit gate compares this string to the file on
 			// disk, and a re-joined view would differ by exactly that byte.
 			const recorded =
-				input.offset === undefined && input.limit === undefined && !cutUnasked && !cutLine && !cutByResultLimit
-					? text
+				fullText !== undefined &&
+				input.offset === undefined &&
+				input.limit === undefined &&
+				!cutUnasked &&
+				!cutLine &&
+				!cutByResultLimit
+					? fullText
 					: shownLines.join("\n");
 			readState.record(path, {
 				content: recorded,
@@ -149,6 +178,96 @@ export function createReadTool(
 			return { content: [{ type: "text", text: rendered }] };
 		},
 	});
+}
+
+/** Above this size, Read streams the file in chunks instead of loading it whole. */
+const STREAM_READ_THRESHOLD = 256 * 1024;
+/** Enough raw text to reproduce an uncut full read; larger files are necessarily cut. */
+const RAW_ACCUM_CAP = MAX_RESULT_CHARS + MAX_LINES * 16;
+
+async function readStreamedLines(
+	chunks: (path: string) => AsyncIterable<string>,
+	path: string,
+	start: number,
+	endIndex: number,
+): Promise<{ lines: string[]; totalLines: number; lineTruncated: boolean; fullText?: string }> {
+	const shown: string[] = [];
+	let lineIndex = 0;
+	let totalLines = 0;
+	let current = "";
+	let currentTruncated = false;
+	let collect = lineIndex >= start && lineIndex < endIndex;
+	let cut = false;
+	let endedWithNewline = false;
+	let rawLength = 0;
+	let rawComplete = true;
+	let rawParts: string[] = [];
+
+	const commit = (): void => {
+		if (lineIndex >= start && lineIndex < endIndex) {
+			shown.push(currentTruncated ? `${current}…` : current);
+			if (currentTruncated) cut = true;
+		}
+		totalLines++;
+		lineIndex++;
+		current = "";
+		currentTruncated = false;
+		collect = lineIndex >= start && lineIndex < endIndex;
+	};
+	const append = (part: string): void => {
+		if (part.length === 0) return;
+		endedWithNewline = false;
+		if (currentTruncated) return;
+		const room = MAX_LINE_CHARS - current.length;
+		if (part.length <= room) {
+			current += part;
+		} else {
+			current += part.slice(0, room);
+			currentTruncated = true;
+		}
+	};
+
+	for await (const chunk of chunks(path)) {
+		if (!chunk) continue;
+		if (rawComplete) {
+			if (rawLength + chunk.length <= RAW_ACCUM_CAP) {
+				rawParts.push(chunk);
+				rawLength += chunk.length;
+			} else {
+				rawComplete = false;
+				rawParts = [];
+				rawLength = 0;
+			}
+		}
+		let pos = 0;
+		while (pos < chunk.length) {
+			if (!collect) {
+				const newline = chunk.indexOf("\n", pos);
+				if (newline === -1) {
+					if (chunk.length > pos) endedWithNewline = false;
+					break;
+				}
+				commit();
+				endedWithNewline = true;
+				pos = newline + 1;
+			} else {
+				const newline = chunk.indexOf("\n", pos);
+				const end = newline === -1 ? chunk.length : newline;
+				if (end > pos) append(chunk.slice(pos, end));
+				if (newline === -1) break;
+				commit();
+				endedWithNewline = true;
+				pos = newline + 1;
+			}
+		}
+	}
+	if (!endedWithNewline) commit();
+	return {
+		lines: shown,
+		totalLines,
+		lineTruncated: cut,
+		fullText: rawComplete ? rawParts.join("") : undefined,
+	};
 }
 
 // Long-form design notes: docs/dev/tools.md

@@ -42,6 +42,25 @@ const KIMI_CAPABILITY: CacheCapability = {
 };
 
 /**
+ * Gemini implicit caching: automatic and free, with a per-model prefix floor.
+ * The floor is the documented one for each family (Gemini 2.5: 2,048 tokens;
+ * Gemini 3/4 and Helium: 4,096); there is no selectable TTL and no routing key.
+ */
+const GEMINI_CAPABILITY: CacheCapability = {
+	mode: "automatic",
+	minPrefixTokens: 4096,
+	incrementTokens: 1,
+	ttl: [],
+	promptCacheKey: false,
+};
+
+export function geminiMinPrefixTokens(modelId: string): number {
+	const id = modelId.toLowerCase();
+	if (/^gemini-2\.5(?:-|$)/.test(id)) return 2048;
+	return 4096;
+}
+
+/**
  * The documented behaviour, per provider.
  *
  * Where a provider documents no minimum (DeepSeek cuts cache units at request
@@ -77,7 +96,8 @@ const CAPABILITIES: Readonly<Record<string, CacheCapability>> = {
 	"kimi-code": KIMI_CAPABILITY,
 	"kimi-code-cn": KIMI_CAPABILITY,
 	glm: { mode: "automatic", minPrefixTokens: 500, incrementTokens: 1, ttl: [], promptCacheKey: false },
-	google: { mode: "automatic", minPrefixTokens: 1024, incrementTokens: 1, ttl: [], promptCacheKey: false },
+	google: GEMINI_CAPABILITY,
+	gemini: GEMINI_CAPABILITY,
 };
 
 /** A provider nobody has measured: assume automatic, assume nothing else. */
@@ -147,7 +167,12 @@ export function anthropicMinPrefixTokens(modelId: string): number {
 /** What a model's provider does about caching. */
 export function cacheCapability(model: Model): CacheCapability {
 	const base = CAPABILITIES[model.provider] ?? (model.api === "anthropic-messages" ? ANTHROPIC : UNKNOWN);
-	if (base.mode !== "explicit") return base;
+	if (base.mode !== "explicit") {
+		if (base === GEMINI_CAPABILITY || model.api === "gemini-code-assist") {
+			return { ...GEMINI_CAPABILITY, minPrefixTokens: geminiMinPrefixTokens(model.id) };
+		}
+		return base;
+	}
 	return { ...base, minPrefixTokens: anthropicMinPrefixTokens(model.id) };
 }
 
@@ -282,7 +307,7 @@ export function hash64(text: string): string {
 // Long-form design notes: docs/dev/ai-layer.md
 /** Everything that is fixed for the whole life of a prefix, as one string. */
 export function prefixIdentity(model: Pick<Model, "api" | "id">, context: Context): string {
-	const tools = context.tools?.length ? JSON.stringify(context.tools) : "";
+	const tools = toolsPrefixText(context.tools);
 	return `${model.api}\x00${model.id}\x00${context.systemPrompt}\x00${tools}`;
 }
 
@@ -378,8 +403,24 @@ export interface PrefixTiers {
 	messages: number;
 }
 
+const toolsTextCache = new WeakMap<readonly unknown[], string>();
+
+/** JSON text of a stable tool table, serialized once per table. */
+export function toolsPrefixText(tools: Context["tools"]): string {
+	if (!tools?.length) return "";
+	const cached = toolsTextCache.get(tools);
+	if (cached !== undefined) return cached;
+	const text = JSON.stringify(tools);
+	toolsTextCache.set(tools, text);
+	return text;
+}
+
+function cachedSchemaChars(tools: Context["tools"]): number {
+	return toolsPrefixText(tools).length;
+}
+
 export function prefixTierTokens(context: Context): PrefixTiers {
-	const schemaChars = context.tools?.length ? JSON.stringify(context.tools).length : 0;
+	const schemaChars = cachedSchemaChars(context.tools);
 	const tools = Math.ceil(schemaChars / CHARS_PER_TOKEN_JSON);
 	const system = tools + Math.ceil(context.systemPrompt.length / CHARS_PER_TOKEN);
 	return { tools, system, messages: system + estimateMessageTokens(context.messages) };

@@ -7,7 +7,7 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, mkdirSync, openSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, createReadStream, mkdirSync, openSync, unlinkSync, writeSync } from "node:fs";
 import { access, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { constants } from "node:os";
 import type { SandboxPolicy } from "@labunbun/agent";
@@ -69,6 +69,12 @@ export interface DirentInfo {
 
 export interface FileSystemOperations {
 	readTextFile(path: string, encoding?: BufferEncoding): Promise<string>;
+	/**
+	 * Optional streaming reader for bounded large-file reads. When present, Read
+	 * scans huge files in chunks without materializing the whole file or every
+	 * line; backends without it keep the readTextFile fallback.
+	 */
+	readTextChunks?(path: string, encoding?: BufferEncoding): AsyncIterable<string>;
 	writeTextFile(path: string, content: string): Promise<void>;
 	/** Write atomically-ish: temp file + rename (best effort on Windows). */
 	writeTextFileAtomic(path: string, content: string): Promise<void>;
@@ -264,6 +270,15 @@ export type Operations = FileSystemOperations & ExecOperations;
 export class NodeFileSystemOperations implements FileSystemOperations {
 	async readTextFile(path: string, encoding: BufferEncoding = "utf8"): Promise<string> {
 		return readFile(path, encoding);
+	}
+
+	async *readTextChunks(path: string, encoding: BufferEncoding = "utf8"): AsyncGenerator<string> {
+		const stream = createReadStream(path, { encoding, highWaterMark: 64 * 1024 });
+		try {
+			for await (const chunk of stream) yield chunk as string;
+		} finally {
+			stream.destroy();
+		}
 	}
 
 	async writeTextFile(path: string, content: string): Promise<void> {
@@ -574,6 +589,23 @@ function proxyPolicyKey(policy: SandboxPolicy): string {
 function createExecCapture(dir: string) {
 	let file: { fd: number; path: string } | null = null;
 	let broken = false;
+	/** Buffered spill writes: one syscall per ~64 KiB instead of per pipe chunk. */
+	let pending: string[] = [];
+	let pendingChars = 0;
+	const SPILL_FLUSH_CHARS = 64 * 1024;
+
+	const flush = () => {
+		if (pendingChars === 0) return;
+		const chunks = pending;
+		pending = [];
+		pendingChars = 0;
+		if (!file || broken) return;
+		try {
+			writeSync(file.fd, chunks.join(""));
+		} catch {
+			broken = true;
+		}
+	};
 
 	const open = (prefix: string) => {
 		try {
@@ -592,11 +624,9 @@ function createExecCapture(dir: string) {
 
 	const append = (chunk: string) => {
 		if (!file || broken) return;
-		try {
-			writeSync(file.fd, chunk);
-		} catch {
-			broken = true;
-		}
+		pending.push(chunk);
+		pendingChars += chunk.length;
+		if (pendingChars >= SPILL_FLUSH_CHARS) flush();
 	};
 
 	const out = createStreamCapture(CAPTURE_HEAD_CHARS, CAPTURE_TAIL_CHARS);
@@ -623,6 +653,7 @@ function createExecCapture(dir: string) {
 		assemble(): { stdout: string; stderr: string; spill?: ExecResult["spill"] } {
 			const outResult = out.finish();
 			const errResult = err.finish();
+			flush();
 			const closed = file;
 			file = null;
 			if (!closed) return { stdout: outResult.text, stderr: errResult.text };

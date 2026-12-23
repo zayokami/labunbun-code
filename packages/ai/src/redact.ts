@@ -184,9 +184,38 @@ export function redactWithSummary(text: string): RedactionResult {
 	return { text: out, redactions };
 }
 
+/**
+ * Bounded cache of redacted strings: outbound context redaction runs on every
+ * request, and most strings (system prompt, unchanged messages, tool schemas)
+ * are identical from turn to turn. Keyed by content; strings are immutable.
+ */
+const REDACT_CACHE_MAX_ENTRIES = 512;
+const REDACT_CACHE_MAX_CHARS = 2_000_000;
+const redactCache = new Map<string, string>();
+let redactCacheChars = 0;
+
 /** The redacted text, for callers that only need the string. */
 export function redactSecrets(text: string): string {
-	return redactWithSummary(text).text;
+	if (text === "") return text;
+	const cached = redactCache.get(text);
+	if (cached !== undefined) {
+		// Refresh insertion order so hot entries survive eviction.
+		redactCache.delete(text);
+		redactCache.set(text, cached);
+		return cached;
+	}
+	const result = redactWithSummary(text).text;
+	if (text.length <= REDACT_CACHE_MAX_CHARS / 8) {
+		while (redactCache.size >= REDACT_CACHE_MAX_ENTRIES || redactCacheChars + text.length > REDACT_CACHE_MAX_CHARS) {
+			const oldest = redactCache.keys().next().value as string | undefined;
+			if (oldest === undefined) break;
+			redactCache.delete(oldest);
+			redactCacheChars -= oldest.length;
+		}
+		redactCache.set(text, result);
+		redactCacheChars += text.length;
+	}
+	return result;
 }
 
 /** Whether `text` contains any value the redactor would change. */
