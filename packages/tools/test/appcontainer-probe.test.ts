@@ -26,6 +26,7 @@ import {
 	probeWorkspacePath,
 } from "../src/sandbox/appcontainer-probe.ts";
 import { detectRuntime, sandboxBackendFor } from "../src/sandbox/index.ts";
+import { supportsMsysRuntimeBuild } from "../src/sandbox/msys-runtime.ts";
 
 describe("the probe script", () => {
 	test("one chain: the shell's marker, each program with its own, the done marker last", () => {
@@ -243,7 +244,15 @@ describeWindows("the probe against this machine", () => {
 		"D:\\Program Files\\Git\\usr\\bin\\bash.exe",
 	].find((candidate) => existsSync(candidate));
 
-	test.skipIf(gitBash === undefined)(
+	const gitBashRoot = gitBash === undefined ? undefined : gitBash.replace(/[\\/](?:usr[\\/])?bin[\\/]bash\.exe$/i, "");
+	const gitMsysDll = gitBashRoot === undefined ? undefined : join(gitBashRoot, "usr", "bin", "msys-2.0.dll");
+	// Git for Windows ships different MSYS builds across releases. The patch
+	// recognizes one set of RVAs and byte signatures; a newer build is declined
+	// fail-closed rather than half-patched, so this machine-level selection row
+	// only applies where the installed runtime is a build the patch supports.
+	const gitMsysSupported = gitMsysDll !== undefined && existsSync(gitMsysDll) && supportsMsysRuntimeBuild(gitMsysDll);
+
+	test.skipIf(!gitMsysSupported)(
 		"the machine's own msys shell is staged with its container patches and selected",
 		() => {
 			// The msys runtime is always staged: the copy carries the PE

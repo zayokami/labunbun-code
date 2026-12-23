@@ -236,7 +236,17 @@ const MSYS_CPW_SHIM_HEX =
 	"8b8424780200004889442448488b4c2450488b5424584c8b4424604c8b4c2468" +
 	"ff153b911f004881c4180200005f5ec3";
 
-function patchMsysRuntime(dllPath: string): { patched: boolean; reason?: string } {
+/**
+ * Whether this msys-2.0.dll is a build the container patch set recognizes.
+ * Used by machine-level checks to tell "the runtime cannot be read" apart from
+ * "this build is not one the patch supports"; the probe still fails closed on
+ * both, and the real selection test skips on the second.
+ */
+export function supportsMsysRuntimeBuild(dllPath: string): boolean {
+	return patchMsysRuntime(dllPath, false).patched;
+}
+
+function patchMsysRuntime(dllPath: string, write = true): { patched: boolean; reason?: string } {
 	let buffer: Buffer;
 	try {
 		buffer = readFileSync(dllPath);
@@ -340,6 +350,7 @@ function patchMsysRuntime(dllPath: string): { patched: boolean; reason?: string 
 	thunkJump[0] = 0xe9;
 	thunkJump.writeInt32LE(MSYS_CPW_SHIM_RVA - (MSYS_CPW_THUNK_RVA + 5), 1);
 	buffer.set(thunkJump, thunkOffset);
+	if (!write) return { patched: true };
 	try {
 		writeFileSync(dllPath, buffer);
 	} catch (error) {
