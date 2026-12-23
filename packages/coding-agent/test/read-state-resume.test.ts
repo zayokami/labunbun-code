@@ -141,7 +141,10 @@ async function runScene(
 }
 
 describe("the edit gate across /resume", () => {
-	// Startup, a read, a swap and two edits: past the 5s default.
+	// Startup, a read, a swap and two edits: past the 5s default. The subprocess
+	// imports the whole interactive module graph on a cold transpile cache, which
+	// on a loaded windows-latest runner took more than 30 s (CI run 51261185730),
+	// so this row gets the same 60 s budget as the compaction and trim rows below.
 	test("a read from the session being left does not license an edit in the one arriving", async () => {
 		const cwd = tempDir("lbb-readstate-cwd-");
 		const home = tempDir("lbb-readstate-home-");
@@ -200,7 +203,7 @@ describe("the edit gate across /resume", () => {
 		// takes deliberately.
 		expect(edits[1]?.isError).toBe(false);
 		expect(readFileSync(target, "utf8")).toBe("ALPHA\nbeta\n");
-	}, 30_000);
+	}, 60_000);
 });
 
 describe("the edit gate across a compaction", () => {
