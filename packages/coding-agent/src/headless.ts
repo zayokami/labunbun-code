@@ -6,8 +6,10 @@
  * - json: single JSON result object at the end
  * - stream-json: one JSON line per event, live
  */
+
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import type { AgentEndReason, AgentEvent, NetworkSandboxPolicy, PermissionMode, SandboxMode } from "@labunbun/agent";
 import {
 	AgentSession,
@@ -427,6 +429,30 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 		writableRoots: settings.permissions.additionalDirectories,
 		denyReadPaths: settings.permissions.denyRead,
 	});
+	// A worktree-scoped subagent needs built-ins bound to its workspace; the
+	// read state, spill root and background shells stay shared with the parent.
+	const scopedToolsByWorkspace = new Map<string, ReturnType<typeof createAllTools>>();
+	const toolsForWorkspace = (workspace: string) => {
+		if (workspace === cwd) return [...tools, skillTool, ...mcpTools];
+		let scoped = scopedToolsByWorkspace.get(workspace);
+		if (!scoped) {
+			scoped = createAllTools(workspace, {
+				taskStore,
+				readState,
+				operations: ops,
+				backgroundShells,
+				repoMap: createRepoMapService(workspace, ops, home),
+				readOnlyRoots: [toolOutputRoot(cwd)],
+				spillDir: toolSpillDir(cwd),
+				home,
+				writableRoots: settings.permissions.additionalDirectories,
+				denyReadPaths: settings.permissions.denyRead,
+			});
+			scopedToolsByWorkspace.set(workspace, scoped);
+		}
+		return [...scoped, skillTool, ...mcpTools];
+	};
+
 	// ---- session persistence: resume, continue, or new ----
 	// The same three-way choice the REPL makes at startup, from the same
 	// functions: `-p` ignored `--resume`/`-c` before this (the flags parsed and
@@ -774,6 +800,9 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 		// the read-only note below says. Reading `mcpConnections` live here would
 		// hand a subagent a tool the parent session never got.
 		allTools: () => [...tools, skillTool, ...mcpTools],
+		toolsForCwd: toolsForWorkspace,
+		worktreesRoot: join(home, ".labunbun", "worktrees"),
+		parentCwd: cwd,
 		definitions: () => agentDefinitions,
 		// The role definition first, then the context every subagent shares with
 		// the run that spawned it: environment, repository map, project memory,
@@ -782,11 +811,11 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 		// the map is the same `repoMapText` the startup prompt carries. No output
 		// style and no language line: a subagent's output is a report to its
 		// parent, so a voice instruction belongs to the parent.
-		systemPromptFor: (definition, workerModel) =>
+		systemPromptFor: (definition, workerModel, workspace) =>
 			[
 				agentSystemPrompt(definition),
 				buildSubagentContext({
-					cwd,
+					cwd: workspace ?? cwd,
 					platform: process.platform,
 					isTTY: process.stdout.isTTY ?? false,
 					repoMap: repoMapText,

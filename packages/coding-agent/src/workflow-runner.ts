@@ -206,6 +206,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunWorkf
 					git: options.git,
 				});
 				callCwd = worktree.path;
+				for (const warning of worktree.warnings ?? []) report(`! ${warning}`);
 			} catch (error) {
 				const message = messageOf(error);
 				agentsFailed++;

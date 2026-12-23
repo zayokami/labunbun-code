@@ -26,7 +26,7 @@ LaBunbun Code reads files, changes files, and runs commands. The model calls the
 | `TaskList` | List the tasks. |
 | `TaskGet` | Read one task. |
 | `TaskUpdate` | Change the status, the owner, or the blockers of a task. |
-| `Task` | Start a subagent. |
+| `Task` | Start a subagent. Pass `isolation: "worktree"` to run it in a detached git worktree. |
 | `SendMessage` | Send a message to a subagent. |
 | `TaskStop` | Stop a subagent. |
 

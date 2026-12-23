@@ -130,6 +130,8 @@ The client listens for the list change notifications of a server. When the tool 
 
 The `Task` tool starts a subagent. The tool keeps the conversation of a finished subagent in memory. Use `SendMessage` to continue it. Use `TaskStop` to stop it. Use `/subagents` to see the state and the age of each subagent. Use `/subagents stop <id>` to cancel one. Use `/subagents retry <id>` to run a failed one again. Use `/subagents log <id>` to read the conversation of one. Without an id, each verb shows a picker.
 
+Pass `isolation: "worktree"` to run a subagent in its own detached git worktree seeded with your uncommitted tracked and untracked (non-ignored) files. Its built-in tools run there, not in your checkout; a changed worktree is kept and its path reported, while an untouched one is cleaned up. Workflow `agent()` calls accept the same option.
+
 Subagents use the permission dialog of the session. The dialog shows the subagent name. The `/subagents` command shows the subagent as `waiting` while the question is open. The `/tasks` command shows the session, its subagents, and its background shells as one tree.
 
 Put an agent definition in `~/.labunbun/agents/` or in `<project>/.labunbun/agents/`. The file name ends in `.md`. The file has a frontmatter block. The frontmatter key `name` gives the agent type. The frontmatter key `description` gives the text that the model reads. The frontmatter key `tools` gives a list of tool names. The frontmatter key `model` gives the model. The frontmatter key `maxTurns` gives a limit. The rest of the file is the system prompt of the subagent.

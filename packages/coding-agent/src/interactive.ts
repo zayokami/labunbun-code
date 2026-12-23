@@ -779,6 +779,33 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		writableRoots: settings.permissions.additionalDirectories,
 		denyReadPaths: settings.permissions.denyRead,
 	});
+	// Tools are bound to the workspace they were built for. A subagent whose
+	// run runs in another checkout (a Workflow worktree) gets its own cwd-bound
+	// built-ins, sharing the read state, spill root and background shells so the
+	// parent can still read previews and stop its shells; non-path tools stay
+	// the live parent table.
+	const scopedToolsByWorkspace = new Map<string, ReturnType<typeof createAllTools>>();
+	const toolsForWorkspace = (workspace: string) => {
+		if (workspace === cwd) return [...tools, skillTool, ...mcpConnections.flatMap((connection) => connection.tools)];
+		let scoped = scopedToolsByWorkspace.get(workspace);
+		if (!scoped) {
+			scoped = createAllTools(workspace, {
+				taskStore,
+				readState,
+				operations: ops,
+				backgroundShells,
+				repoMap: createRepoMapService(workspace, ops, home),
+				readOnlyRoots: [toolOutputRoot(cwd, home)],
+				spillDir: toolSpillDir(cwd, home),
+				home,
+				writableRoots: settings.permissions.additionalDirectories,
+				denyReadPaths: settings.permissions.denyRead,
+			});
+			scopedToolsByWorkspace.set(workspace, scoped);
+		}
+		return [...scoped, skillTool, ...mcpConnections.flatMap((connection) => connection.tools)];
+	};
+
 	// Best effort, and before anything can spill: an expired file is one the
 	// context cannot be pointing at, since nothing has run yet this session.
 	pruneToolOutput(cwd, { home });
@@ -1419,6 +1446,9 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// `skillTool` is declared below, at the skills load; the arrow defers
 		// evaluation to the spawn, which cannot precede that line.
 		allTools: () => [...tools, skillTool, ...mcpConnections.flatMap((c) => c.tools)],
+		toolsForCwd: toolsForWorkspace,
+		worktreesRoot: join(home, ".labunbun", "worktrees"),
+		parentCwd: cwd,
 		definitions: () => agentDefinitions,
 		// The role definition first, then the context every subagent shares with
 		// the session that spawned it: environment, repository map, project memory,
@@ -1428,11 +1458,11 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// the startup discovery block, read through the arrow like `skillTool`
 		// above. No output style and no language line: a subagent's output is a
 		// report to its parent, so a voice instruction belongs to the parent.
-		systemPromptFor: (definition, workerModel) =>
+		systemPromptFor: (definition, workerModel, workspace) =>
 			[
 				agentSystemPrompt(definition),
 				buildSubagentContext({
-					cwd,
+					cwd: workspace ?? cwd,
 					platform: process.platform,
 					isTTY: true,
 					repoMap: repoMapText,

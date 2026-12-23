@@ -114,6 +114,15 @@ export interface SubagentHandle extends SubagentProgress {
 	session: AgentSession;
 	/** What its own context management did, accumulated across runs. */
 	notes: string[];
+	/** The isolation mode the Task call asked for, kept so a retry re-asks on the same terms. */
+	isolation?: "worktree";
+	/**
+	 * Called once when the registry drops this finished handle. Worktree
+	 * cleanup hangs here: an unchanged worktree is removed, a changed one is
+	 * kept and reported, and a continuation can still use the directory while
+	 * the handle stays addressable.
+	 */
+	onEvict?: () => void;
 }
 
 /**
@@ -192,6 +201,7 @@ export class SubagentRegistry {
 		ended.sort((a, b) => a.endedAt - b.endedAt);
 		for (const handle of ended.slice(0, ended.length - MAX_RETAINED_SUBAGENTS)) {
 			this.#handles.delete(handle.sidechainId);
+			handle.onEvict?.();
 		}
 	}
 }

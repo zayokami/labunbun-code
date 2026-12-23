@@ -38,6 +38,11 @@ import { SUBAGENT_END_KIND, SUBAGENT_START_KIND } from "./subagent-ledger.ts";
 import { MAX_RETAINED_SUBAGENTS, type SubagentHandle, SubagentRegistry } from "./subagent-registry.ts";
 import { writeToolOutput } from "./tool-output.ts";
 import { parseJsonCandidates, structuredAnswerInstruction, validateWorkflowSchema } from "./workflow-schema.ts";
+import {
+	createWorkflowWorktree,
+	removeWorkflowWorktreeIfUnchanged,
+	type WorkflowWorktree,
+} from "./workflow-worktree.ts";
 
 export interface AgentDefinition {
 	agentType: string;
@@ -212,11 +217,26 @@ export interface TaskToolContext {
 	 * can never call.
 	 */
 	allTools: () => AnyTool[];
+	/**
+	 * The worker tool table bound to a specific workspace, for a spawn whose
+	 * cwd differs from the parent's (a worktree-isolated Workflow or Task call).
+	 * Hosts rebuild the cwd-bound built-ins for that workspace and keep the
+	 * parent's table otherwise. Absent: the parent's tools are used as they are.
+	 */
+	toolsForCwd?: (cwd: string) => AnyTool[];
+	/** Root under which Task worktree-isolated spawns create their checkouts. */
+	worktreesRoot?: string;
+	/**
+	 * The parent session's own cwd. Workflow spawns pass the worktree as their
+	 * scope, so spill files and the base table still key off the parent the
+	 * tools were built around unless the host says otherwise.
+	 */
+	parentCwd?: string;
 	/** Read at the call: a definition approved mid-session joins the list. */
 	definitions: () => AgentDefinition[];
 	/** Read at the call: `/resume` swaps the session a sidechain is written into. */
 	store?: () => SessionStore | undefined;
-	systemPromptFor?: (agent: AgentDefinition, model: Model) => string;
+	systemPromptFor?: (agent: AgentDefinition, model: Model, cwd: string) => string;
 	/** Read at the call: the parent's mode follows EnterPlanMode and `/resume`. */
 	permissionMode?: () => PermissionMode | undefined;
 	/**
@@ -619,6 +639,10 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 		prompt: z.string().describe("The complete task for the agent to perform"),
 		subagent_type: z.string().optional().describe('One of the agent types listed above (default "general-purpose")'),
 		max_turns: z.number().int().positive().optional(),
+		isolation: z
+			.enum(["worktree"])
+			.optional()
+			.describe("Run in a detached git worktree at HEAD; changed worktrees are kept and reported"),
 	});
 
 	/**
@@ -658,8 +682,28 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 		// the way to end a retried run is `/subagents stop` (or TaskStop),
 		// which aborts the session through the handle.
 		const signal = scope.signal ?? new AbortController().signal;
+		// Sidechain persistence: record start + final transcript in the parent tree.
+		const sidechainId = `sidechain-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-		const allTools = ctx.allTools();
+		let runCwd = run?.cwd ?? scope.cwd;
+		// A Task-level worktree isolation creates its checkout before the nested
+		// session exists (the session's cwd is fixed at construction). Workflow's
+		// run.cwd path already points at a worktree created by the workflow runner.
+		let taskWorktree: WorkflowWorktree | undefined;
+		if (input.isolation === "worktree" && !run?.cwd) {
+			const worktreesRoot = ctx.worktreesRoot ?? join(homedir(), ".labunbun", "worktrees");
+			try {
+				taskWorktree = await createWorkflowWorktree({
+					cwd: scope.cwd,
+					dest: join(worktreesRoot, `task-${sidechainId}`),
+				});
+				runCwd = taskWorktree.path;
+				for (const warning of taskWorktree.warnings ?? []) ctx.report?.(`[${definition.agentType}] ${warning}`);
+			} catch (error) {
+				return refused(error instanceof Error ? error.message : String(error));
+			}
+		}
+		const allTools = ctx.toolsForCwd ? ctx.toolsForCwd(runCwd) : ctx.allTools();
 		const tools = definition.tools ? allTools.filter((t) => definition.tools?.includes(t.name)) : allTools;
 		// The subagent's plan gate reads the same declaration the parent's does.
 		// Computed from this definition's tool list, not the parent's: a plan-mode
@@ -721,7 +765,8 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 		// subagent reads is a path its own inherited Read must be able to open,
 		// and that is the root the tools were given. No session id exists here,
 		// so the files land under `unassigned` and age out with the rest.
-		const spillOutput: SpillWriter = (request) => writeToolOutput(request, { cwd: scope.cwd, sessionId: undefined });
+		const spillCwd = ctx.parentCwd ?? scope.cwd;
+		const spillOutput: SpillWriter = (request) => writeToolOutput(request, { cwd: spillCwd, sessionId: undefined });
 		const subagentWiring = createCompactionWiring({
 			model,
 			store: undefined,
@@ -741,9 +786,8 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 			},
 		});
 
-		const runCwd = run?.cwd ?? scope.cwd;
 		const systemPrompt = [
-			ctx.systemPromptFor?.(definition, model) ?? agentSystemPrompt(definition),
+			ctx.systemPromptFor?.(definition, model, runCwd) ?? agentSystemPrompt(definition),
 			// Every spawn, including one whose caller supplied a whole prompt: the
 			// contract is about being a worker, and a caller that replaces the role
 			// does not make a user reachable.
@@ -828,8 +872,6 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 			},
 		});
 
-		// Sidechain persistence: record start + final transcript in the parent tree.
-		const sidechainId = `sidechain-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 		const handle: SubagentHandle = {
 			sidechainId,
 			agentType: definition.agentType,
@@ -847,6 +889,19 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 			state: "live",
 			pendingAsks: 0,
 			endedAt: 0,
+			isolation: input.isolation,
+			onEvict: taskWorktree
+				? () => {
+						const worktree = taskWorktree as WorkflowWorktree;
+						void removeWorkflowWorktreeIfUnchanged(worktree)
+							.then((removed) => {
+								if (!removed) ctx.report?.(`[${definition.agentType}] kept worktree: ${worktree.path}`);
+							})
+							.catch(() => {
+								ctx.report?.(`[${definition.agentType}] kept worktree: ${worktree.path}`);
+							});
+					}
+				: undefined,
 		};
 		registry.register(handle);
 		seats.set(handle, seat);
@@ -942,11 +997,12 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 			};
 		}
 
+		const worktreeNote = taskWorktree ? `\n\nWorktree: ${taskWorktree.path}` : "";
 		const summary = reason === "completed" ? report : `${report}\n\n[subagent ended: ${reason}]`;
 		return {
 			result: {
-				content: [textContent(`${summary}\n\n${idLine(sidechainId)}`)],
-				details: { sidechainId, agentType: definition.agentType, reason },
+				content: [textContent(`${summary}${worktreeNote}\n\n${idLine(sidechainId)}`)],
+				details: { sidechainId, agentType: definition.agentType, reason, worktree: taskWorktree?.path },
 			},
 			report,
 			structured,
@@ -971,7 +1027,7 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 			"- Always include a complete, self-contained prompt — subagents don't see this conversation. State the goal, the constraints, the files or area the worker owns, the output format you need, and what evidence counts as done.\n" +
 			"- When you send several tasks at once, give each a disjoint set of files. Two writers on one file race, and neither can see the other's edit.\n" +
 			"- Treat a report as a claim: read its diff or rerun its check before you rely on it.\n" +
-			"- Multiple Task calls run concurrently when safe.\n" +
+			"- Multiple Task calls run concurrently when safe; pass isolation: 'worktree' when several agents edit files in parallel.\n" +
 			"- Every result ends with a [subagent id: …] line — the handle SendMessage and TaskStop take.",
 		isConcurrencySafe: () => true,
 		call: async (input, toolCtx) => (await spawnSubagent(input, toolCtx)).result,
@@ -1163,6 +1219,7 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 						prompt: handle.prompt,
 						subagent_type: handle.agentType,
 						max_turns: handle.maxTurns,
+						isolation: handle.isolation,
 					},
 					scope,
 					onSpawned,

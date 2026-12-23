@@ -63,6 +63,10 @@ A resume with different `args` records them in `args.resume.json`, beside the or
 - unchanged → `git worktree remove --force`, the directory goes away;
 - changed, or any git failure → the worktree is kept and its path reported in the tool result and the journal.
 
+Before the agent starts, the main checkout's uncommitted state is copied in: modified tracked files, staged changes, deletions, and untracked non-ignored files are written into the worktree and committed as a detached baseline, so the agent works on what the user actually has open while an untouched worktree still reads as clean for cleanup. Gitignored files (dependencies, local build output) are not copied; if `.gitmodules` exists, `git submodule update --init --recursive` runs and a failure is logged as a warning rather than failing the call.
+
+The subagent's tools must run in the worktree, not the parent checkout. Both hosts build a workspace-scoped tool table on demand (`toolsForCwd`) and pass it to `createSubagentTools`; Read/Edit/Write/Bash/Glob/Grep/LS and the inspection tools are bound to the worktree root, share the parent's read state and spill root, and the permission/sandbox policies use that root. `Task` accepts the same `isolation: "worktree"` option: it creates a checkout under `~/.labunbun/worktrees/task-<id>`, carries it across `SendMessage` continuations, and removes it on registry eviction only when unchanged (changed ones are kept and reported).
+
 Ignored files count as changed. An agent asked to produce a build output, a log or a local config writes exactly the files git ignores, and a plain status call would have called that worktree untouched and deleted them. `traditional` mode collapses an ignored directory to one line, so a dependency install costs a line rather than a walk; a git too old for the flag falls back to the plain check.
 
 Kept worktrees are the one cleanup decision that can destroy work, so the rule is fail-closed. This also means a script that isolates a read-only agent pays a checkout per call with nothing to show for it; the tool description and the skill both say to use it only for parallel mutation.

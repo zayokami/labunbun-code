@@ -12,9 +12,9 @@
  *   discard.
  */
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { copyFile, mkdir, rm } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -39,6 +39,8 @@ export interface WorkflowWorktree {
 	repoRoot: string;
 	path: string;
 	baseHead: string;
+	/** Non-fatal setup problems (for example a submodule checkout that failed). */
+	warnings?: string[];
 }
 
 export interface CreateWorktreeOptions {
@@ -88,10 +90,19 @@ export async function createWorkflowWorktree(options: CreateWorktreeOptions): Pr
 	let dest = options.dest;
 	for (let attempt = 1; ; attempt++) {
 		if (!existsSync(dest)) {
+			let added = false;
 			try {
 				await git(["worktree", "add", "--detach", dest, baseHead], repoRoot);
-				return { repoRoot, path: dest, baseHead };
+				added = true;
+				const worktree: WorkflowWorktree = { repoRoot, path: dest, baseHead };
+				await seedWorktree(worktree, git);
+				return worktree;
 			} catch (error) {
+				if (added) {
+					// Seeding failed after git registered the checkout: remove the
+					// half-built worktree so the failed call leaves nothing behind.
+					await git(["worktree", "remove", "--force", dest], repoRoot).catch(() => {});
+				}
 				if (!slotTaken(error)) throw new Error(`Could not create a worktree at ${dest} (${messageOf(error)})`);
 			}
 		}
@@ -104,6 +115,87 @@ export async function createWorkflowWorktree(options: CreateWorktreeOptions): Pr
 			);
 		}
 		dest = `${options.dest}-${attempt + 1}`;
+	}
+}
+
+/** Split NUL-delimited git output into non-empty relative paths. */
+function nullSeparatedPaths(output: string): string[] {
+	return output.split("\0").filter((entry) => entry !== "");
+}
+
+function safeRelativePath(path: string): boolean {
+	if (path === "" || isAbsolute(path)) return false;
+	return !path.split(/[\\/]/).includes("..");
+}
+
+/**
+ * Copy the main checkout's uncommitted state into a fresh worktree and record
+ * it as a detached baseline commit.
+ *
+ * A worktree is cut at HEAD, so without this an isolated agent would miss the
+ * dirty tracked edits and untracked (non-ignored) files the user is actively
+ * working on. Seeding them as a baseline commit — rather than leaving them as
+ * dirty worktree changes — keeps cleanup honest: an untouched worktree reads
+ * as clean and is removed, while any edit the agent makes on top shows up as a
+ * change to keep. Gitignored files (dependencies, local build output) are not
+ * copied; a submodule checkout is initialized when `.gitmodules` exists.
+ */
+async function seedWorktree(worktree: WorkflowWorktree, git: WorkflowGit): Promise<void> {
+	let changed: string[] = [];
+	let untracked: string[] = [];
+	try {
+		changed = nullSeparatedPaths(await git(["diff", "--name-only", "--no-renames", "-z", "HEAD"], worktree.repoRoot));
+	} catch {
+		// A repository whose diff cannot be read still gets an empty worktree
+		// rather than failing the call.
+	}
+	try {
+		untracked = nullSeparatedPaths(await git(["ls-files", "--others", "--exclude-standard", "-z"], worktree.repoRoot));
+	} catch {}
+	const paths = new Set([...changed, ...untracked]);
+	let touched = false;
+	for (const relative of paths) {
+		if (!safeRelativePath(relative)) continue;
+		const source = join(worktree.repoRoot, relative);
+		const target = join(worktree.path, relative);
+		if (existsSync(source)) {
+			// A submodule (or other directory entry) appears in the diff as its
+			// mount path; it has no single file to copy and is initialized below.
+			if (!statSync(source).isFile()) continue;
+			await mkdir(dirname(target), { recursive: true });
+			await copyFile(source, target);
+		} else {
+			await rm(target, { force: true });
+		}
+		touched = true;
+	}
+	if (touched) {
+		// Commit with an explicit identity and no hooks: the seed is plumbing,
+		// not a contribution to the user's history, and a detached HEAD has no
+		// branch to update.
+		await git(["add", "-A"], worktree.path);
+		await git(
+			[
+				"-c",
+				"user.name=labunbun",
+				"-c",
+				"user.email=labunbun@localhost",
+				"commit",
+				"-q",
+				"--no-verify",
+				"-m",
+				"worktree seed: uncommitted changes",
+			],
+			worktree.path,
+		);
+		worktree.baseHead = (await git(["rev-parse", "HEAD"], worktree.path)).trim();
+	}
+	if (existsSync(join(worktree.path, ".gitmodules"))) {
+		try {
+			await git(["submodule", "update", "--init", "--recursive"], worktree.path);
+		} catch (error) {
+			worktree.warnings = [`submodule initialization failed (${messageOf(error)})`];
+		}
 	}
 }
 

@@ -63,6 +63,7 @@ function fakeGit(worktreeStatus: (path: string) => string = () => "") {
 		if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return cwd;
 		if (args[0] === "rev-parse" && args[1] === "HEAD") return "base-head\n";
 		if (args[0] === "status") return worktreeStatus(cwd);
+		if (args[0] === "diff" || args[0] === "ls-files") return "";
 		if (args[0] === "worktree") return "";
 		throw new Error(`unexpected git call: ${args.join(" ")}`);
 	};
