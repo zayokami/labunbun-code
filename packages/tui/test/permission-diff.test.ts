@@ -156,6 +156,15 @@ describe("permissionDiff", () => {
 		expect(diff?.notice).toBe("12 more lines not shown — ctrl+a for the full input.");
 	});
 
+	test("a huge file is summarized without materializing every line", () => {
+		const content = `${"line\n".repeat(500_000)}last`;
+		const started = performance.now();
+		const diff = permissionDiff("Write", { file_path: "big.txt", content });
+		expect(diff?.lines).toHaveLength(40);
+		expect(diff?.notice).toContain("more lines not shown");
+		expect(performance.now() - started).toBeLessThan(1500);
+	});
+
 	test("the limits are overridable for callers that know their screen", () => {
 		const diff = permissionDiff(
 			"Write",

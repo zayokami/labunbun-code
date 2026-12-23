@@ -59,6 +59,7 @@ interface ChildPipes {
 	stdout: ReadableStream<Uint8Array>;
 	stderr: ReadableStream<Uint8Array>;
 	exited: Promise<number>;
+	kill(): unknown;
 }
 
 /**
@@ -174,7 +175,18 @@ class DemoClient {
 
 	async close(): Promise<number> {
 		await this.#proc.stdin.end();
-		return await this.#proc.exited;
+		const exited = await Promise.race([
+			this.#proc.exited,
+			new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 5_000)),
+		]);
+		if (exited !== "timeout") return exited;
+		try {
+			this.#proc.kill();
+		} catch {}
+		return await Promise.race([
+			this.#proc.exited,
+			new Promise<number>((resolve) => setTimeout(() => resolve(-1), 2_000)),
+		]);
 	}
 }
 

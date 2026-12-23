@@ -67,11 +67,17 @@ function writeStubHome(home: string, stub: ReturnType<typeof startCacheStub>): v
 	);
 }
 
+function shellQuote(value: string): string {
+	if (process.platform === "win32") return `"${value.replace(/"/g, '\\"')}"`;
+	return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
 async function runCli(
 	dir: string,
 	args: string[],
 	home: string,
 	extraEnv: Record<string, string> = {},
+	timeoutMs = 120_000,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
 	const proc = Bun.spawn([process.execPath, CLI, ...args], {
 		cwd: dir,
@@ -80,8 +86,28 @@ async function runCli(
 		stdout: "pipe",
 		stderr: "pipe",
 	});
-	const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-	return { exitCode: await proc.exited, stdout, stderr };
+	let timedOut = false;
+	const cancelStreams = () => {
+		for (const stream of [proc.stdout, proc.stderr]) {
+			try {
+				void (stream as unknown as { cancel?: () => Promise<void> }).cancel?.();
+			} catch {}
+		}
+	};
+	const timer = setTimeout(() => {
+		timedOut = true;
+		try {
+			proc.kill();
+		} catch {}
+		cancelStreams();
+	}, timeoutMs);
+	try {
+		const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+		const exitCode = timedOut ? 124 : await proc.exited;
+		return { exitCode, stdout, stderr };
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /** The session file the run left behind — the newest in the project. */
@@ -170,7 +196,11 @@ async function main(): Promise<void> {
 	writeFileSync(
 		join(plantedHome, ".labunbun", "settings.json"),
 		JSON.stringify({
-			hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: `${process.execPath} ${blockScript}` }] }] },
+			hooks: {
+				UserPromptSubmit: [
+					{ hooks: [{ type: "command", command: `${shellQuote(process.execPath)} ${shellQuote(blockScript)}` }] },
+				],
+			},
 		}),
 	);
 

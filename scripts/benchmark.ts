@@ -112,6 +112,56 @@ export interface RunOptions {
  * a per-test timeout, it takes the whole run down, so a harness that relied on the
  * child's timeout would hang instead of reporting BROKEN.
  */
+const RUN_OUTPUT_CAP_BYTES = 10_000_000;
+
+interface ByteStreamReader {
+	read(): Promise<{ done: boolean; value?: Uint8Array }>;
+	cancel(): Promise<void>;
+}
+
+function captureStream(stream: unknown): {
+	promise: Promise<string>;
+	cancel: () => void;
+} {
+	if (!stream || typeof stream !== "object") return { promise: Promise.resolve(""), cancel: () => {} };
+	let reader: ByteStreamReader | undefined;
+	let cancelled = false;
+	const cancel = () => {
+		if (cancelled) return;
+		cancelled = true;
+		void reader?.cancel().catch(() => {});
+	};
+	const promise = (async () => {
+		const activeReader = (stream as { getReader: () => ByteStreamReader }).getReader();
+		reader = activeReader;
+		const chunks: Uint8Array[] = [];
+		let total = 0;
+		let truncated = false;
+		try {
+			for (;;) {
+				const { done, value } = await activeReader.read();
+				if (done) break;
+				if (!value) continue;
+				const room = RUN_OUTPUT_CAP_BYTES - total;
+				if (value.byteLength > room) {
+					if (room > 0) chunks.push(value.subarray(0, room));
+					total = RUN_OUTPUT_CAP_BYTES;
+					truncated = true;
+					cancel();
+					break;
+				}
+				chunks.push(value);
+				total += value.byteLength;
+			}
+		} catch {
+			// A cancelled or closed pipe keeps whatever arrived before it broke.
+		}
+		const text = Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString("utf8");
+		return truncated ? `${text}\n[output capped at ${RUN_OUTPUT_CAP_BYTES} bytes]` : text;
+	})();
+	return { promise, cancel };
+}
+
 export async function run(cmd: string[], options: RunOptions): Promise<RunResult> {
 	const started = performance.now();
 	const proc = Bun.spawn(cmd, {
@@ -120,18 +170,49 @@ export async function run(cmd: string[], options: RunOptions): Promise<RunResult
 		stderr: "pipe",
 		env: options.env as Record<string, string>,
 	});
+	const stdoutCapture = captureStream(proc.stdout);
+	const stderrCapture = captureStream(proc.stderr);
 	let timedOut = false;
+	const killTree = () => {
+		if (process.platform === "win32" && proc.pid !== undefined) {
+			try {
+				Bun.spawnSync(["taskkill", "/pid", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
+			} catch {}
+		} else if (proc.pid !== undefined) {
+			try {
+				process.kill(-proc.pid, "SIGKILL");
+			} catch {
+				try {
+					proc.kill();
+				} catch {}
+			}
+		} else {
+			try {
+				proc.kill();
+			} catch {}
+		}
+		// A grandchild holding the inherited stdout/stderr pipe can keep the
+		// readers open after the direct child died.
+		stdoutCapture.cancel();
+		stderrCapture.cancel();
+	};
 	const timer =
 		options.timeoutMs === undefined
 			? undefined
 			: setTimeout(() => {
 					timedOut = true;
-					proc.kill();
+					killTree();
 				}, options.timeoutMs);
 	try {
-		const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-		const code = await proc.exited;
-		return { code, stdout, stderr, ms: performance.now() - started, timedOut };
+		const [stdout, stderr] = await Promise.all([stdoutCapture.promise, stderrCapture.promise]);
+		const exitRace = await Promise.race([
+			proc.exited.then((code) => code),
+			new Promise<number>((resolve) => {
+				const wait = setTimeout(() => resolve(-1), 2_000);
+				wait.unref?.();
+			}),
+		]);
+		return { code: exitRace, stdout, stderr, ms: performance.now() - started, timedOut };
 	} finally {
 		if (timer !== undefined) clearTimeout(timer);
 	}

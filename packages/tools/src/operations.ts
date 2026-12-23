@@ -94,6 +94,21 @@ const KILL_ESCALATE_MS = 250;
  * command succeeded. A null signal as well — a `close` whose child never
  * reported either — has no number to add, so it reports the ordinary failure 1.
  */
+/** Signal a POSIX process group (the child is spawned detached) or fall back to its pid. */
+export function signalPosixProcessTree(pid: number, signal: NodeJS.Signals): boolean {
+	try {
+		process.kill(-pid, signal);
+		return true;
+	} catch {
+		try {
+			process.kill(pid, signal);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+}
+
 export function signalExitCode(signal: NodeJS.Signals | null): number {
 	if (signal === null) return 1;
 	return 128 + (constants.signals[signal] ?? 0);
@@ -1171,6 +1186,7 @@ export class ChildProcessExecOperations implements ExecOperations {
 					: spawn(program, programArgs, {
 							cwd,
 							windowsHide: true,
+							detached: process.platform !== "win32",
 							env: childEnv,
 							stdio: seccompProgram === undefined ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", "pipe"],
 						});
@@ -1225,9 +1241,13 @@ export class ChildProcessExecOperations implements ExecOperations {
 					// child exits (through a settled call the handle is gone),
 					// and the `settled` guard keeps it from reaching a process
 					// its adopter now owns after a timeout handoff.
-					child.kill("SIGTERM");
+					if (child.pid) signalPosixProcessTree(child.pid, "SIGTERM");
+					else child.kill("SIGTERM");
+					const pid = child.pid;
 					setTimeout(() => {
-						if (!settled) child.kill("SIGKILL");
+						if (settled) return;
+						if (pid) signalPosixProcessTree(pid, "SIGKILL");
+						else child.kill("SIGKILL");
 					}, KILL_ESCALATE_MS).unref?.();
 				}
 			};

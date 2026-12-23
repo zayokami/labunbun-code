@@ -979,7 +979,11 @@ export function REPL({
 	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 	const [transcriptMode, setTranscriptMode] = useState(false);
 	const [transcriptOffset, setTranscriptOffset] = useState(0);
-	// Entries on the transcript screen, and entries a page key moves by. On a TTY
+	// The wheel can be closed from the keyboard, and closes itself when its
+	// opener goes away or the transcript takes the screen.
+	useEffect(() => {
+		if (transcriptMode) setWheelOpen(false);
+	}, [transcriptMode]); // Entries on the transcript screen, and entries a page key moves by. On a TTY
 	// the frame is capped (see `frameCap`), so the window is what fits under the
 	// cap — measured in rows, because one tool result can be taller than the
 	// screen — and a page moves ten entries, never past what is on screen: a
@@ -1083,6 +1087,40 @@ export function REPL({
 		// modal — the prompt still works, and typing over it dismisses it.
 		if (statusCard && key.escape) {
 			store.set((s) => ({ ...s, statusCard: null }));
+			return;
+		}
+		if (wheelOpen) {
+			if (key.escape || input === "q") {
+				setWheelOpen(false);
+				return;
+			}
+			if (key.upArrow || input === "k") {
+				setWheelIndex((index) => wheelMove(wheel.length, index, -1));
+				return;
+			}
+			if (key.downArrow || input === "j") {
+				setWheelIndex((index) => wheelMove(wheel.length, index, 1));
+				return;
+			}
+			if (key.pageUp) {
+				setWheelIndex((index) => wheelMove(wheel.length, index, -WHEEL_ROWS));
+				return;
+			}
+			if (key.pageDown) {
+				setWheelIndex((index) => wheelMove(wheel.length, index, WHEEL_ROWS));
+				return;
+			}
+			if (key.return) {
+				const entry = wheel[wheelIndex];
+				setWheelOpen(false);
+				if (entry) {
+					if (entry.kind === "command") handleSubmit(entry.text);
+					else padRef.current?.fill(entry.text);
+				}
+				return;
+			}
+			// While the wheel is modal it owns the keyboard; an unhandled key must
+			// not fall through to an abort of the turn behind it.
 			return;
 		}
 		// The heatmap takes Esc for itself even though it is not asking anything.
@@ -1808,7 +1846,8 @@ export function REPL({
 						phraseConfirm !== null ||
 						textPrompt !== null ||
 						shortcutsOpen ||
-						activity !== null
+						activity !== null ||
+						wheelOpen
 					}
 					onToggleHelp={() => setShortcutsOpen(true)}
 					commandSuggestions={suggestions}

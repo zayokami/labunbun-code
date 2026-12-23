@@ -91,8 +91,11 @@ export function permissionDiff(
 
 	const bounds = { ...DEFAULT_LIMITS, ...limits };
 	let oldLines: string[] | undefined;
-	let newLines: string[];
+	let newLines: string[] = [];
+	let oldCount = 0;
+	let newCount = 0;
 	let replaceAll = false;
+	let aligned = false;
 
 	if (toolName === "Edit") {
 		const oldText = typeof record.old_string === "string" ? record.old_string : undefined;
@@ -101,23 +104,25 @@ export function permissionDiff(
 		// An empty old string is an insertion, not a line of nothing: aligning it
 		// against the new side would mark one empty context line in the middle of
 		// the addition.
-		oldLines = oldText === "" ? [] : splitLines(oldText, bounds.maxLineChars);
-		newLines = splitLines(newText, bounds.maxLineChars);
+		oldCount = oldText === "" ? 0 : countLines(oldText);
+		newCount = countLines(newText);
+		aligned = oldCount <= bounds.maxLinesPerSide && newCount <= bounds.maxLinesPerSide;
+		// Alignment is quadratic in the two sides and needs both small sides in
+		// full; the unaligned path only ever renders the first slice, so huge
+		// edits are counted without materializing every line.
+		const lineLimit = aligned ? Number.POSITIVE_INFINITY : Math.max(1, bounds.maxDiffLines);
+		oldLines = oldText === "" ? [] : splitLinesLimited(oldText, bounds.maxLineChars, lineLimit);
+		newLines = splitLinesLimited(newText, bounds.maxLineChars, lineLimit);
 		replaceAll = record.replace_all === true;
 	} else if (toolName === "Write") {
 		const content = typeof record.content === "string" ? record.content : undefined;
 		if (content === undefined || content === "") return undefined;
-		newLines = splitLines(content, bounds.maxLineChars);
+		newCount = countLines(content);
+		newLines = splitLinesLimited(content, bounds.maxLineChars, Math.max(1, bounds.maxDiffLines));
 	} else {
 		return undefined;
 	}
 
-	// Alignment is quadratic in the two sides, and an Edit can legitimately be a
-	// whole file. Past the bound the user still gets every line — just as one
-	// removed block followed by one added block, which is the honest shape of a
-	// change too large to read line by line anyway.
-	const aligned =
-		oldLines !== undefined && oldLines.length <= bounds.maxLinesPerSide && newLines.length <= bounds.maxLinesPerSide;
 	const body: DiffLine[] = [];
 	if (aligned && oldLines) {
 		body.push(...markWordChanges(lcsDiff(oldLines, newLines)));
@@ -132,11 +137,12 @@ export function permissionDiff(
 	const path = cleanLine(filePath, DEFAULT_LIMITS.maxLineChars);
 	const all: DiffLine[] = [{ kind: "header", text: `--- ${path}` }, { kind: "header", text: `+++ ${path}` }, ...body];
 	const kept = all.slice(0, Math.max(0, bounds.maxDiffLines));
-	const omitted = all.length - kept.length;
+	const totalLines = aligned ? all.length : 2 + oldCount + newCount;
+	const omitted = totalLines - kept.length;
 
 	const notices: string[] = [];
 	if (replaceAll) notices.push("Every occurrence will be replaced.");
-	if (aligned === false && oldLines !== undefined && (oldLines.length > 0 || newLines.length > 0)) {
+	if (aligned === false && oldLines !== undefined && (oldCount > 0 || newCount > 0)) {
 		notices.push("Too many lines to align — showing the whole change.");
 	}
 	if (omitted > 0) {
@@ -339,17 +345,47 @@ function segmentsFor(tokens: string[], matched: boolean[]): DiffSegment[] | unde
 	return segments;
 }
 
-function splitLines(text: string, maxChars: number): string[] {
-	const lines = text.replace(/\r\n?/g, "\n").split("\n");
-	// A trailing newline terminates the last line; it does not start a new empty
-	// one. The file on disk has the same reading.
-	if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
-	return lines.map((line) => cleanLine(line, maxChars));
+function countLines(text: string): number {
+	let lines = 1;
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i];
+		if (char === "\r") {
+			lines++;
+			if (text[i + 1] === "\n") i++;
+		} else if (char === "\n") {
+			lines++;
+		}
+	}
+	// A trailing newline terminates the last line; it does not start a new empty one.
+	if (lines > 1 && (text.endsWith("\n") || text.endsWith("\r"))) lines--;
+	return lines;
+}
+
+/** First `limit` lines, cleaned — enough to display without splitting a huge file. */
+function splitLinesLimited(text: string, maxChars: number, limit: number): string[] {
+	const out: string[] = [];
+	let start = 0;
+	for (let i = 0; i < text.length && out.length < limit; i++) {
+		const char = text[i];
+		if (char !== "\n" && char !== "\r") continue;
+		out.push(cleanLine(text.slice(start, i), maxChars));
+		if (char === "\r" && text[i + 1] === "\n") i++;
+		start = i + 1;
+	}
+	if (out.length < limit) {
+		out.push(cleanLine(text.slice(start), maxChars));
+		// Match splitLines: a trailing newline does not add an empty final line.
+		if (out.length > 1 && start === text.length) out.pop();
+	}
+	return out;
 }
 
 function cleanLine(text: string, maxChars: number): string {
-	const clean = text.replace(ANSI_RE, "").replace(CONTROL_RE, (ch) => (ch === "\t" ? "\t" : " "));
+	// Avoid running regex over an unbounded minified line: only the prefix that
+	// could survive the cap is inspected.
+	const bounded = text.length > maxChars * 8 ? text.slice(0, maxChars * 8) : text;
+	const clean = bounded.replace(ANSI_RE, "").replace(CONTROL_RE, (ch) => (ch === "\t" ? "\t" : " "));
 	const characters = Array.from(clean);
-	if (characters.length <= maxChars) return clean;
+	if (bounded.length === text.length && characters.length <= maxChars) return clean;
 	return `${characters.slice(0, Math.max(0, maxChars - 1)).join("")}…`;
 }

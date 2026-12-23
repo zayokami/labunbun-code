@@ -14,6 +14,7 @@ import {
 	powershellScript,
 	type ShellResolution,
 	signalExitCode,
+	signalPosixProcessTree,
 } from "./operations.ts";
 import { killProcessTree } from "./process-tree.ts";
 import {
@@ -227,23 +228,14 @@ export async function killPidTree(pid: number): Promise<boolean> {
 			},
 		});
 	}
-	try {
-		// `SIGTERM` can be caught or ignored, and it reaches the one process —
-		// there is no group to signal, because nothing here spawns detached — so
-		// a short grace is followed by a `SIGKILL` to the same pid. The hard
-		// kill throwing means the pid was already gone: the graceful signal was
-		// delivered and did its job, which is still a stop that happened.
-		process.kill(pid, "SIGTERM");
-		await new Promise((resolve) => setTimeout(resolve, KILL_ESCALATE_MS));
-		try {
-			process.kill(pid, "SIGKILL");
-		} catch {
-			// Already dead — the confirmation the escalation was for.
-		}
-		return true;
-	} catch {
-		return false;
-	}
+	// Non-confined POSIX children are spawned detached, so their pid is also the
+	// process group id: signalling the group reaches pipelines and subshells the
+	// shell itself would otherwise leave behind. A recovered pid from an older
+	// non-detached spawn falls back to the single pid inside the helper.
+	if (!signalPosixProcessTree(pid, "SIGTERM")) return false;
+	await new Promise((resolve) => setTimeout(resolve, KILL_ESCALATE_MS));
+	signalPosixProcessTree(pid, "SIGKILL");
+	return true;
 }
 
 /** The stream surface the manager reads off a shell: whatever a child-like process offers as stdout/stderr. */
@@ -954,6 +946,7 @@ export class BackgroundShellManager {
 					: spawn(program, programArgs, {
 							cwd,
 							windowsHide: true,
+							detached: process.platform !== "win32",
 							env: proxyEnv ? { ...process.env, ...proxyEnv } : process.env,
 							stdio: seccompProgram === undefined ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", "pipe"],
 						});

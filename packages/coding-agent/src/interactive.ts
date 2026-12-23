@@ -270,15 +270,7 @@ import {
 	PROVIDER_PICKER_TITLE,
 	providerPickerItems,
 } from "./model-picker.ts";
-import {
-	budgetVerdict,
-	createModelChainResolver,
-	modelRefKey,
-	resolveRoles,
-	roleCeilings,
-	roleOrder,
-	seatsByRef,
-} from "./model-roles.ts";
+import { budgetVerdict, createModelChainResolver, resolveRoles, roleCeilings, roleOrder } from "./model-roles.ts";
 import { loadOutputStylesWithNotes, resolveOutputStyle, withheldProjectOutputStyles } from "./output-styles.ts";
 import { createPlanModeCallbacks, createPlanModeTools, createPlanTasks, type PlanModeCallbacks } from "./plan-mode.ts";
 import { type PlanSnapshot, readPlanSnapshot, reanchorPlanSnapshot, writePlanSnapshot } from "./plan-snapshot.ts";
@@ -1025,7 +1017,6 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// here from the same resolution as the orders, because the two are one
 	// decision: the seat a model belongs to is what decides both where its
 	// fallbacks descend from and whose budget it spends.
-	const seatTable = seatsByRef(resolvedRoles);
 	const roleOrders = [
 		roleOrder(mainSeat, resolvedRoles.main.fallback, globalFallbacks),
 		...(resolvedRoles.plan.model
@@ -1323,6 +1314,10 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// live session at that point, through the same path a mid-session
 	// `tools/list_changed` takes.
 	const mcpConnections: McpConnection[] = [];
+	// Set once teardown begins. Startup and `/mcp approve` connects that land
+	// later are closed immediately instead of pushing a child that nobody will
+	// disconnect before the process exits.
+	let mcpClosing = false;
 	// The confiner rides along in the options: each stdio server is wrapped at
 	// its spawn under the same policy the Bash tool builds.
 	const mcpConnectStarted = connectAllMcpServers(mcpConfig, approvedMcpServers, { confine: spawnConfine });
@@ -1376,12 +1371,18 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// `error` row on its connection.
 	void mcpConnectStarted
 		.then((connections) => {
+			if (mcpClosing) {
+				void disconnectAllMcpServers(connections);
+				return;
+			}
 			mcpConnections.push(...connections);
 			markStartup("mcp connected");
 			for (const connection of connections) connection.onToolsChanged = onMcpToolsChanged;
 			refreshMcpToolsOnce();
 		})
-		.catch(() => {});
+		.catch((error) => {
+			console.error(`Warning: MCP connection pass failed: ${error instanceof Error ? error.message : String(error)}`);
+		});
 
 	// ---- subagents, skills, plan mode ----
 	// The "!" shell passthrough, built after the session for the same reason the
@@ -1889,17 +1890,15 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// and subagents. What is left here is what only the interactive app has:
 		// the PreCompact hook, whose veto it reports, and the transcript.
 		checkCompaction: compactionWiring.checkCompaction,
-		// The spending ceiling, asked before every request of this seat's own
-		// loop: the model about to answer names the seat (a model no seat owns
-		// is never gated), and the spend is the session's cumulative total at
-		// that moment — the conversation in front of the user, subagents
-		// included, since their money is booked into the same total. Read
-		// through the tracker rather than captured: `/resume` reseeds it and
-		// every turn moves it, and `/model` moves which seat is answering.
-		checkBudget: ({ model: answering }) => {
-			const seat = seatTable.get(modelRefKey(answering));
-			if (!seat) return { action: "ok" };
-			return budgetVerdict(costTracker.sessionState.totalCostUSD, seat);
+		// The spending ceiling belongs to the seat that owns this loop, not to
+		// whichever model `/model` or an explicit `--model` put on it: main for a
+		// normal conversation, plan while plan mode is active. Read live so
+		// `/resume` and mode switches are seen; the spend is the session total.
+		checkBudget: () => {
+			const role = sessionRef?.permissionMode === "plan" ? "plan" : "main";
+			const budgetUSD = resolvedRoles[role].budgetUSD;
+			if (budgetUSD === undefined) return { action: "ok" };
+			return budgetVerdict(costTracker.sessionState.totalCostUSD, { role, budgetUSD });
 		},
 		// The line under `Error:` when a run ends on a classified provider
 		// failure. Named here rather than in the agent because every sentence it
@@ -2721,6 +2720,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				recoveredShells: observeRecoveredShells(recoveredShells),
 				refreshBackgroundShells: publishShells,
 				settings,
+				mcpClosing: () => mcpClosing,
 				localModel: () => resolvedRoles.local.model,
 				// The names startup took from `settings.env` rather than from the
 				// shell. `/config` needs the split to say which key the process is
@@ -3089,10 +3089,10 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// Spending it while the user is away, on a pass nobody asked for, would
 		// turn a budget into advice.
 		canSpend: () => {
-			const target = sessionRef?.model ?? model;
-			const seat = seatTable.get(modelRefKey(target));
-			if (!seat) return true;
-			return budgetVerdict(costTracker.sessionState.totalCostUSD, seat).action !== "blocked";
+			const role = sessionRef?.permissionMode === "plan" ? "plan" : "main";
+			const budgetUSD = resolvedRoles[role].budgetUSD;
+			if (budgetUSD === undefined) return true;
+			return budgetVerdict(costTracker.sessionState.totalCostUSD, { role, budgetUSD }).action !== "blocked";
 		},
 		preCompact: () => compactionWiring.runPreCompact("idle"),
 		noteRequest: (at) => compactionWiring.noteRequest(at),
@@ -3227,9 +3227,10 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// left behind a REPL that has already quit. Best effort — a close that fails
 	// must not hold the exit — and before the summary below, so the line about how
 	// to come back is written while nothing else is still unwinding.
-	// The startup connect may still be in flight when the window closes: give
-	// it a moment to land so its servers are closed rather than orphaned, but
-	// never hold a quit for the full connect budget.
+	// The startup connect may still be in flight when the window closes: mark
+	// shutting down first so late arrivals close themselves immediately, give it
+	// a moment to land, then close everything already held.
+	mcpClosing = true;
 	await Promise.race([mcpConnectStarted.catch(() => {}), new Promise((resolve) => setTimeout(resolve, 2000))]);
 	await disconnectAllMcpServers(mcpConnections);
 
@@ -3573,6 +3574,8 @@ interface AppCommandContext {
 	/** Republish the status row after a shell changes state outside the poll. */
 	refreshBackgroundShells(): void;
 	settings: Settings;
+	/** Whether MCP teardown has begun; a late approval connect must not be orphaned. */
+	mcpClosing?: () => boolean;
 	/** The resolved `roles.local` seat; `/btw` prefers it for side questions. */
 	localModel?: () => Model | undefined;
 	/**
@@ -5041,29 +5044,40 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 				persistMcpApproval(ctx.cwd, serverName, ctx.home);
 				// Under the session's confiner like the startup connects: approval
 				// decides *whether* the server runs, not what holds it.
-				void connectMcpServer(serverName, config, { confine: ctx.spawnConfine }).then((connection) => {
-					ctx.mcpConnections.push(connection);
-					// This connection appeared after the startup attach loop ran its
-					// one pass, so it is wired here or a later tool-list change on
-					// this server reaches nobody: the session would keep the list
-					// this approval handed it, while the workers that read the
-					// connections live would move ahead of it.
-					if (ctx.onMcpToolsChanged) connection.onToolsChanged = ctx.onMcpToolsChanged;
-					const index = ctx.pendingMcpApprovals.indexOf(serverName);
-					if (index !== -1) ctx.pendingMcpApprovals.splice(index, 1);
-					// Tools sit above the system prompt and the transcript, and a
-					// provider keys its cache on them: one appended tool discards every
-					// tier below it. Registered, this reads as the deliberate change it
-					// is; unregistered, `/cache` would name it a bug.
-					ctx.cache?.note?.("mcp tools added");
-					ctx.getSession()?.setTools([...(ctx.getSession()?.tools ?? []), ...connection.tools]);
-					pushInfo(
-						ctx.handle,
-						connection.error
-							? `Approved "${serverName}" but connection failed: ${connection.error}`
-							: `Approved "${serverName}" — connected with ${connection.tools.length} tools.`,
-					);
-				});
+				void connectMcpServer(serverName, config, { confine: ctx.spawnConfine })
+					.then((connection) => {
+						if (ctx.mcpClosing?.()) {
+							void disconnectAllMcpServers([connection]);
+							return;
+						}
+						ctx.mcpConnections.push(connection);
+						// This connection appeared after the startup attach loop ran its
+						// one pass, so it is wired here or a later tool-list change on
+						// this server reaches nobody: the session would keep the list
+						// this approval handed it, while the workers that read the
+						// connections live would move ahead of it.
+						if (ctx.onMcpToolsChanged) connection.onToolsChanged = ctx.onMcpToolsChanged;
+						const index = ctx.pendingMcpApprovals.indexOf(serverName);
+						if (index !== -1) ctx.pendingMcpApprovals.splice(index, 1);
+						// Tools sit above the system prompt and the transcript, and a
+						// provider keys its cache on them: one appended tool discards every
+						// tier below it. Registered, this reads as the deliberate change it
+						// is; unregistered, `/cache` would name it a bug.
+						ctx.cache?.note?.("mcp tools added");
+						ctx.getSession()?.setTools([...(ctx.getSession()?.tools ?? []), ...connection.tools]);
+						pushInfo(
+							ctx.handle,
+							connection.error
+								? `Approved "${serverName}" but connection failed: ${connection.error}`
+								: `Approved "${serverName}" — connected with ${connection.tools.length} tools.`,
+						);
+					})
+					.catch((error) => {
+						pushInfo(
+							ctx.handle,
+							`Approved "${serverName}" but connection failed: ${error instanceof Error ? error.message : String(error)}`,
+						);
+					});
 				return true;
 			}
 

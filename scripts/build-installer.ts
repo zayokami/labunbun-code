@@ -22,28 +22,46 @@ const REGISTRY_KEYS = [
 	"HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Inno Setup 6_is1",
 ];
 
+/**
+ * Windows `where` and `reg` write in the console's active code page, so a
+ * non-ASCII profile or Program Files path decoded as UTF-8 came out garbled.
+ * PowerShell runs with its output encoding pinned to UTF-8 instead.
+ */
+function runPowerShellUtf8(script: string): { status: number | null; stdout: string } {
+	const prelude = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; ";
+	const result = spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", prelude + script], {
+		encoding: "utf8",
+		windowsHide: true,
+	});
+	return { status: result.status, stdout: result.stdout ?? "" };
+}
+
 function fromPath(): string | undefined {
-	const found = spawnSync("where", ["ISCC.exe"], { encoding: "utf8", windowsHide: true });
+	const found = runPowerShellUtf8(
+		"Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source",
+	);
 	if (found.status !== 0) return undefined;
-	return found.stdout
+	const row = found.stdout
 		.split(/\r?\n/)
-		.map((row) => row.trim())
-		.find((row) => row.length > 0 && existsSync(row));
+		.map((line) => line.trim())
+		.find((line) => line.length > 0);
+	return row !== undefined && existsSync(row) ? row : undefined;
 }
 
 function fromRegistry(): string | undefined {
-	for (const key of REGISTRY_KEYS) {
-		const found = spawnSync("reg", ["query", key, "/v", "InstallLocation"], {
-			encoding: "utf8",
-			windowsHide: true,
-		});
-		if (found.status !== 0) continue;
-		const match = found.stdout.match(/REG_SZ\s+(.+)/);
-		if (!match) continue;
-		const candidate = join(match[1].trim(), "ISCC.exe");
-		if (existsSync(candidate)) return candidate;
-	}
-	return undefined;
+	const keys = REGISTRY_KEYS.map((key) => key.replace(/^([A-Z]+)\\/, "$1:\\"));
+	const script =
+		`foreach ($k in @(${keys.map((key) => `'${key}'`).join(",")})) { ` +
+		"try { $v = (Get-ItemProperty -Path $k -ErrorAction Stop).InstallLocation; " +
+		"if ($v) { Write-Output $v; break } } catch {} }";
+	const found = runPowerShellUtf8(script);
+	const location = found.stdout
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.find((line) => line.length > 0);
+	if (location === undefined) return undefined;
+	const candidate = join(location, "ISCC.exe");
+	return existsSync(candidate) ? candidate : undefined;
 }
 
 function fromDefaultDirectories(): string | undefined {

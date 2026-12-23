@@ -101,14 +101,7 @@ import { advisoryHookFailures, type HooksRuntime, sessionHookDeps, snapshotHooks
 import { loadMemoryFiles, loadPathRules } from "./memory.ts";
 import { writeMissionRecord } from "./mission-ledger.ts";
 import { noToolCallingNotice } from "./model-offer.ts";
-import {
-	budgetVerdict,
-	createModelChainResolver,
-	modelRefKey,
-	resolveRoles,
-	roleOrder,
-	seatsByRef,
-} from "./model-roles.ts";
+import { budgetVerdict, createModelChainResolver, resolveRoles, roleOrder } from "./model-roles.ts";
 import { loadOutputStylesWithNotes, resolveOutputStyle } from "./output-styles.ts";
 import {
 	createRepoMapService,
@@ -1239,7 +1232,6 @@ class AcpAgent {
 		// Which seat owns which model ref, and the ceiling it carries — the
 		// lookup the budget gate runs on every request, from the same resolution
 		// as the orders because the seat a model belongs to decides both.
-		const seatTable = seatsByRef(resolvedRoles);
 		const roleOrders = [
 			roleOrder(mainSeat, resolvedRoles.main.fallback, globalFallbacks),
 			...(resolvedRoles.compaction.model
@@ -1425,14 +1417,14 @@ class AcpAgent {
 				// The summary accumulator is added for the one request the
 				// transcript does not keep, and the dropped one for the turns the
 				// summary replaced and the swap removed.
-				checkBudget: ({ model: answering }) => {
-					const seat = seatTable.get(modelRefKey(answering));
-					if (!seat) return { action: "ok" };
+				checkBudget: () => {
+					const budgetUSD = resolvedRoles.main.budgetUSD;
+					if (budgetUSD === undefined) return { action: "ok" };
 					const spent =
 						costStateFromMessages(session.messages).totalCostUSD +
 						summaryUsage.state.totalCostUSD +
 						droppedUsage.state.totalCostUSD;
-					return budgetVerdict(spent, seat);
+					return budgetVerdict(spent, { role: "main", budgetUSD });
 				},
 				errorRemedy,
 				spillOutput: (request) => writeToolOutput(request, { cwd, sessionId, home }),

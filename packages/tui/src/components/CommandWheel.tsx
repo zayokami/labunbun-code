@@ -48,11 +48,11 @@ export function CommandWheel({ entries, index, padHints = false }: CommandWheelP
 					})}
 				</Box>
 			)}
-			{padHints ? (
-				<Box marginTop={1}>
-					<Text dimColor>✕ run · ↑/↓ move · L1/R1 page · ○ close</Text>
-				</Box>
-			) : null}
+			<Box marginTop={1}>
+				<Text dimColor>
+					{padHints ? "✕ run · ↑/↓ move · L1/R1 page · ○ close" : "Enter run · ↑/↓ move · PgUp/PgDn page · Esc close"}
+				</Text>
+			</Box>
 		</Box>
 	);
 }

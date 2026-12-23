@@ -83,7 +83,13 @@ interface RunResult {
  */
 async function runCaptured(
 	harness: Harness,
-	options: { steps: FauxStep[]; format?: "text" | "json"; noSession?: boolean; resumeSessionId?: string },
+	options: {
+		steps: FauxStep[];
+		format?: "text" | "json";
+		noSession?: boolean;
+		resumeSessionId?: string;
+		modelRef?: string;
+	},
 ): Promise<RunResult> {
 	const requests: string[] = [];
 	const faux = fauxProvider(options.steps);
@@ -108,6 +114,7 @@ async function runCaptured(
 			cwd: harness.cwd,
 			noSession: options.noSession,
 			resumeSessionId: options.resumeSessionId,
+			modelRef: options.modelRef,
 			outputFormat: options.format ?? "json",
 			streamFn,
 			home: harness.home,
@@ -180,6 +187,20 @@ describe("a `-p` run resumed past its seat's budget", () => {
 			"[session ended: error — Budget reached: $2.5000 spent of the $0.5000 budget for roles.main. " +
 				"Raise roles.main.budgetUSD or switch models.]",
 		);
+	});
+
+	test("the main ceiling still applies after an explicit --model switches models", async () => {
+		const harness = makeHarness();
+		const sessionId = await spentSession(harness, 0.5);
+
+		const second = await runCaptured(harness, {
+			steps: [{ text: "should not run" }],
+			resumeSessionId: sessionId,
+			modelRef: "anthropic/claude-sonnet-4-5",
+		});
+
+		expect(second.requests).toEqual([]);
+		expect(second.code).toBe(1);
 	});
 
 	test("a ceiling above what was spent is not a refusal", async () => {

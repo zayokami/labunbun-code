@@ -76,14 +76,7 @@ import { advisoryHookFailures, sessionHookDeps, snapshotHooks } from "./hooks.ts
 import { loadMemoryFiles, loadPathRules, withheldProjectMemoryFiles } from "./memory.ts";
 import { writeMissionRecord } from "./mission-ledger.ts";
 import { noToolCallingNotice } from "./model-offer.ts";
-import {
-	budgetVerdict,
-	createModelChainResolver,
-	modelRefKey,
-	resolveRoles,
-	roleOrder,
-	seatsByRef,
-} from "./model-roles.ts";
+import { budgetVerdict, createModelChainResolver, resolveRoles, roleOrder } from "./model-roles.ts";
 import { supportsOutputSchema } from "./output-schema.ts";
 import { loadOutputStylesWithNotes, resolveOutputStyle, withheldProjectOutputStyles } from "./output-styles.ts";
 import { enclosingRepositoryRoot, withheldDefinitionNotice } from "./project-trust.ts";
@@ -642,7 +635,6 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 	// Which seat owns which model ref, and the ceiling it carries — the lookup
 	// the budget gate runs on every request, from the same resolution as the
 	// orders because the seat a model belongs to decides both.
-	const seatTable = seatsByRef(resolvedRoles);
 	const roleOrders = [
 		roleOrder(mainSeat, resolvedRoles.main.fallback, globalFallbacks),
 		...(resolvedRoles.compaction.model
@@ -1077,10 +1069,10 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 			// already spent — plus the accumulators whose bookings never enter the
 			// transcript: the subagents' runs and the summary call. The same sum
 			// the JSON result reports.
-			checkBudget: ({ model: answering }) => {
-				const seat = seatTable.get(modelRefKey(answering));
-				if (!seat) return { action: "ok" };
-				return budgetVerdict(totalSpendUSD(), seat);
+			checkBudget: () => {
+				const budgetUSD = resolvedRoles.main.budgetUSD;
+				if (budgetUSD === undefined) return { action: "ok" };
+				return budgetVerdict(totalSpendUSD(), { role: "main", budgetUSD });
 			},
 			// The line printed under the error when a run ends on a classified
 			// provider failure — the same sentence the REPL shows. A scripted run
