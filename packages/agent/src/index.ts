@@ -1,4 +1,4 @@
-export const AGENT_PACKAGE_VERSION = "0.1.0.5";
+export const AGENT_PACKAGE_VERSION = "0.1.0.6";
 
 // Activity heatmap and streaks, aggregated from the session files on disk
 export {

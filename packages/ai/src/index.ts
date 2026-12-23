@@ -1,4 +1,4 @@
-export const AI_PACKAGE_VERSION = "0.1.0.5";
+export const AI_PACKAGE_VERSION = "0.1.0.6";
 
 // Prompt caching
 export {
