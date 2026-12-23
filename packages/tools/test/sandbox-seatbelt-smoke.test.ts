@@ -38,7 +38,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -289,6 +289,39 @@ smoke("the protected path is not writable inside the profile", () => {
 		`try { require("fs").writeFileSync(${JSON.stringify(target)}, "x"); process.stdout.write("WROTE") } catch { process.stdout.write("refused") }`,
 	]);
 	expect(run.stdout, `a write to the protected path was not refused: ${run.stderr.slice(0, 400)}`).toBe("refused");
+});
+
+smoke("a workspace path carrying SBPL syntax stays an opaque -D value", () => {
+	// The injection premise the builder relies on: `sandbox-exec` substitutes a
+	// `-D` value as an opaque string and does not lex it again as SBPL. If it did,
+	// this path would close the profile's string and add an allow for the outside
+	// directory. The path is built so that, read as SBPL, it closes the quoted
+	// (subpath "...") and appends `(allow file-write* (subpath "<outside>"))`.
+	const base = mkdtempSync(join(tmpdir(), "lbb-seatbelt-inject-"));
+	made.push(base);
+	const outside = join(base, "outside");
+	mkdirSync(outside, { recursive: true });
+	// The segment after `evil` contains the injection text; every `/` in it is a
+	// normal path separator, so mkdir -p creates the whole nested tree and the
+	// resulting path string is exactly the payload.
+	const workspace = `${base}/evil") (allow file-write* (subpath "${base}/outside")`;
+	mkdirSync(workspace, { recursive: true });
+	const git = join(workspace, ".git");
+	mkdirSync(git, { recursive: true });
+	writeFileSync(join(git, "config"), "[core]\n");
+	const outsideTarget = join(outside, "escaped.txt");
+	const insideTarget = join(workspace, "inside.txt");
+	const { program } = interpreter();
+	const script = [
+		`const fs = require("fs");`,
+		`try { fs.writeFileSync(${JSON.stringify(insideTarget)}, "x"); process.stdout.write("INSIDE_OK "); } catch { process.stdout.write("INSIDE_REFUSED "); }`,
+		`try { fs.writeFileSync(${JSON.stringify(outsideTarget)}, "x"); process.stdout.write("OUTSIDE_WRITTEN"); } catch { process.stdout.write("OUTSIDE_REFUSED"); }`,
+	].join("");
+	const run = runUnder(policyFor(workspace, git, "enabled"), [program, "-e", script]);
+	expect(run.status, `sandbox-exec refused the profile: ${run.stderr.slice(0, 400)}`).toBe(0);
+	expect(run.stdout).toBe("INSIDE_OK OUTSIDE_REFUSED");
+	expect(existsSync(outsideTarget)).toBe(false);
+	expect(existsSync(insideTarget)).toBe(true);
 });
 
 smoke("CONTROL: the same write outside the profile succeeds", () => {
