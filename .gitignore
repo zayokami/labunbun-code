@@ -4,7 +4,7 @@ dist/
 .DS_Store
 .claude
 CLAUDE.md
-AGENT.md
+AGENTS.md
 
 # `bun run test:coverage` writes the lcov report here.
 /coverage/
