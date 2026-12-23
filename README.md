@@ -656,7 +656,7 @@ Use these commands in the terminal.
 | Command | Purpose |
 |---------|---------|
 | `/status` | Show the model, the context use, the cost, and the settings. |
-| `/model [provider/id]` | Show the model, or change it. |
+| `/model [provider/id]` | Show the model, or change it: pick a provider, then a model (type to filter; Esc goes back a level). |
 | `/login [claude\|chatgpt\|gemini\|<code#state>]` | Sign in to a subscription. The tool opens a browser. A pasted code completes the Claude or Gemini sign-in. |
 | `/logout [claude\|chatgpt\|gemini]` | Sign out of a subscription. |
 | `/mode [mode]` | Show the permission mode, or change it. |

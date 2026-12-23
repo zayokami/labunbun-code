@@ -14,31 +14,42 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CatalogRefresh, clearDiscovery, resolveModel, setProviderCatalogue } from "@labunbun/ai";
+import { type CatalogRefresh, clearDiscovery, type Model, resolveModel, setProviderCatalogue } from "@labunbun/ai";
 import { createStore, initialUiState, type UiState } from "@labunbun/tui";
 import { type AppCommandContext, handleAppCommand } from "../src/interactive.ts";
+import { BACK_TO_PROVIDERS_LABEL, PROVIDER_PICKER_TITLE } from "../src/model-picker.ts";
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** One scripted picker answer: a plain index, null for cancel, or a function of the listing. */
+type Answer = number | null | ((listing: Listing) => number | null);
 
 /** What the picker was handed, and what the command put in the transcript. */
 interface Listing {
 	title: string;
 	items: Array<{ label: string; description?: string }>;
+	options?: { initialIndex?: number };
 }
 
 function makeCtx(refreshCatalog?: () => Promise<CatalogRefresh | undefined>) {
 	const home = mkdtempSync(join(tmpdir(), "lbb-model-command-"));
 	const store = createStore<UiState>({ ...initialUiState(false) });
 	const listings: Listing[] = [];
+	const answers: Answer[] = [];
+	const switched: string[] = [];
+	let currentModel: Model | undefined;
 	let asked = 0;
 
 	const ctx = {
-		getSession: () => null,
+		getSession: () => (currentModel === undefined ? null : { model: currentModel }),
 		handle: {
 			store,
-			pickFromList: (title: string, items: Listing["items"]) => {
-				listings.push({ title, items });
-				return Promise.resolve(null);
+			pickFromList: (title: string, items: Listing["items"], options?: Listing["options"]) => {
+				const listing: Listing = { title, items, options };
+				listings.push(listing);
+				const next = answers.shift();
+				const answer = typeof next === "function" ? next(listing) : next;
+				return Promise.resolve(answer === undefined ? null : answer);
 			},
 		},
 		home,
@@ -57,13 +68,23 @@ function makeCtx(refreshCatalog?: () => Promise<CatalogRefresh | undefined>) {
 		baseRules: [],
 		sessionRules: [],
 		commands: [],
-		switchModel: () => {},
+		switchModel: (ref: string) => {
+			switched.push(ref);
+		},
 	} as unknown as AppCommandContext;
 
 	return {
 		ctx,
 		store,
 		asked: () => asked,
+		switched: () => switched,
+		setCurrentModel: (model: Model | undefined) => {
+			currentModel = model;
+		},
+		/** Queue answers for the pickers the command is about to open. */
+		answer: (...values: Answer[]) => {
+			answers.push(...values);
+		},
 		clean: () => {
 			clearDiscovery();
 			rmSync(home, { recursive: true, force: true });
@@ -90,6 +111,17 @@ function makeCtx(refreshCatalog?: () => Promise<CatalogRefresh | undefined>) {
 const refs = (listing: Listing): string[] =>
 	listing.items.map((item) => item.description?.split(" · ")[0] ?? "").filter(Boolean);
 
+/** The vendor label of a provider row without the active/selection marker. */
+const providerName = (label: string): string => label.replace(/^[* ]+/, "").trim();
+
+/** A scripted answer that picks the provider row with this label. */
+const pickProvider =
+	(label: string) =>
+	(listing: Listing): number | null => {
+		const index = listing.items.findIndex((item) => providerName(item.label) === label);
+		return index >= 0 ? index : null;
+	};
+
 describe("/model with no argument", () => {
 	test("asks the providers, then lists only what came back", async () => {
 		const h = makeCtx(async () => {
@@ -99,15 +131,20 @@ describe("/model with no argument", () => {
 			return { checked: ["openai"], dropped: ["openai/gpt-6.1-terra"], added: [] };
 		});
 		try {
+			h.answer(pickProvider("OpenAI"), null);
 			handleAppCommand("/model", h.ctx);
-			const listing = await h.listing();
+			const providers = await h.listing(0);
+			const listing = await h.listing(1);
 
 			// Asked exactly once, and asked before anything was offered: the rows
 			// below cannot come from the table startup left behind.
 			expect(h.asked()).toBe(1);
+			expect(providers.title).toBe(PROVIDER_PICKER_TITLE);
+			const openai = providers.items.find((item) => providerName(item.label) === "OpenAI");
+			expect(openai?.description).toBe("1 model");
+			expect(listing.title).toBe("Switch model — OpenAI");
 			expect(refs(listing)).toContain("openai/gpt-6.1-sol");
 			expect(refs(listing)).not.toContain("openai/gpt-6.1-terra");
-			expect(listing.title).toBe("Switch model");
 
 			// And the row that went away is named rather than left as a mystery.
 			expect(h.info()).toContain("openai/gpt-6.1-terra not listed by the provider any more");
@@ -145,8 +182,10 @@ describe("/model with no argument", () => {
 		// not switch".
 		const h = makeCtx();
 		try {
+			h.answer(pickProvider("OpenAI"), null);
 			handleAppCommand("/model", h.ctx);
-			const listing = await h.listing();
+			await h.listing(0);
+			const listing = await h.listing(1);
 			expect(h.asked()).toBe(0);
 			expect(refs(listing)).toContain("openai/gpt-6.1-sol");
 			expect(refs(listing)).toContain("openai/gpt-6.1-terra");
@@ -163,9 +202,93 @@ describe("/model with no argument", () => {
 			throw new Error("probe exploded");
 		});
 		try {
+			h.answer(pickProvider("OpenAI"), null);
 			handleAppCommand("/model", h.ctx);
-			const listing = await h.listing();
+			await h.listing(0);
+			const listing = await h.listing(1);
 			expect(refs(listing)).toContain("openai/gpt-6.1-sol");
+		} finally {
+			h.clean();
+		}
+	});
+
+	test("groups the first dialog by vendor, with readable labels and counts", async () => {
+		const h = makeCtx();
+		try {
+			handleAppCommand("/model", h.ctx);
+			const providers = await h.listing(0);
+			expect(providers.title).toBe(PROVIDER_PICKER_TITLE);
+			const labels = providers.items.map((item) => providerName(item.label));
+			// Anthropic and OpenAI lead, the rest follow by readable vendor label.
+			expect(labels[0]).toBe("Anthropic (Claude)");
+			expect(labels[1]).toBe("OpenAI");
+			expect(labels).toContain("DeepSeek");
+			expect(labels).toContain("MiniMax");
+			expect(labels).toContain("OpenCode Zen");
+			const anthropic = providers.items.find((item) => providerName(item.label) === "Anthropic (Claude)");
+			expect(anthropic?.description).toMatch(/^\d+ models$/);
+			// Every provider label is the readable one from the config hub, not the raw id.
+			expect(labels).not.toContain("anthropic");
+			expect(labels).not.toContain("opencode-zen");
+		} finally {
+			h.clean();
+		}
+	});
+
+	test("opens on the current provider and model, and switches to the chosen model", async () => {
+		const h = makeCtx();
+		const current = resolveModel("openai/gpt-6.1-terra");
+		expect(current).toBeDefined();
+		h.setCurrentModel(current);
+		try {
+			h.answer(
+				(listing) => listing.items.findIndex((item) => item.label.startsWith("* ")),
+				(listing) => {
+					const active = listing.items.findIndex((item) => item.label.startsWith("* "));
+					return active <= 0 ? 1 : 0;
+				},
+			);
+			handleAppCommand("/model", h.ctx);
+			const providers = await h.listing(0);
+			const openaiIndex = providers.items.findIndex((item) => providerName(item.label) === "OpenAI");
+			expect(providers.options?.initialIndex).toBe(openaiIndex);
+			expect(providers.items[openaiIndex]?.label.startsWith("* ")).toBe(true);
+			expect(providers.items[openaiIndex]?.description).toContain("current:");
+			const models = await h.listing(1);
+			expect(models.title).toBe("Switch model — OpenAI");
+			const activeModel = models.items.findIndex((item) => item.label.startsWith("* "));
+			expect(activeModel).toBeGreaterThanOrEqual(0);
+			const chosenIndex = activeModel <= 0 ? 1 : 0;
+			const chosenRef = models.items[chosenIndex]?.description?.split(" · ")[0];
+			if (chosenRef === undefined) throw new Error("the chosen row carried no model reference");
+			expect(h.switched()).toEqual([chosenRef]);
+		} finally {
+			h.clean();
+		}
+	});
+
+	test("Esc in the model list and the Back row both return to the provider list", async () => {
+		const h = makeCtx();
+		try {
+			h.answer(
+				pickProvider("OpenAI"),
+				null,
+				pickProvider("OpenAI"),
+				(listing) => listing.items.findIndex((item) => item.label === BACK_TO_PROVIDERS_LABEL),
+				null,
+			);
+			handleAppCommand("/model", h.ctx);
+			const p0 = await h.listing(0);
+			const m0 = await h.listing(1);
+			const p1 = await h.listing(2);
+			expect(p0.title).toBe(PROVIDER_PICKER_TITLE);
+			expect(m0.title).toBe("Switch model — OpenAI");
+			expect(p1.title).toBe(PROVIDER_PICKER_TITLE);
+			expect(p1.options?.initialIndex).toBe(p0.items.findIndex((item) => providerName(item.label) === "OpenAI"));
+			await h.listing(3);
+			const p2 = await h.listing(4);
+			expect(p2.title).toBe(PROVIDER_PICKER_TITLE);
+			expect(h.switched()).toEqual([]);
 		} finally {
 			h.clean();
 		}

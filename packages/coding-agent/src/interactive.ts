@@ -224,7 +224,6 @@ import {
 	postSignInModelNotice,
 	requestPathPermits,
 	type SubscriptionSignIns,
-	unrunnableSuffix,
 } from "./credential-presence.ts";
 import { errorRemedy } from "./error-remedy.ts";
 import { createExitGuard } from "./exit-guard.ts";
@@ -264,6 +263,14 @@ import {
 } from "./memory.ts";
 import { formatMissionSummary, readMissionRecord, writeMissionRecord } from "./mission-ledger.ts";
 import { noToolCallingNotice, offeredModels } from "./model-offer.ts";
+import {
+	activeProviderIndex,
+	groupModelsByProvider,
+	modelPickerItems,
+	modelPickerTitle,
+	PROVIDER_PICKER_TITLE,
+	providerPickerItems,
+} from "./model-picker.ts";
 import {
 	budgetVerdict,
 	createModelChainResolver,
@@ -4615,29 +4622,43 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 					if (notice) pushInfo(handleRef, notice);
 				}
 				// Which models may be offered is a question about what a session can
-				// do, not about how a row looks — see `offeredModels`.
-				const models = offeredModels();
-				// Opened on the model in use, so Enter without moving anything keeps
-				// it rather than switching to whichever happens to be first.
-				const active = models.findIndex((m) => current && m.provider === current.provider && m.id === current.id);
+				// do, not about how a row looks — see `offeredModels`. They are
+				// grouped by provider so the first dialog stays a short list of
+				// vendors instead of hundreds of models in one place.
+				const groups = groupModelsByProvider(offeredModels());
 				// Read when the picker opens, not cached from startup: `/login` may
 				// have landed since, and the rows must show what that changed.
 				const signIns = await detectSubscriptionSignIns({ home: ctx.home });
-				const items = models.map((m, i) => {
-					const suffix = unrunnableSuffix(m, signIns);
-					// The display name leads and the wire reference follows: two rows
-					// reading `anthropic/claude-sonnet-5` and `anthropic/claude-sonnet-5-1`
-					// are a choice nobody can make at a glance, and the id is still what
-					// /model <ref> takes, so it stays on the row rather than being lost.
-					return {
-						label: `${i === active ? "* " : "  "}${m.name}`,
-						description: `${m.provider}/${m.id} · ${Math.round(m.contextWindow / 1000)}k context${suffix ? ` — ${suffix}` : ""}`,
-					};
-				});
-				const index = await handleRef.pickFromList("Switch model", items, { initialIndex: Math.max(active, 0) });
-				if (index === null || index < 0 || index >= models.length) return;
-				const chosen = models[index];
-				ctx.switchModel(`${chosen.provider}/${chosen.id}`);
+				// Opened on the provider (and then the model) in use, so Enter without
+				// moving anything keeps it rather than switching to the first row.
+				let providerStart = Math.max(activeProviderIndex(groups, current), 0);
+				for (;;) {
+					const providerIndex = await handleRef.pickFromList(
+						PROVIDER_PICKER_TITLE,
+						providerPickerItems(groups, current),
+						{ initialIndex: providerStart },
+					);
+					// Esc in the provider list leaves the command; Esc in a model list
+					// below goes back one level instead (and the Back row does the same).
+					if (providerIndex === null || providerIndex < 0 || providerIndex >= groups.length) return;
+					const group = groups[providerIndex];
+					if (group === undefined) return;
+					providerStart = providerIndex;
+					const activeInGroup =
+						current === undefined
+							? -1
+							: group.models.findIndex((model) => model.provider === current.provider && model.id === current.id);
+					const modelIndex = await handleRef.pickFromList(
+						modelPickerTitle(group),
+						modelPickerItems(group, current, signIns),
+						{ initialIndex: Math.max(activeInGroup, 0) },
+					);
+					if (modelIndex === null || modelIndex === group.models.length) continue;
+					const chosen = group.models[modelIndex];
+					if (chosen === undefined) continue;
+					ctx.switchModel(`${chosen.provider}/${chosen.id}`);
+					return;
+				}
 			})();
 			return true;
 		}

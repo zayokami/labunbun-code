@@ -29,6 +29,8 @@ commands, and SHA-256 checksums.
 
 ### Changed
 
+- **`/model` is a two-level picker grouped by provider.** The first dialog lists vendors with their readable labels (from the config hub), model counts and a current-model marker, ordered Anthropic and OpenAI first; choosing one opens that provider's models, still type-to-filter, with the current model highlighted. Esc in the model list and the trailing `← Back to providers` row go back one level; the flat list of all 400+ offered models is gone.
+
 - **The workspace runs on Bun instead of pnpm.** `packageManager` is now
   `bun@1.5.0`, dependencies resolve from `bun.lock` (migrated from the pnpm
   lockfile with the same pinned versions), and `pnpm-workspace.yaml` and

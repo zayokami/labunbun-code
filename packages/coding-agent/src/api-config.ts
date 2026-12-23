@@ -142,6 +142,11 @@ const PROVIDER_LABELS: Record<string, string> = {
 	xiaomi: "Xiaomi (MiMo)",
 };
 
+/** The human-readable name of a provider id; unknown ids stand for themselves. */
+export function providerLabel(provider: string): string {
+	return PROVIDER_LABELS[provider] ?? provider;
+}
+
 const SIGN_IN_BY_PROVIDER: Record<string, "claude" | "chatgpt" | "gemini"> = {
 	anthropic: "claude",
 	chatgpt: "chatgpt",
@@ -196,7 +201,7 @@ export function configProviders(): ConfigProvider[] {
 		}
 		byId.set(model.provider, {
 			id: model.provider,
-			label: PROVIDER_LABELS[model.provider] ?? model.provider,
+			label: providerLabel(model.provider),
 			envNames,
 			signIn: SIGN_IN_BY_PROVIDER[model.provider],
 			probeable: model.api !== "chatgpt-responses" && model.api !== "gemini-code-assist",
