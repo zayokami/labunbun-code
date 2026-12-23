@@ -1315,19 +1315,11 @@ export function denyReadDirForGrant(dir: string, sid: Uint8Array, grantRoots: re
 	return narrowDirForGrant(dir, sid, grantRoots, "deny-read");
 }
 
-/**
- * `pin-read` is the acquire-time form of `read-only`: the directory is pinned
- * before the grant propagates, so inheritance never carries the full-mask ACE
- * into it and the tree walk from the workspace root skips the protected
- * subtree. It adds a read-only+execute ACE for the container when none is
- * there yet (the normal pre-grant state) instead of expecting the grant to
- * have reached it.
- */
 function narrowDirForGrant(
 	dir: string,
 	sid: Uint8Array,
 	grantRoots: readonly string[],
-	mode: "read-only" | "deny-read" | "pin-read",
+	mode: "read-only" | "deny-read",
 ): ProtectOutcome {
 	const canonical = canonicalPathForChild(dir);
 	const inside = grantRoots.map(canonicalPathForChild).some((root) => isWithinRoot(canonical, root));
@@ -1376,28 +1368,19 @@ function narrowDirForGrant(
 			return copy;
 		});
 		if (!changed) {
-			if (mode === "pin-read") {
-				// Acquire-time pin before the grant: no copy of this SID's ACE
-				// exists yet because inheritance never reached the protected
-				// subtree. Add the read-only+execute ACE (inheritable, so the
-				// reconciling write below gives it to existing descendants) and
-				// pin the DACL so the workspace grant's propagation skips it.
-				next = [...original, allowAce(sid, FILE_READ_EXECUTE)];
-			} else {
-				// A `.git` (or the empty placeholder for an absent one) that is
-				// already protected carries no copy of this grant's ACE because
-				// inheritance is pinned off — another profile for a differently
-				// spelled path of the same workspace, or a placeholder left by an
-				// idle grant. The protection the host chose is respected: a
-				// read-only allow ACE for this SID is added instead of widening
-				// anything else, and the original list and protection state go back
-				// on release. An unprotected object with no ACE for this SID means
-				// the grant never reached it, which stays an error.
-				if (!alreadyProtected) {
-					return { error: `${canonical} carries no allow ACE for the container SID; the grant did not reach it` };
-				}
-				next = [...original, allowAce(sid, FILE_READ_EXECUTE)];
+			// A `.git` (or the empty placeholder for an absent one) that is
+			// already protected carries no copy of this grant's ACE because
+			// inheritance is pinned off — another profile for a differently
+			// spelled path of the same workspace, or a placeholder left by an
+			// idle grant. The protection the host chose is respected: a
+			// read-only allow ACE for this SID is added instead of widening
+			// anything else, and the original list and protection state go back
+			// on release. An unprotected object with no ACE for this SID means
+			// the grant never reached it, which stays an error.
+			if (!alreadyProtected) {
+				return { error: `${canonical} carries no allow ACE for the container SID; the grant did not reach it` };
 			}
+			next = [...original, allowAce(sid, FILE_READ_EXECUTE)];
 		}
 	}
 	const pinError = writeDaclProtection(canonical, buildDacl(next), true);
@@ -2659,29 +2642,6 @@ export function acquireWorkspaceGrant(
 		if (prior === null) continue;
 		protectAsFound.push({ path, aces: acesOf(prior.dacl), ...(prior.protected ? { protected: true } : {}) });
 	}
-	// Pin the protected directories BEFORE the grant is written. Each gets a
-	// read-only+execute ACE for the container and a protected DACL, then a
-	// reconciling write gives that ACE to the existing descendants. The later
-	// workspace grant's propagation stops at the protected directory, so the
-	// full-mask ACE never lands on `.git`'s tree and the workspace walk skips
-	// it — the biggest single saving on a repository with many objects.
-	// Nothing is writable under a read-only grant, so there is nothing to
-	// pin: the mask already refuses every write the protection would. A
-	// protected path handed in anyway is dropped, not refused — it names a
-	// write this grant never grants.
-	if (!readOnly) {
-		for (const dir of [...new Set(protectedRoots.map(canonicalPathForChild))]) {
-			// An absent `<root>\.git` gets an empty placeholder pinned like a
-			// real one, so a command cannot create a writable `.git` (with a
-			// hook in it) while the grant is open. Release removes it again
-			// when still empty; git treats an empty `.git` directory as no
-			// repository and keeps searching upward, so tools are unaffected.
-			if (!ensureProtectedPlaceholder(dir, writeRoots, createdPlaceholders)) continue;
-			const outcome = narrowDirForGrant(dir, sid, writeRoots, "pin-read");
-			if (outcome.error !== undefined) return fail(outcome.error);
-			if (outcome.restore !== undefined) protectRestores.push(outcome.restore);
-		}
-	}
 	for (const { root, mask } of plan) {
 		// Storage-faithful for the same reason as the protected list above:
 		// the rollback replays this through the raw writer.
@@ -2698,6 +2658,34 @@ export function acquireWorkspaceGrant(
 		// can stage a copy the user owns (see toolchain-stage.ts).
 		if (grantError !== null) return fail(grantError, grantError.endsWith("failed (5)") ? root : undefined);
 		touched.push({ root, aces });
+	}
+	// The protected directories, narrowed now that the grant is on disk: each
+	// one has just received the SID's ACE by inheritance, and that copy is
+	// what narrows in place. Part of the same all-or-nothing rule — a failure
+	// here rolls the whole grant back through `fail`.
+	// Nothing is writable under a read-only grant, so there is nothing to
+	// narrow: the mask already refuses every write the protection would. A
+	// protected path handed in anyway is dropped, not refused — it names a
+	// write this grant never grants.
+	//
+	// Pinning the protected directory *before* the grant was tried and
+	// reverted: on the GitHub runner's kernel the reconciling write at a
+	// protected directory did not add the new read ACE to pre-existing
+	// descendants, so the container could not read `.git/config`. Grant-first
+	// propagation is what puts the ACE on every existing object; the
+	// narrowing then rewrites its mask.
+	if (!readOnly) {
+		for (const dir of [...new Set(protectedRoots.map(canonicalPathForChild))]) {
+			// An absent `<root>\.git` gets an empty placeholder pinned like a
+			// real one, so a command cannot create a writable `.git` (with a
+			// hook in it) while the grant is open. Release removes it again
+			// when still empty; git treats an empty `.git` directory as no
+			// repository and keeps searching upward, so tools are unaffected.
+			if (!ensureProtectedPlaceholder(dir, writeRoots, createdPlaceholders)) continue;
+			const outcome = protectDirForGrant(dir, sid, writeRoots);
+			if (outcome.error !== undefined) return fail(outcome.error);
+			if (outcome.restore !== undefined) protectRestores.push(outcome.restore);
+		}
 	}
 	// Read-denied paths inside the grant lose the container SID's ACE entirely:
 	// the grant has just propagated it there, and the allow-side subtraction is
