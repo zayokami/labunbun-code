@@ -356,6 +356,7 @@ Set `LBB_TASK_SCALE=off` to turn the read off. See `docs/dev/task-scale.md`.
 | `spiderman` | Red and blue. |
 | `splatoon` | Green and magenta. |
 | `halloween` | Pumpkin orange and witch purple. |
+| `christmas` | Evergreen, warm gold, and candy red. |
 
 The key `theme` in the settings file selects a theme. The value `auto` asks your terminal for its background color. The tool asks for the OSC 11 color first. The tool then asks for `COLORFGBG`. A terminal that does not answer uses `dark`.
 

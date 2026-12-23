@@ -3,6 +3,7 @@
  * `/theme` is listed here; third-party themes loaded from JSON files are
  * merged on top of this set by the app layer.
  */
+import { CHRISTMAS } from "./christmas.ts";
 import { DEUTERANOPIA_DARK, TRITANOPIA_DARK } from "./colorblind.ts";
 import { DARK_THEME } from "./dark.ts";
 import { HALLOWEEN } from "./halloween.ts";
@@ -31,6 +32,7 @@ const THEMES: readonly Theme[] = [
 	SPIDERMAN,
 	SPLATOON,
 	HALLOWEEN,
+	CHRISTMAS,
 ];
 
 export const BUILT_IN_THEMES: ReadonlyMap<string, Theme> = new Map(THEMES.map((theme) => [theme.name, theme]));
@@ -57,6 +59,7 @@ export {
 	type ThemeOverrides,
 } from "./tokens.ts";
 export {
+	CHRISTMAS,
 	DARK_THEME,
 	DEUTERANOPIA_DARK,
 	HALLOWEEN,

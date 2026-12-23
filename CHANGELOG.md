@@ -7,6 +7,8 @@ commands, and SHA-256 checksums.
 
 ### Added
 
+- **Christmas theme.** `/theme christmas` adds a dark holiday palette: snow-white text, evergreen borders, gold accent and selection, and candy-red highlights, with each state colour kept distinct.
+
 - **December 2026 model releases in the catalog.** Claude Opus 5.6 and Sonnet 5.6 (2026-12-21), GPT-6.3 Astra (2026-12-11), GPT-6.2 Astra and Sol (released 2026-11-17, backfilled 2026-12-23), Gemini Helium (2026-12-18), MiniMax-M4 (2026-12-03) and MiniMax-M4-Highspeed (2026-12-14), GLM-5.4 (2026-11-23), Mistral 5 Flash and Nano (2026-12-17), Muse Ember 1.1 (2026-12-08), Kimi K3.2 Flash (2026-12-22) on the Kimi Code plans and OpenCode Go, and the DeepSeek Flash 2026-12-14 update are registered with their published limits, prices, and effort levels. The matching OpenCode Zen/Go and OpenRouter rows are added as well; Gemini 4 Carbon and Argon move to their post-promotion 4/20/0.2 rates.
 
 ### Fixed
