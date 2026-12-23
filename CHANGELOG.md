@@ -33,6 +33,8 @@ commands, and SHA-256 checksums.
 
 ### Changed
 
+- **Holiday logo and icon.** `docs/assets/labunbun-holiday-logo.png` is committed with a multi-size `docs/assets/labunbun-holiday-icon.ico` converted from it (16–256 px, rounded corners); the Windows build and installer now use the holiday icon.
+
 - **README slimmed and reference docs split out.** The README is now a short overview — pitch, prebuilt binaries and source install, quick start and migration, four highlights, a docs index, development gates, sponsor and license — with a terminal screenshot at the top. Command tables, configuration/settings, security, tools, runtime features, yoshi import, gamepad/editor details, and developer scripts live under `docs/`; the blackboard design note moved to `docs/blackboard.md`. The charity and disclaimer text is preserved verbatim in a collapsible block.
 
 - **`/help` is a grouped, rounded reference card, and every panel has rounded corners.** `/help` no longer prints a dim wall of plain text: commands are grouped into sections (Session, Model & permissions, Context & tasks, Workspace & tools, Interface, Skills & plugins), each row puts the command name in the accent colour, its description in body colour and its argument form on a quieter line under the description, and the key bindings get a labelled column. Command descriptions are trimmed to terse one-line summaries, long skill/plugin descriptions are cut to their first clause in the card, and the card keeps wrapped text inside its own column at narrow widths. Dialogs, status and activity cards, the command wheel, the watch panel, the shortcut overlay and the on-screen keyboard now use rounded borders like the prompt and split panes.
