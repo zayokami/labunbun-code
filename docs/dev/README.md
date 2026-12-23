@@ -42,7 +42,7 @@ Every document is in English. Each claim cites its source as `path:line`.
 ## Development scripts
 
 ```bash
-bun run scripts/smoke.ts anthropic/claude-sonnet-5
+bun run scripts/smoke.ts openai/gpt-6.3-astra
 bun run packages/coding-agent/scripts/cache-check.ts anthropic/claude-opus-5 6
 bun run scripts/gamepad-probe.ts
 bun run scripts/gamepad-probe.ts --touch

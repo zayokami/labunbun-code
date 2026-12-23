@@ -550,7 +550,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// is also what keeps `/model` working beside a role: a switch persists to
 	// `model`, and a persisted choice outranks the role's default, exactly as
 	// the user's explicit ask should.
-	const builtinModelRef = "anthropic/claude-sonnet-5";
+	const builtinModelRef = "openai/gpt-6.3-astra";
 	const modelRef = options.modelRef ?? settings.model;
 	let model = modelRef ? resolveModel(modelRef) : (resolvedRoles.main.model ?? resolveModel(builtinModelRef));
 	if (!model && modelRef && catalogRefresh) {

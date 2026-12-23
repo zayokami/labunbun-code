@@ -1024,7 +1024,7 @@ class AcpAgent {
 
 		// The same priority the REPL resolves in: the explicit `--model`, then the
 		// user's persisted choice, then `roles.main`, then the built-in default.
-		const builtinModelRef = "anthropic/claude-sonnet-5";
+		const builtinModelRef = "openai/gpt-6.3-astra";
 		const modelRef = options.modelRef ?? settings.model;
 		let model = modelRef ? resolveModel(modelRef) : (resolvedRoles.main.model ?? resolveModel(builtinModelRef));
 		if (!model && modelRef && settings.modelDiscovery !== false) {

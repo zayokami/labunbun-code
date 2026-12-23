@@ -321,7 +321,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 	// sits between that setting and the built-in default — the role stack's
 	// statement about the main seat, which an explicit ask of either kind wins
 	// over, exactly as in the REPL.
-	const builtinModelRef = "anthropic/claude-sonnet-5";
+	const builtinModelRef = "openai/gpt-6.3-astra";
 	const modelRef = options.modelRef ?? settings.model;
 	let model = modelRef ? resolveModel(modelRef) : (resolvedRoles.main.model ?? resolveModel(builtinModelRef));
 	if (!model && modelRef && settings.modelDiscovery !== false) {

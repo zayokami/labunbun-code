@@ -732,6 +732,7 @@ The adapter is `gemini-code-assist.ts` — a wire of its own rather than a mode 
 | `packages/ai/src/message-builder.ts` | The shared partial-message accumulator for all adapters. |
 | `packages/ai/src/transcript.ts` | Structural repair of a stored transcript. |
 | `packages/ai/src/retry.ts` | The retry wrapper and the error taxonomy. |
+| `packages/ai/src/subscription-safety.ts` | Per-subscription request queue, rate-limit cool-downs, and the conservative subscription retry policy. |
 | `packages/ai/src/stall-timeout.ts` | The idle watchdog between the consumer and the wire. |
 | `packages/ai/src/signals.ts` | The composition of the SDK and caller abort signals. |
 | `packages/ai/src/fallback.ts` | The model fallback chain. |

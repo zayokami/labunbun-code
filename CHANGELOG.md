@@ -33,6 +33,10 @@ commands, and SHA-256 checksums.
 
 ### Changed
 
+- **Default model is GPT-6.3 Astra.** New sessions, `--help`, `/doctor`, the README screenshot, and the documented examples now use `openai/gpt-6.3-astra` instead of `anthropic/claude-sonnet-5`. Explicit `--model`, `settings.model`, and `roles.main` still take precedence; wizard branches that sign in to a Claude or ChatGPT subscription keep the model that credential can run.
+
+- **Subscription account safety guardrails.** Claude, ChatGPT, and Gemini subscription traffic now queues one request per provider at a time, cools down after 429/529 responses (honoring `Retry-After`, capped at five minutes), and uses a three-attempt retry ladder with a two-second base delay and jitter. A `Retry-After` longer than the retry ceiling ends the attempt with `rate_limit` instead of retrying early; non-subscription providers keep the existing ladder. This reduces accidental bursts but does not conceal the client or bypass provider controls.
+
 - **Holiday logo and icon.** `docs/assets/labunbun-holiday-logo.png` is committed with a multi-size `docs/assets/labunbun-holiday-icon.ico` converted from it (16–256 px, rounded corners); the Windows build and installer now use the holiday icon.
 
 - **README slimmed and reference docs split out.** The README is now a short overview — pitch, prebuilt binaries and source install, quick start and migration, four highlights, a docs index, development gates, sponsor and license — with a terminal screenshot at the top. Command tables, configuration/settings, security, tools, runtime features, yoshi import, gamepad/editor details, and developer scripts live under `docs/`; the blackboard design note moved to `docs/blackboard.md`. The charity and disclaimer text is preserved verbatim in a collapsible block.

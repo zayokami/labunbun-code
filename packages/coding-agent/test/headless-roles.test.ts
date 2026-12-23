@@ -159,7 +159,7 @@ describe("settings.roles in a -p run", () => {
 		expect(result.errors).toContainEqual(
 			'Warning: unknown model "no-such-model" for roles.main — the built-in default model will be used.',
 		);
-		expect(result.requests).toEqual(["claude-sonnet-5"]);
+		expect(result.requests).toEqual(["gpt-6.3-astra"]);
 	});
 
 	test("an entry with a provider but no model warns and is ignored", async () => {
@@ -175,7 +175,7 @@ describe("settings.roles in a -p run", () => {
 		expect(result.errors).toContainEqual(
 			"Warning: roles.main sets no model (only a provider) — ignored; the built-in default model will be used.",
 		);
-		expect(result.requests).toEqual(["claude-sonnet-5"]);
+		expect(result.requests).toEqual(["gpt-6.3-astra"]);
 	});
 });
 

@@ -144,7 +144,7 @@ An entry with no `api` speaks Chat Completions, which is what every provider wri
 
 The unit of each price is US dollars per 1 million tokens. The keys `cacheRead` and `cacheWrite` have the value 0 by default.
 
-A key `pricing` at the top level changes the price of a model. Use the form `"anthropic/claude-sonnet-5"`. This is for a gateway or a rate that you negotiated.
+A key `pricing` at the top level changes the price of a model. Use the form `"openai/gpt-6.3-astra"`. This is for a gateway or a rate that you negotiated.
 
 The tool does not report a model with no price as free. Use `/cost` to see which models have no price.
 

@@ -196,7 +196,7 @@ describe("settings.roles at REPL startup", () => {
 		expect(result.stderr).toContain(
 			'Warning: unknown model "no-such-model" for roles.main — the built-in default model will be used.',
 		);
-		expect(result.requests.map((request) => request.model)).toEqual(["claude-sonnet-5"]);
+		expect(result.requests.map((request) => request.model)).toEqual(["gpt-6.3-astra"]);
 	}, 30_000);
 
 	test("a failing model descends its role's order from its own slot, never back up", async () => {

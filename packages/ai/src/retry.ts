@@ -6,6 +6,12 @@ import { MissingApiKeyError } from "./model.ts";
 import { ClaudeOAuthError } from "./providers/anthropic-oauth.ts";
 import { ChatGptOAuthError } from "./providers/chatgpt-oauth.ts";
 import { GeminiCodeAssistError } from "./providers/gemini-code-assist.ts";
+import {
+	isSubscriptionModel,
+	retryAfterMsOf,
+	SUBSCRIPTION_BASE_DELAY_MS,
+	SUBSCRIPTION_MAX_ATTEMPTS,
+} from "./subscription-safety.ts";
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -157,39 +163,6 @@ function isPermanentFailure(error: unknown): boolean {
 	return code !== null && PERMANENT_FAILURE_CODES.has(code);
 }
 
-/** One header off an error, whichever container the SDK put it in. */
-function headerValue(headers: unknown, name: string): string | null {
-	if (!headers || typeof headers !== "object") return null;
-	if (headers instanceof Headers) return headers.get(name);
-	const record = headers as Record<string, string | undefined>;
-	const titleCase = name
-		.split("-")
-		.map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-		.join("-");
-	return record[name] ?? record[titleCase] ?? null;
-}
-
-// Long-form design notes: docs/dev/ai-layer.md
-/** The wait a `Retry-After` response asks for, in milliseconds, or null. */
-function retryAfterMsOf(error: unknown): number | null {
-	if (error === null || typeof error !== "object") return null;
-	const headers = (error as { headers?: unknown }).headers;
-	const ms = headerValue(headers, "retry-after-ms");
-	if (ms) {
-		const value = Number(ms);
-		if (Number.isFinite(value)) return Math.max(0, value);
-	}
-	const value = headerValue(headers, "retry-after");
-	// Empty counts as absent: `Number("")` is 0, and a header that says nothing
-	// must not be read as "retry immediately".
-	if (!value) return null;
-	const seconds = Number(value);
-	if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
-	const date = Date.parse(value);
-	if (!Number.isNaN(date)) return Math.max(0, date - Date.now());
-	return null;
-}
-
 /**
  * The kind of a terminal failure, where its status names one of the situations
  * the fallback walk acts on.
@@ -221,6 +194,14 @@ export function withRetry(streamFn: StreamFn, options: RetryOptions = {}): Strea
 		context: Context,
 		streamOptions?: StreamOptions,
 	): AsyncGenerator<AssistantMessageEvent> {
+		// Subscription accounts get a shorter ladder and a gentler first delay:
+		// ten quick retries against one person's plan is the shape of abuse a
+		// provider's risk system reacts to. API-key and local models keep the
+		// full ladder.
+		const subscription = isSubscriptionModel(model);
+		const attemptMaxAttempts = subscription ? Math.min(maxAttempts, SUBSCRIPTION_MAX_ATTEMPTS) : maxAttempts;
+		const attemptBaseDelayMs =
+			subscription && options.baseDelayMs === undefined ? SUBSCRIPTION_BASE_DELAY_MS : baseDelayMs;
 		let attempt = 0;
 		let overloadedAttempts = 0;
 
@@ -301,25 +282,31 @@ export function withRetry(streamFn: StreamFn, options: RetryOptions = {}): Strea
 				// the ladder — their retryability is known even without a status.
 				const unknown = status === null && !isNetworkError(error);
 				const attemptCap = overloaded
-					? Math.min(overloadedMaxAttempts, maxAttempts)
+					? Math.min(overloadedMaxAttempts, attemptMaxAttempts)
 					: unknown
-						? Math.min(UNKNOWN_MAX_ATTEMPTS, maxAttempts)
-						: maxAttempts;
+						? Math.min(UNKNOWN_MAX_ATTEMPTS, attemptMaxAttempts)
+						: attemptMaxAttempts;
 				const attemptsUsed = overloaded ? overloadedAttempts + 1 : attempt;
+				const retryAfterMs = retryAfterMsOf(error);
+				// A Retry-After longer than the ladder's own ceiling is a request to
+				// stop now, not a sleep to truncate and retry through.
+				const longCooldown = subscription && retryAfterMs !== null && retryAfterMs > maxDelayMs;
 
 				// Overflow is terminal on the first try, including the status-less case
 				// that would otherwise earn a retry: the request is not going to get
 				// smaller by being sent again. The other terminal statuses — exhausted
 				// 429s and 529s, refused credentials — are labelled so the fallback
 				// walk can tell them from an overflow and act on each.
-				if (overflow || !retryable || attemptsUsed >= attemptCap) {
+				if (overflow || !retryable || attemptsUsed >= attemptCap || longCooldown) {
 					const builder = new MessageBuilder(model.provider, model.id);
 					const message = error instanceof Error ? error.message : String(error);
 					const kind = overflow ? ("context_overflow" as const) : terminalErrorKind(status);
+					const cooldownNote =
+						longCooldown && retryAfterMs !== null ? ` (server asked to wait ${Math.ceil(retryAfterMs / 1000)}s)` : "";
 					yield builder.error(
 						overflow
 							? `The request is larger than ${model.id}'s context window: ${message}`
-							: `Request failed after ${attemptsUsed} attempt(s): ${message}`,
+							: `Request failed after ${attemptsUsed} attempt(s): ${message}${cooldownNote}`,
 						kind ? { errorKind: kind } : {},
 					);
 					return;
@@ -332,9 +319,9 @@ export function withRetry(streamFn: StreamFn, options: RetryOptions = {}): Strea
 				// that could shrink to nothing would retry instantly. The jitter
 				// applies to the exponential backoff only — a Retry-After is the
 				// server's own number. Both live under the caller's cap.
-				const backoff = Math.min(baseDelayMs * 2 ** (attempt - 1), maxDelayMs);
+				const backoff = Math.min(attemptBaseDelayMs * 2 ** (attempt - 1), maxDelayMs);
 				const jittered = backoff / 2 + random() * (backoff / 2);
-				const delayMs = Math.min(retryAfterMsOf(error) ?? jittered, maxDelayMs);
+				const delayMs = Math.min(retryAfterMs ?? jittered, maxDelayMs);
 				// Per-request first: the caller that knows which turn this is retrying is
 				// also the one holding a place to say so.
 				const notice: RetryNotice = {

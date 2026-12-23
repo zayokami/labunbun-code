@@ -18,6 +18,7 @@
  * data, so a test drives the whole shape with fixtures and no network.
  */
 import { MessageBuilder, parseToolArguments } from "../message-builder.ts";
+import { retryAfterMsFromHeaders, SubscriptionGate } from "../subscription-safety.ts";
 import type {
 	AssistantMessageEvent,
 	Context,
@@ -570,10 +571,13 @@ export interface CodeAssistStreamFnOptions {
 	credentials?: GeminiTokenProvider;
 	/** The fetch this wire speaks through; injectable so a test can answer with scripted frames. */
 	fetch?: typeof fetch;
+	/** Per-account serial queue for subscription traffic; a fresh gate when absent. */
+	gate?: SubscriptionGate;
 }
 
 export function createCodeAssistStreamFn(settings: CodeAssistStreamFnOptions = {}) {
 	const credentials = settings.credentials;
+	const gate = settings.gate ?? new SubscriptionGate();
 
 	return async function* codeAssistStream(
 		model: Model,
@@ -586,33 +590,39 @@ export function createCodeAssistStreamFn(settings: CodeAssistStreamFnOptions = {
 		let authRetried = false;
 		while (true) {
 			if (!credentials) throw geminiSubscriptionMissingError(model);
-			const grant = await mintGrant(credentials);
-			const params = buildCodeAssistRequest(model, context, options, grant.project);
-			const headers = codeAssistHeaders(model, grant, options?.headers);
-			const doFetch = settings.fetch ?? fetch;
-			const response = await doFetch(codeAssistUrl(model), {
-				method: "POST",
-				headers,
-				body: JSON.stringify(params),
-				signal: options?.signal,
-			});
-			if (!response.ok) {
-				const error = new GeminiCodeAssistError(await httpErrorMessage(response), { status: response.status });
-				if (response.status === 401 && !authRetried) {
-					authRetried = true;
-					// A refresh that fails leaves the original 401 as the better
-					// answer — it is what the API said.
-					try {
-						await credentials({ forceRefresh: true });
-						continue;
-					} catch {
-						throw error;
+			const release = await gate.acquire("gemini", options?.signal);
+			try {
+				const grant = await mintGrant(credentials);
+				const params = buildCodeAssistRequest(model, context, options, grant.project);
+				const headers = codeAssistHeaders(model, grant, options?.headers);
+				const doFetch = settings.fetch ?? fetch;
+				const response = await doFetch(codeAssistUrl(model), {
+					method: "POST",
+					headers,
+					body: JSON.stringify(params),
+					signal: options?.signal,
+				});
+				if (!response.ok) {
+					gate.noteFailure("gemini", response.status, retryAfterMsFromHeaders(response.headers));
+					const error = new GeminiCodeAssistError(await httpErrorMessage(response), { status: response.status });
+					if (response.status === 401 && !authRetried) {
+						authRetried = true;
+						// A refresh that fails leaves the original 401 as the better
+						// answer — it is what the API said.
+						try {
+							await credentials({ forceRefresh: true });
+							continue;
+						} catch {
+							throw error;
+						}
 					}
+					throw error;
 				}
-				throw error;
+				yield* mapCodeAssistStream(parseCodeAssistSse(response.body), model.provider, model.id);
+				return;
+			} finally {
+				release();
 			}
-			yield* mapCodeAssistStream(parseCodeAssistSse(response.body), model.provider, model.id);
-			return;
 		}
 	};
 }

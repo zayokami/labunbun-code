@@ -22,14 +22,14 @@ afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture() {
+function fixture(settings: Record<string, unknown> = { modelDiscovery: false }) {
 	const home = mkdtempSync(join(tmpdir(), "lbb-credential-repl-"));
 	const cwd = mkdtempSync(join(tmpdir(), "lbb-credential-cwd-"));
 	roots.push(home, cwd);
 	// Discovery off, so the run touches no network; every other fact under the
 	// fixture home is absent, which is the machine this test is about.
 	mkdirSync(join(home, ".labunbun"), { recursive: true });
-	writeFileSync(join(home, ".labunbun", "settings.json"), JSON.stringify({ modelDiscovery: false }));
+	writeFileSync(join(home, ".labunbun", "settings.json"), JSON.stringify(settings));
 	return { home, cwd };
 }
 
@@ -68,6 +68,7 @@ async function mount(home: string, cwd: string, signIns: SubscriptionSignIns) {
 	// either, and the runner's own exports must not decide it.
 	delete env.ANTHROPIC_API_KEY;
 	delete env.ANTHROPIC_AUTH_TOKEN;
+	delete env.OPENAI_API_KEY;
 	const proc = Bun.spawn([process.execPath, "--eval", script], {
 		cwd: join(import.meta.dir, ".."),
 		env,
@@ -92,12 +93,12 @@ describe("the startup credential notice", () => {
 
 		expect(result.exitCode).toBe(0);
 		expect(result.entries.join("\n")).toContain(
-			"No credential for anthropic/claude-sonnet-5 yet — the first prompt will fail. /login to sign in, or /yoshi to import a setup.",
+			"No credential for openai/gpt-6.3-astra yet — the first prompt will fail. Set OPENAI_API_KEY in your environment, or /yoshi to import a setup.",
 		);
 	}, 30_000);
 
 	test("a signed-in machine mounts the same way and gets no notice", async () => {
-		const { home, cwd } = fixture();
+		const { home, cwd } = fixture({ modelDiscovery: false, model: "anthropic/claude-sonnet-5" });
 
 		const result = await mount(home, cwd, { claude: true, chatgpt: false, gemini: false });
 

@@ -221,6 +221,18 @@ export {
 } from "./retry.ts";
 export { type StallTimeoutOptions, StreamStallError, withStallTimeout } from "./stall-timeout.ts";
 export {
+	isSubscriptionModel,
+	retryAfterMsFromHeaders,
+	retryAfterMsOf,
+	SUBSCRIPTION_BASE_DELAY_MS,
+	SUBSCRIPTION_MAX_ATTEMPTS,
+	SUBSCRIPTION_MAX_COOLDOWN_MS,
+	SUBSCRIPTION_OVERLOAD_COOLDOWN_MS,
+	SUBSCRIPTION_RATE_LIMIT_COOLDOWN_MS,
+	SubscriptionGate,
+	type SubscriptionGateOptions,
+} from "./subscription-safety.ts";
+export {
 	INTERRUPTED_TOOL_RESULT_TEXT,
 	repairToolPairing,
 	type ToolPairingRepair,

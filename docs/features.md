@@ -24,6 +24,17 @@ You can use a ChatGPT subscription for the ChatGPT models. Run `labunbun login c
 
 You can use a Gemini subscription for the Gemini models. Run `labunbun login gemini`. The tool opens a browser for the sign-in. If the local port is not available, the tool shows a web page address instead, and you paste the code the page shows. Use `/login gemini` inside a session for the same flow. The credential follows the same keychain-first rule as the Claude subscription, with the same private-file fallback. Use `labunbun logout gemini` or `/logout gemini` to remove the credential.
 
+## Subscription account safety
+
+Requests on the Claude, ChatGPT, and Gemini subscription wires share conservative account-protection guardrails (`packages/ai/src/subscription-safety.ts`):
+
+- One in-flight request per subscription provider within a process; concurrent turns (subagents, `/beetle` members) queue instead of racing.
+- A 429 parks the next request for the server's `Retry-After` (or 30 seconds) and a 529 for 5 seconds, capped at 5 minutes. Other failures such as 401/403 fail fast and do not hold the queue.
+- Subscription retries are capped at three attempts with a 2-second base backoff and jitter, and `Retry-After` is honored. A server asking for a wait longer than the 30-second retry ceiling ends the attempt with `rate_limit` instead of retrying early. Non-subscription providers keep the full retry ladder.
+- Token refreshes are single-flight with a five-minute expiry window, so concurrent callers cannot race a rotated refresh token. Credentials stay in the OS keychain where available, falling back to a `0600` file; tokens are never logged.
+
+These guardrails reduce accidental bursts and ignored backoff. They do not hide the client or bypass provider controls, and subscription use remains subject to each provider's terms — use the official API or official client when guaranteed compliance matters.
+
 ## Session files
 
 LaBunbun Code stores each session as a JSONL file. The files are in `~/.labunbun/projects/`. The tool appends to a file. It never rewrites one. The tool can reopen a session after a crash.

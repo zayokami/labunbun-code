@@ -6,6 +6,7 @@ import { MessageBuilder, parseToolArguments } from "../message-builder.ts";
 import { apiKeyEnvNames, type DiscoveredModel, resolveApiKey } from "../model.ts";
 import { looksLikeContextOverflow, statusCodeOf } from "../retry.ts";
 import { composeSignals } from "../signals.ts";
+import { retryAfterMsOf, SubscriptionGate } from "../subscription-safety.ts";
 import type {
 	AgentMessage,
 	AssistantMessageEvent,
@@ -712,6 +713,8 @@ export interface AnthropicStreamFnOptions {
 	 * request falls back to the api-key path.
 	 */
 	credentials?: ClaudeTokenProvider;
+	/** Per-account serial queue for subscription traffic; a fresh gate when absent. */
+	gate?: SubscriptionGate;
 }
 
 // Long-form design notes: docs/dev/ai-layer.md
@@ -740,6 +743,7 @@ export function createAnthropicStreamFn(options: AnthropicStreamFnOptions = {}) 
 	// borrows this wire's shape, not Anthropic's login, and must never be handed
 	// a bearer meant for api.anthropic.com.
 	const storedCredentials = options.credentials;
+	const gate = options.gate ?? new SubscriptionGate();
 
 	return async function* anthropicStream(
 		model: Model,
@@ -765,62 +769,70 @@ export function createAnthropicStreamFn(options: AnthropicStreamFnOptions = {}) 
 				);
 			}
 			const oauthActive = oauthAvailable && streamOptions?.apiKey == null;
-			const ttl = ladder[Math.min(rung, ladder.length - 1)];
-			const cache: AnthropicCacheRequest = {
-				explicit: options.policy?.explicitBreakpoints ?? true,
-				ttl,
-			};
-			const client = options.clientFactory
-				? options.clientFactory()
-				: await defaultClient(model, streamOptions, oauthActive ? credentials : undefined);
-			const params = buildAnthropicRequest(model, context, streamOptions, cache);
-			// Per request rather than on the client, so that a model without the
-			// flag is not carrying a header meant for another one.
-			const betaHeaders = anthropicBetaHeaders(model, { oauth: oauthActive });
-			// The caller's headers ride along, with the model's beta headers on
-			// top: a beta header is a requirement of the wire this row names, so
-			// it wins a collision against an incidental one.
-			const headers = { ...streamOptions?.headers, ...betaHeaders };
-
-			let raw: AsyncIterable<AnthropicRawStreamEvent>;
+			// One subscription request at a time per account, with a cool-down after
+			// a rate-limit response. API-key requests stay on their own path.
+			const release = oauthActive ? await gate.acquire("claude", streamOptions?.signal) : undefined;
 			try {
-				raw = (await client.messages.create(
-					params,
-					Object.keys(headers).length > 0 ? { headers } : undefined,
-				)) as unknown as AsyncIterable<AnthropicRawStreamEvent>;
-			} catch (error) {
-				if (statusCodeOf(error) === 401 && credentials && oauthActive && !authRetried) {
-					authRetried = true;
-					// A 401 says the token is bad however fresh its stamp looks; the
-					// forced mint bypasses the freshness window and re-saves, and the
-					// retry goes out on the new token. A refresh that fails leaves the
-					// original 401 as the better answer — it is what the API said.
-					try {
-						await credentials({ forceRefresh: true });
-						continue;
-					} catch {
-						throw error;
+				const ttl = ladder[Math.min(rung, ladder.length - 1)];
+				const cache: AnthropicCacheRequest = {
+					explicit: options.policy?.explicitBreakpoints ?? true,
+					ttl,
+				};
+				const client = options.clientFactory
+					? options.clientFactory()
+					: await defaultClient(model, streamOptions, oauthActive ? credentials : undefined);
+				const params = buildAnthropicRequest(model, context, streamOptions, cache);
+				// Per request rather than on the client, so that a model without the
+				// flag is not carrying a header meant for another one.
+				const betaHeaders = anthropicBetaHeaders(model, { oauth: oauthActive });
+				// The caller's headers ride along, with the model's beta headers on
+				// top: a beta header is a requirement of the wire this row names, so
+				// it wins a collision against an incidental one.
+				const headers = { ...streamOptions?.headers, ...betaHeaders };
+
+				let raw: AsyncIterable<AnthropicRawStreamEvent>;
+				try {
+					raw = (await client.messages.create(
+						params,
+						Object.keys(headers).length > 0 ? { headers } : undefined,
+					)) as unknown as AsyncIterable<AnthropicRawStreamEvent>;
+				} catch (error) {
+					if (oauthActive) gate.noteFailure("claude", statusCodeOf(error), retryAfterMsOf(error));
+					if (statusCodeOf(error) === 401 && credentials && oauthActive && !authRetried) {
+						authRetried = true;
+						// A 401 says the token is bad however fresh its stamp looks; the
+						// forced mint bypasses the freshness window and re-saves, and the
+						// retry goes out on the new token. A refresh that fails leaves the
+						// original 401 as the better answer — it is what the API said.
+						try {
+							await credentials({ forceRefresh: true });
+							continue;
+						} catch {
+							throw error;
+						}
 					}
+					// The downgrade happens here, below `withRetry`, because a 400 is not a
+					// status that wrapper retries — it is right not to, and the consequence
+					// is that the one class of 400 we can fix ourselves has to be fixed
+					// before the first event is yielded, which is where this is.
+					if (rung + 1 < ladder.length && looksLikeCacheSettingRejection(error)) {
+						const next = ladder[rung + 1];
+						options.onCacheNotice?.({
+							kind: "ttl-downgrade",
+							from: ttl,
+							to: next,
+							reason: error instanceof Error ? error.message : String(error),
+						});
+						rung++;
+						continue;
+					}
+					throw error;
 				}
-				// The downgrade happens here, below `withRetry`, because a 400 is not a
-				// status that wrapper retries — it is right not to, and the consequence
-				// is that the one class of 400 we can fix ourselves has to be fixed
-				// before the first event is yielded, which is where this is.
-				if (rung + 1 < ladder.length && looksLikeCacheSettingRejection(error)) {
-					const next = ladder[rung + 1];
-					options.onCacheNotice?.({
-						kind: "ttl-downgrade",
-						from: ttl,
-						to: next,
-						reason: error instanceof Error ? error.message : String(error),
-					});
-					rung++;
-					continue;
-				}
-				throw error;
+				yield* mapAnthropicStream(raw, model.provider, model.id);
+				return;
+			} finally {
+				release?.();
 			}
-			yield* mapAnthropicStream(raw, model.provider, model.id);
-			return;
 		}
 	};
 }

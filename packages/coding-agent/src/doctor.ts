@@ -210,7 +210,7 @@ export async function runDoctorChecks(
 	checks.push({
 		name: "Model",
 		status: settings.model ? "ok" : "warn",
-		detail: settings.model ?? "default (anthropic/claude-sonnet-5) — set `model` in settings.json",
+		detail: settings.model ?? "default (openai/gpt-6.3-astra) — set `model` in settings.json",
 	});
 
 	// Settings files present

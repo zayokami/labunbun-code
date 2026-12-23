@@ -30,7 +30,7 @@ Every option takes the next argument. The tool does not accept `--option=value`.
 
 The tool stops with an error when `--acp` shares a command line with `-p`, `--resume`, `-c`, `--no-session`, `--output-format`, `--output-schema`, `--output-last-message`, or a gamepad option.
 
-The default model is `anthropic/claude-sonnet-5`. The number of turns has no limit by default.
+The default model is `openai/gpt-6.3-astra`. The number of turns has no limit by default.
 
 The `json` output format has a `cost_usd` field.
 

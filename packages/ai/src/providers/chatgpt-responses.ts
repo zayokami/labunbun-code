@@ -21,6 +21,7 @@
 import type { CachePolicy } from "../cache.ts";
 import { statusCodeOf } from "../retry.ts";
 import { composeSignals } from "../signals.ts";
+import { retryAfterMsOf, SubscriptionGate } from "../subscription-safety.ts";
 import type { AssistantMessageEvent, Context, Model, StreamOptions, ThinkingLevel } from "../types.ts";
 import {
 	CHATGPT_ORIGINATOR,
@@ -142,6 +143,8 @@ export interface ChatGptStreamFnOptions {
 	 */
 	credentials?: ChatGptTokenProvider;
 	clientFactory?: (grant: ChatGptTokenGrant) => ResponsesClientLike;
+	/** Per-account serial queue for subscription traffic; a fresh gate when absent. */
+	gate?: SubscriptionGate;
 }
 
 // Long-form design notes: docs/dev/ai-layer.md
@@ -159,6 +162,7 @@ export function subscriptionMissingError(model: Model): ChatGptOAuthError {
 
 export function createChatGptStreamFn(settings: ChatGptStreamFnOptions = {}) {
 	const credentials = settings.credentials;
+	const gate = settings.gate ?? new SubscriptionGate();
 
 	return async function* chatGptStream(
 		model: Model,
@@ -171,36 +175,42 @@ export function createChatGptStreamFn(settings: ChatGptStreamFnOptions = {}) {
 		let authRetried = false;
 		while (true) {
 			if (!credentials) throw subscriptionMissingError(model);
-			const grant = await credentials();
-			const params = buildChatGptRequest(model, context, options, settings.policy);
-			const headers = chatGptHeaders(grant, options?.headers);
-			const client = settings.clientFactory
-				? settings.clientFactory(grant)
-				: await defaultClient(model, options, grant);
-
-			let raw: AsyncIterable<ResponsesRawEvent>;
+			const release = await gate.acquire("chatgpt", options?.signal);
 			try {
-				raw = (await client.responses.create(params, { headers })) as unknown as AsyncIterable<ResponsesRawEvent>;
-			} catch (error) {
-				if (statusCodeOf(error) === 401 && !authRetried) {
-					authRetried = true;
-					// A 401 says the token is bad however fresh its stamp looks; the
-					// forced mint bypasses the freshness window and re-saves, and the
-					// retry goes out on the new token. A refresh that fails leaves the
-					// original 401 as the better answer — it is what the API said.
-					try {
-						await credentials({ forceRefresh: true });
-						continue;
-					} catch {
-						throw error;
+				const grant = await credentials();
+				const params = buildChatGptRequest(model, context, options, settings.policy);
+				const headers = chatGptHeaders(grant, options?.headers);
+				const client = settings.clientFactory
+					? settings.clientFactory(grant)
+					: await defaultClient(model, options, grant);
+
+				let raw: AsyncIterable<ResponsesRawEvent>;
+				try {
+					raw = (await client.responses.create(params, { headers })) as unknown as AsyncIterable<ResponsesRawEvent>;
+				} catch (error) {
+					gate.noteFailure("chatgpt", statusCodeOf(error), retryAfterMsOf(error));
+					if (statusCodeOf(error) === 401 && !authRetried) {
+						authRetried = true;
+						// A 401 says the token is bad however fresh its stamp looks; the
+						// forced mint bypasses the freshness window and re-saves, and the
+						// retry goes out on the new token. A refresh that fails leaves the
+						// original 401 as the better answer — it is what the API said.
+						try {
+							await credentials({ forceRefresh: true });
+							continue;
+						} catch {
+							throw error;
+						}
 					}
+					throw error;
 				}
-				throw error;
+				// The same event stream the public Responses wire speaks; the lite
+				// request shape does not change the response vocabulary.
+				yield* mapResponsesStream(raw, model.provider, model.id);
+				return;
+			} finally {
+				release();
 			}
-			// The same event stream the public Responses wire speaks; the lite
-			// request shape does not change the response vocabulary.
-			yield* mapResponsesStream(raw, model.provider, model.id);
-			return;
 		}
 	};
 }
