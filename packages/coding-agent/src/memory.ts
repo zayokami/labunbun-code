@@ -492,8 +492,11 @@ export function loadMemoryFiles(cwd: string, home = homedir()): MemoryLoadResult
 	// untrusted checkout contributes nothing from any level, while the user tier
 	// above stays.
 	const projectLevels: MemoryFileCandidate[][] = [];
-	if (isProjectTierTrusted(cwd, "memory", home)) {
-		for (const dir of levelsFromCwd(cwd)) projectLevels.push(collectLevel(dir, warnings));
+	// Each directory in the walk must be trusted on its own: approving a
+	// subdirectory does not bless files in its ancestors (which may lie outside
+	// the repository or outside what the user reviewed).
+	for (const dir of levelsFromCwd(cwd)) {
+		if (isProjectTierTrusted(dir, "memory", home)) projectLevels.push(collectLevel(dir, warnings));
 	}
 
 	// Deduped by path with the user tier first: when cwd sits under the home
@@ -577,10 +580,9 @@ export function loadPathRules(cwd: string, home: string = homedir()): PathRule[]
 	};
 
 	for (const file of collectRuleFiles(userRulesDir(home))) collect(file);
-	if (isProjectTierTrusted(cwd, "memory", home)) {
-		for (const dir of levelsFromCwd(cwd)) {
-			for (const file of collectRuleFiles(join(dir, ".labunbun", "rules"))) collect(file);
-		}
+	for (const dir of levelsFromCwd(cwd)) {
+		if (!isProjectTierTrusted(dir, "memory", home)) continue;
+		for (const file of collectRuleFiles(join(dir, ".labunbun", "rules"))) collect(file);
 	}
 
 	// The user tier is read first and the walk may revisit it when cwd sits
@@ -604,12 +606,18 @@ export function loadPathRules(cwd: string, home: string = homedir()): PathRule[]
  * prompt on the list of files that are not.
  */
 export function withheldProjectMemoryFiles(cwd: string, home: string = homedir()): string[] {
-	if (isProjectTierTrusted(cwd, "memory", home)) return [];
+	const realHome = homedir();
 	const userTier = new Set<string>([
 		userMemoryPath(home),
 		...collectRules(userRulesDir(home)).map((file) => file.path),
+		// The walk can pass through the real home when the caller injected a
+		// different `home` (tests, embedders); those rules are user-tier files
+		// from another home, never project files to report as withheld.
+		userMemoryPath(realHome),
+		...collectRuleFiles(userRulesDir(realHome)).map((file) => file.path),
 	]);
 	return levelsFromCwd(cwd)
+		.filter((dir) => !isProjectTierTrusted(dir, "memory", home))
 		.flatMap((dir) => collectLevel(dir))
 		.map((file) => file.path)
 		.filter((path) => !userTier.has(path));

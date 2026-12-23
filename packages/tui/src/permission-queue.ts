@@ -126,38 +126,53 @@ export function createPermissionQueue(options: PermissionRequestQueueOptions): P
 				// forever.
 				if (pending[0] !== next) return;
 				pending.shift();
-				if (allow && alwaysAllow) {
-					options.onAlwaysAllow?.(next.toolName, next.input);
-					// The rule just granted covers everything else queued for the same
-					// tool *and the same scope* — so asking again would contradict the
-					// answer. Same tool name is not the same rule: granting `Bash(git *)`
-					// must not silently approve the `rm -rf` queued behind it, which is
-					// what a name-only check would do.
-					const specifier = ruleSpecifierFor(next.toolName, next.input, options.cwd);
-					for (let i = pending.length - 1; i >= 0; i--) {
-						const queued = pending[i];
-						if (!queued) continue;
-						if (!coveredBy(queued, next.toolName, specifier, options.cwd)) continue;
-						// A match is not a permission. Everything queued here was raised
-						// under the mode in force when it was raised, and a mode can change
-						// while the queue waits — `EnterPlanMode` is concurrency-safe, so a
-						// sibling call switches modes with a dialog up. A grant made after
-						// that must not carry a call the current mode would refuse.
-						if (options.canAutoResolve && !options.canAutoResolve(queued.toolName, queued.input)) continue;
-						pending.splice(i, 1)[0]?.resolve(true);
+				try {
+					if (allow && alwaysAllow) {
+						try {
+							options.onAlwaysAllow?.(next.toolName, next.input);
+						} catch (error) {
+							console.error(
+								`Warning: permission rule could not be saved: ${error instanceof Error ? error.message : String(error)}`,
+							);
+						}
+						// The rule just granted covers everything else queued for the same
+						// tool *and the same scope* — so asking again would contradict the
+						// answer. Same tool name is not the same rule: granting `Bash(git *)`
+						// must not silently approve the `rm -rf` queued behind it, which is
+						// what a name-only check would do.
+						const specifier = ruleSpecifierFor(next.toolName, next.input, options.cwd);
+						for (let i = pending.length - 1; i >= 0; i--) {
+							const queued = pending[i];
+							if (!queued) continue;
+							if (!coveredBy(queued, next.toolName, specifier, options.cwd)) continue;
+							// A match is not a permission. Everything queued here was raised
+							// under the mode in force when it was raised, and a mode can change
+							// while the queue waits — `EnterPlanMode` is concurrency-safe, so a
+							// sibling call switches modes with a dialog up. A grant made after
+							// that must not carry a call the current mode would refuse.
+							if (options.canAutoResolve && !options.canAutoResolve(queued.toolName, queued.input)) continue;
+							pending.splice(i, 1)[0]?.resolve(true);
+						}
+					} else if (allow && alwaysAsk) {
+						// Nothing queued is settled here, deliberately: the answer says the
+						// user wants matches of this scope *asked about*, and the requests
+						// behind this one are exactly that — each will be shown in its turn.
+						try {
+							options.onAlwaysAsk?.(next.toolName, next.input);
+						} catch (error) {
+							console.error(
+								`Warning: permission rule could not be saved: ${error instanceof Error ? error.message : String(error)}`,
+							);
+						}
 					}
-				} else if (allow && alwaysAsk) {
-					// Nothing queued is settled here, deliberately: the answer says the
-					// user wants matches of this scope *asked about*, and the requests
-					// behind this one are exactly that — each will be shown in its turn.
-					options.onAlwaysAsk?.(next.toolName, next.input);
+				} finally {
+					show();
+					// The object form exists only when there is something to carry: a
+					// denial with no sentence is the boolean it always was, so callers
+					// that only read the decision never meet a shape they do not know.
+					const feedback = message?.trim();
+					next.resolve(feedback ? { allow, alwaysAllow, alwaysAsk: alwaysAsk === true, message: feedback } : allow);
 				}
-				show();
-				// The object form exists only when there is something to carry: a
-				// denial with no sentence is the boolean it always was, so callers
-				// that only read the decision never meet a shape they do not know.
-				const feedback = message?.trim();
-				next.resolve(feedback ? { allow, alwaysAllow, alwaysAsk: alwaysAsk === true, message: feedback } : allow);
 			},
 		});
 	};

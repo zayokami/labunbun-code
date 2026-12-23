@@ -336,9 +336,13 @@ export function builtInCommands(): Command[] {
 					});
 				}
 				const fromIndex = tokens.indexOf("--from");
+				const from = fromIndex === -1 ? undefined : tokens[fromIndex + 1];
+				if (fromIndex !== -1 && (from === undefined || from.startsWith("--"))) {
+					return "Usage: /yoshi [--from <sources>] [--apply] [--force] — --from needs a source list.";
+				}
 				const { runMigration } = await import("./migrate.ts");
 				const result = runMigration({
-					from: fromIndex === -1 ? undefined : tokens[fromIndex + 1],
+					from,
 					apply: tokens.includes("--apply"),
 					force: tokens.includes("--force"),
 					home: ctx.home,

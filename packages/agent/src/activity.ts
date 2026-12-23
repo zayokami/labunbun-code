@@ -432,9 +432,13 @@ function sessionFilesUnder(
  * model's requests as work done.
  */
 function countToolCalls(message: AgentMessage): number {
-	if (message.role !== "assistant") return 0;
+	if (!message || typeof message !== "object" || message.role !== "assistant" || !Array.isArray(message.content)) {
+		return 0;
+	}
 	let calls = 0;
-	for (const block of message.content) if (block.type === "toolCall") calls += 1;
+	for (const block of message.content) {
+		if (block && typeof block === "object" && block.type === "toolCall") calls += 1;
+	}
 	return calls;
 }
 

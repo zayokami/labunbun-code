@@ -162,6 +162,17 @@ export function redactWithSummary(text: string): RedactionResult {
 			return `${quote}${key}${quote}${sep}'${MARKER}'`;
 		},
 	);
+	// Unquoted YAML / JS-object assignments such as `password: hunter2` and
+	// `aws_secret_access_key: ...`. The quoted pass above already handled quoted
+	// values; this catches the bare form.
+	out = out.replace(
+		/^([ \t]*(?:-[ \t]+)?)([A-Za-z_][A-Za-z0-9_.-]{0,63})([ \t]*:[ \t]*)([^\r\n]+)$/gm,
+		(whole, pre: string, key: string, sep: string, rawValue: string) => {
+			if (!isSensitiveKey(key) || placeholderValue(rawValue) || rawValue.includes("[REDACTED")) return whole;
+			redactions.push({ kind: "yaml-assignment" });
+			return `${pre}${key}${sep}${MARKER}`;
+		},
+	);
 	out = replacePattern(
 		out,
 		/(-{1,2}(?:password|passwd|token|api-key|apikey|secret|access-key|client-secret)(?:=|[ \t]+))(?!-)(?:"[^"\n]*"|'[^'\n]*'|[^\s]+)/gi,

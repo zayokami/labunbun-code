@@ -77,7 +77,6 @@ import {
 	listResources,
 	loadApprovedMcpServersWithStatus,
 	loadMcpConfig,
-	loadProjectMcpServerNames,
 	type McpConfigError,
 	type McpConnection,
 	type McpPrompt,
@@ -341,6 +340,7 @@ import {
 	type RecoveredShell,
 	readShellLedger,
 	recoveredShellOutput,
+	shellIdentityMatches,
 } from "./shell-ledger.ts";
 import { createShellPassthrough } from "./shell-passthrough.ts";
 import { createSkillTool } from "./skill-tool.ts";
@@ -812,12 +812,15 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	markStartup("tool output pruned");
 	const sessionRules: PermissionRule[] = [];
 	const baseRules: PermissionRule[] = collectPermissionRules(loadedSettings);
+	const managedPermissionRulesOnly = loadedSettings.perSource.policy?.allowManagedPermissionRulesOnly === true;
+	const sessionRulesFromSnapshot = (rules: Parameters<typeof sessionRulesFrom>[0]): PermissionRule[] =>
+		managedPermissionRulesOnly ? [] : sessionRulesFrom(rules);
 	// What the session being opened — or continued — was running under: the rules
 	// it granted, and the three axes it moved. Read before the axes resolve,
 	// because the snapshot is one of the sources they resolve from. A session with
 	// no snapshot yields undefined and changes nothing below.
 	const loadedPolicy = store ? readPolicySnapshot(store) : undefined;
-	if (loadedPolicy) sessionRules.push(...sessionRulesFrom(loadedPolicy.rules));
+	if (loadedPolicy) sessionRules.push(...sessionRulesFromSnapshot(loadedPolicy.rules));
 	// All three axes, resolved together, from the sources `resolveStartupAxes`
 	// documents in order: the flag or picker entry, the session's own snapshot,
 	// settings, the default row. The default is `MODE_CHOICES[0]` rather than a
@@ -1287,7 +1290,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	const settingsMcp = parseMcpServersRecord(settings.mcpServers, "settings.json");
 	const mcpLoadErrors: McpConfigError[] = [...mcpLoad.errors, ...settingsMcp.errors];
 	const mcpConfig: Record<string, McpServerConfig> = { ...mcpLoad.servers, ...settingsMcp.servers };
-	const projectMcpServerNames = loadProjectMcpServerNames(cwd);
+	const projectMcpServerNames = new Set(mcpLoad.projectServerNames ?? []);
 	const approvalStatus = loadApprovedMcpServersWithStatus(cwd, home);
 	const approvedProjectMcpServers = approvalStatus.approved;
 	// A damaged store reads as "nothing was ever approved", which holds every
@@ -1935,6 +1938,9 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 					handle,
 					outcome.errors.map((e) => `PreToolUse hook failed: ${e}`),
 				);
+				if (outcome.errors.length > 0) {
+					return { block: true, reason: `PreToolUse hook failed: ${outcome.errors.join("; ")}` };
+				}
 				if (outcome.blocked) return { block: true, reason: outcome.reason ?? "Blocked by PreToolUse hook" };
 				return undefined;
 			},
@@ -2185,7 +2191,15 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		const current = sessionRef;
 		const incomingPolicy = readPolicySnapshot(loaded.store);
 		sessionRules.length = 0;
-		if (incomingPolicy) sessionRules.push(...sessionRulesFrom(incomingPolicy.rules));
+		if (incomingPolicy) sessionRules.push(...sessionRulesFromSnapshot(incomingPolicy.rules));
+		const resumedAxes = resolveMode(
+			{
+				mode: incomingPolicy?.mode ?? current?.permissionMode ?? effectiveMode,
+				sandbox: incomingPolicy?.sandbox ?? current?.sandbox ?? effectiveSandbox,
+			},
+			loadedSettings,
+		);
+		if (resumedAxes.downgradeReason) pushInfo(handle, `Warning: ${resumedAxes.downgradeReason}`);
 		const next = new AgentSession({
 			model: current?.model ?? startupModel,
 			// Rebuilt rather than the startup capture: `#` notes update the live
@@ -2195,8 +2209,8 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			tools: [...(current?.tools ?? allTools)],
 			store: loaded.store,
 			cwd,
-			permissionMode: incomingPolicy?.mode ?? current?.permissionMode ?? effectiveMode,
-			sandbox: incomingPolicy?.sandbox ?? current?.sandbox ?? effectiveSandbox,
+			permissionMode: resumedAxes.mode,
+			sandbox: resumedAxes.sandbox,
 			network: incomingPolicy?.network ?? current?.network ?? effectiveNetwork,
 			deps: sessionDeps,
 		});
@@ -2513,6 +2527,13 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// Oldest first, which is the order ↑ recall walks backwards through.
 		history: loadHistory(cwd),
 		onAlwaysAllow: (toolName, input) => {
+			if (managedPermissionRulesOnly) {
+				pushInfo(
+					handle,
+					"Managed settings allow only policy permission rules; this always-allow answer was not saved.",
+				);
+				return;
+			}
 			// Scoped to what the user was looking at: `Bash(git *)`, not all of Bash.
 			// No specifier means the tool could not be scoped, and the rule is the
 			// bare tool — which is what every "don't ask again" answer used to mean.
@@ -2542,6 +2563,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			persistPolicy();
 		},
 		onAlwaysAsk: (toolName, input) => {
+			if (managedPermissionRulesOnly) return;
 			// The mirror of the grant above, scoped the same way: yes to this call,
 			// plus a session rule that keeps the next match of the scope coming back
 			// to the dialog. No existing rule is dropped for it: ask is decided above
@@ -2564,6 +2586,15 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// landed in plan mode records the pair to restore on approval, and the
 		// badge/persist below run for every change, as they always have.
 		onModeChange: (_choice, previous) => {
+			const live = sessionRef;
+			if (live) {
+				const resolved = resolveMode({ mode: live.permissionMode, sandbox: live.sandbox }, loadedSettings);
+				if (resolved.mode !== live.permissionMode || resolved.sandbox !== live.sandbox) {
+					live.setMode(resolved.mode, resolved.sandbox);
+					if (resolved.downgradeReason) pushInfo(handle, `Warning: ${resolved.downgradeReason}`);
+					publishModeLabel(handle, describeModeChoice(resolved.mode, resolved.sandbox));
+				}
+			}
 			if (sessionRef?.permissionMode === "plan" && previous?.mode !== "plan") {
 				planCallbacks.recordPlanEntry?.(previous);
 			}
@@ -3188,6 +3219,9 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// interest in it, so a pad left open would keep the process from exiting.
 	padWatch.stop();
 	pad.close();
+	// Retained subagent worktrees get their one cleanup pass before the process
+	// exits: untouched checkouts removed, changed ones reported.
+	await subagentRegistry.close();
 
 	// MCP stdio servers are child processes, and a transport left open is a child
 	// left behind a REPL that has already quit. Best effort — a close that fails
@@ -4819,6 +4853,10 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 			const arg = text.split(/\s+/).slice(1).join(" ").trim();
 			const stop = async (shell: BackgroundShell): Promise<void> => {
 				if (isRecoveredShell(shell)) {
+					if (!shellIdentityMatches(shell.pid, shell.identity)) {
+						pushInfo(ctx.handle, `${shell.id} was not stopped: its pid now belongs to a different process.`);
+						return;
+					}
 					// No handle exists here for a process another process started, so
 					// the kill goes by pid — and, unlike the manager's, it is awaited:
 					// taskkill on Windows used to fail in silence, and a shell that
@@ -5253,20 +5291,25 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 				// Snapshot before the move: the pair approval restores is the one the
 				// session is in now, not `plan` itself. Only the transition into plan
 				// records — re-selecting plan is not an entry.
-				if (session && target.mode === "plan" && session.permissionMode !== "plan") {
+				const resolved = resolveMode({ mode: target.mode, sandbox: target.sandbox }, ctx.loadedSettings);
+				if (resolved.downgradeReason) pushInfo(ctx.handle, `Warning: ${resolved.downgradeReason}`);
+				if (session && resolved.mode === "plan" && session.permissionMode !== "plan") {
 					ctx.recordPlanEntry?.();
 				}
-				session?.setMode(target.mode, target.sandbox);
+				session?.setMode(resolved.mode, resolved.sandbox);
 				// The prompt's badge is a copy of the mode, and the session has no
 				// event for `setMode` — so this is the only place that can tell the
 				// store. Without it `/mode agent` would leave the prompt naming
 				// whatever Shift+Tab last set, which is the one way this pair can
 				// disagree after the wiring landed.
-				publishModeLabel(ctx.handle, target.label);
+				publishModeLabel(ctx.handle, describeModeChoice(resolved.mode, resolved.sandbox));
 				// And onto the session file, so a mode picked here is the mode the
 				// session resumes under rather than one this process happened to be in.
 				ctx.persistPolicy?.();
-				pushInfo(ctx.handle, `Mode: ${target.label} (${target.mode} · sandbox ${target.sandbox})`);
+				pushInfo(
+					ctx.handle,
+					`Mode: ${describeModeChoice(resolved.mode, resolved.sandbox)} (${resolved.mode} · sandbox ${resolved.sandbox})`,
+				);
 			} else {
 				// No argument opens the same list `/model` and `/theme` do, rather than
 				// printing a usage line. A usage line is a dead end for a user with no
@@ -5293,21 +5336,26 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 					if (!chosen) return;
 					// Same snapshot as the argument path, and before the move for the
 					// same reason; a picker landing on plan is still an entry.
-					if (session && chosen.mode === "plan" && session.permissionMode !== "plan") {
+					const resolved = resolveMode({ mode: chosen.mode, sandbox: chosen.sandbox }, ctx.loadedSettings);
+					if (resolved.downgradeReason) pushInfo(ctx.handle, `Warning: ${resolved.downgradeReason}`);
+					if (session && resolved.mode === "plan" && session.permissionMode !== "plan") {
 						ctx.recordPlanEntry?.();
 					}
-					session?.setMode(chosen.mode, chosen.sandbox);
+					session?.setMode(resolved.mode, resolved.sandbox);
 					// The picker's answer has to reach the prompt for the same reason the
 					// argument path's does — this is the other way `/mode` can be run
 					// with no keyboard at all, so it is the one where a stale badge would
 					// be worst: a controller user who picked `Plan` and saw `Agent` under
 					// their finger.
-					publishModeLabel(ctx.handle, chosen.label);
+					publishModeLabel(ctx.handle, describeModeChoice(resolved.mode, resolved.sandbox));
 					// The file gets it for the same reason, and this is the path where
 					// forgetting it would be least visible: a controller user cannot
 					// even retype the choice.
 					ctx.persistPolicy?.();
-					pushInfo(ctx.handle, `Mode: ${chosen.label} (${chosen.mode} · sandbox ${chosen.sandbox})`);
+					pushInfo(
+						ctx.handle,
+						`Mode: ${describeModeChoice(resolved.mode, resolved.sandbox)} (${resolved.mode} · sandbox ${resolved.sandbox})`,
+					);
 				})();
 			}
 			return true;
@@ -5457,7 +5505,7 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 			}
 			const checkpoint = checkpoints[index];
 			try {
-				restoreCheckpointFile(checkpoint.path, checkpoint.content);
+				restoreCheckpointFile(checkpoint.path, checkpoint.content, { workspaceRoot: ctx.cwd });
 				// The rollback itself is recorded, so a later reader can tell a
 				// workspace that was rolled back from one that was merely edited —
 				// the drift a restore leaves behind has no tool call to explain it.

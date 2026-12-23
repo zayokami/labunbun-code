@@ -30,6 +30,33 @@ function normalizedHome(home: string | undefined): string {
 	return (home ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 }
 
+/** Collapse `.`/`..` segments and repeated separators without touching the filesystem. */
+function collapseLexicalSegments(value: string): string {
+	if (value.startsWith("//")) return `//${value.slice(2).replace(/\/+/g, "/")}`;
+	let prefix = "";
+	let rest = value;
+	if (/^[A-Za-z]:/.test(rest)) {
+		prefix = rest.slice(0, 2);
+		rest = rest.slice(2);
+	} else if (rest.startsWith("/")) {
+		prefix = "/";
+		rest = rest.slice(1);
+	}
+	const segments: string[] = [];
+	for (const segment of rest.split("/")) {
+		if (segment === "" || segment === ".") continue;
+		if (segment === "..") {
+			if (segments.length > 0) segments.pop();
+			continue;
+		}
+		segments.push(segment);
+	}
+	const joined = segments.join("/");
+	if (prefix === "/") return `/${joined}`;
+	if (prefix !== "") return joined === "" ? `${prefix}/` : `${prefix}/${joined}`;
+	return joined;
+}
+
 function normalizeDeniedPath(raw: string, home: string): string | null {
 	let value = raw.trim();
 	if (value === "") return null;
@@ -41,8 +68,7 @@ function normalizeDeniedPath(raw: string, home: string): string | null {
 		value = value === "~" ? home : `${home}/${value.slice(2)}`;
 	}
 	value = value.replace(/\\/g, "/");
-	if (value.startsWith("//")) value = `//${value.slice(2).replace(/\/+/g, "/")}`;
-	else value = value.replace(/\/+/g, "/");
+	value = collapseLexicalSegments(value);
 	const absolute = value.startsWith("/") || /^[A-Za-z]:\//.test(value);
 	if (!absolute) return null;
 	value = value.replace(/\/+$/, "");

@@ -149,8 +149,14 @@ function withNullable(schema: Record<string, unknown>, base: z.ZodType): z.ZodTy
 /** Map a single JSON Schema `type` name to a zod schema. */
 function singleJsonType(type: string, schema: Record<string, unknown>): z.ZodType {
 	if (type === "object") {
-		const properties = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
-		const required = new Set((schema.required as string[] | undefined) ?? []);
+		const rawProperties = schema.properties;
+		const properties =
+			rawProperties && typeof rawProperties === "object" && !Array.isArray(rawProperties)
+				? (rawProperties as Record<string, Record<string, unknown>>)
+				: {};
+		const required = new Set(
+			Array.isArray(schema.required) ? schema.required.filter((key): key is string => typeof key === "string") : [],
+		);
 		const shape: Record<string, z.ZodType> = {};
 		for (const [key, prop] of Object.entries(properties)) {
 			const mapped = jsonSchemaToZod(prop);
@@ -196,6 +202,7 @@ function singleJsonType(type: string, schema: Record<string, unknown>): z.ZodTyp
  * used to be the answer for most of this list.
  */
 export function jsonSchemaToZod(schema: Record<string, unknown>): z.ZodType {
+	if (typeof schema !== "object" || schema === null || Array.isArray(schema)) return z.unknown();
 	// oneOf/anyOf describe the whole value, so they are consulted before
 	// `type`. A single-member union is just that member.
 	const members = (Array.isArray(schema.oneOf) ? schema.oneOf : schema.anyOf) as unknown[] | undefined;
@@ -699,8 +706,10 @@ async function stdioTransport(
 		cwd: spawn.cwd,
 		stderr: "pipe",
 	});
-	// A `data` listener is what puts the stream into flowing mode; the chunks go nowhere.
+	// A `data` listener is what puts the stream into flowing mode; the chunks go
+	// nowhere, and an error on the pipe must not become an unhandled event.
 	transport.stderr?.on("data", () => {});
+	transport.stderr?.on("error", () => {});
 	return transport;
 }
 
@@ -912,6 +921,8 @@ export interface McpConfigError {
 export interface McpConfigLoad {
 	servers: Record<string, McpServerConfig>;
 	errors: McpConfigError[];
+	/** Server names declared by the project `<cwd>/.mcp.json`, from the same read. */
+	projectServerNames?: string[];
 }
 
 /**
@@ -927,11 +938,26 @@ export interface McpConfigLoad {
 export function loadMcpConfig(cwd: string, home: string = homedir()): McpConfigLoad {
 	const servers: Record<string, McpServerConfig> = {};
 	const errors: McpConfigError[] = [];
-	for (const path of [join(cwd, ".mcp.json"), join(home, ".labunbun", ".mcp.json")]) {
+	let projectServerNames: string[] = [];
+	const projectPath = join(cwd, ".mcp.json");
+	for (const path of [projectPath, join(home, ".labunbun", ".mcp.json")]) {
 		try {
 			if (!existsSync(path)) continue;
-			const parsed = JSON.parse(readFileSync(path, "utf8")) as { mcpServers?: Record<string, McpServerConfig> };
-			Object.assign(servers, parsed.mcpServers ?? {});
+			const text = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+			const parsed: unknown = JSON.parse(text);
+			if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+				errors.push({ path, message: "expected a JSON object" });
+				continue;
+			}
+			const rawServers = (parsed as { mcpServers?: unknown }).mcpServers;
+			if (rawServers === undefined) {
+				errors.push({ path, message: 'missing "mcpServers" object' });
+				continue;
+			}
+			const checked = parseMcpServersRecord(rawServers, path);
+			Object.assign(servers, checked.servers);
+			errors.push(...checked.errors);
+			if (path === projectPath) projectServerNames = Object.keys(checked.servers);
 		} catch (error) {
 			errors.push({
 				path,
@@ -943,7 +969,7 @@ export function loadMcpConfig(cwd: string, home: string = homedir()): McpConfigL
 			});
 		}
 	}
-	return { servers, errors };
+	return { servers, errors, projectServerNames };
 }
 
 /**
@@ -991,8 +1017,11 @@ export function loadProjectMcpServerNames(cwd: string): Set<string> {
 	const path = join(cwd, ".mcp.json");
 	try {
 		if (!existsSync(path)) return new Set();
-		const parsed = JSON.parse(readFileSync(path, "utf8")) as { mcpServers?: Record<string, McpServerConfig> };
-		return new Set(Object.keys(parsed.mcpServers ?? {}));
+		const parsed: unknown = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return new Set();
+		const raw = (parsed as { mcpServers?: unknown }).mcpServers;
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return new Set();
+		return new Set(Object.keys(raw as Record<string, unknown>));
 	} catch {
 		return new Set();
 	}
@@ -1204,9 +1233,20 @@ export async function disconnectAllMcpServers(connections: McpConnection[]): Pro
 	await Promise.all(
 		connections.map(async (connection) => {
 			if (!connection.client) return;
+			let timer: ReturnType<typeof setTimeout> | undefined;
 			try {
-				await connection.client.close();
-			} catch {}
+				await Promise.race([
+					connection.client.close().catch(() => {}),
+					new Promise<void>((resolve) => {
+						timer = setTimeout(resolve, 3_000);
+						timer.unref?.();
+					}),
+				]);
+			} catch {
+				// Best effort: a close that hangs or fails must not block shutdown.
+			} finally {
+				if (timer !== undefined) clearTimeout(timer);
+			}
 		}),
 	);
 }

@@ -5,7 +5,7 @@ import { textContent } from "@labunbun/ai";
 import { z } from "zod";
 import { guardWritablePath } from "./containment.ts";
 import type { Operations } from "./operations.ts";
-import { isMissingPathError, isPermissionError } from "./path-errors.ts";
+import { errorCode, isMissingPathError, isPermissionError } from "./path-errors.ts";
 import type { ReadFileState, ReadFileStateEntry } from "./read-file-state.ts";
 import { decideWrite } from "./sandbox/simulated.ts";
 import { workspacePolicy } from "./sandbox/workspace-policy.ts";
@@ -129,8 +129,15 @@ export function createEditTool(cwd: string, ops: Operations, readState: ReadFile
 			let content: string;
 			try {
 				content = await ops.readTextFile(path);
-			} catch {
-				return errorResult(`File not found: ${path}. Read it first.`);
+			} catch (error) {
+				if (isMissingPathError(error)) return errorResult(`File not found: ${path}. Read it first.`);
+				if (errorCode(error) === "EISDIR") {
+					return errorResult(`Edit: Path is a directory: ${path}. Edit changes files; try a file path.`);
+				}
+				if (isPermissionError(error)) return errorResult(`Edit: permission denied reading ${path}.`);
+				const code = errorCode(error);
+				const detail = error instanceof Error ? error.message : String(error);
+				return errorResult(`Edit: could not read ${path}${code ? ` (${code})` : ""}: ${detail}`);
 			}
 
 			// A file whose bytes are not UTF-8 cannot be edited as text: the part the

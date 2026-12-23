@@ -21,7 +21,7 @@
  * together: a label that names a prefix the rule does not actually grant is the
  * one failure mode worth testing for.
  */
-import { relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 
 /**
  * The answer to an approval request.
@@ -122,7 +122,11 @@ function bashSpecifier(command: string): string | undefined {
  */
 function fileSpecifier(filePath: string, cwd?: string): string | undefined {
 	if (!cwd || !filePath) return undefined;
-	const rel = relative(resolve(cwd), resolve(cwd, filePath)).replace(/\\/g, "/");
+	const raw = relative(resolve(cwd), resolve(cwd, filePath));
+	// A different drive on Windows (or UNC path) yields an absolute `relative()`
+	// result; it is outside the workspace and must not become a drive-root rule.
+	if (!raw || isAbsolute(raw) || /^[A-Za-z]:/.test(raw) || raw.startsWith("\\\\")) return undefined;
+	const rel = raw.replace(/\\/g, "/");
 	if (!rel || rel === ".." || rel.startsWith("../")) return undefined;
 	const cut = rel.lastIndexOf("/");
 	if (cut <= 0) return undefined;

@@ -782,11 +782,39 @@ export function parseSessionLine(line: string): SessionEntry | null {
  * type written by a newer version is one this build cannot interpret, and
  * keeping it would put a node in the chain whose meaning is unknown.
  */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Minimal shape of a stored agent message — enough that consumers cannot dereference null. */
+function isMessageShaped(value: unknown): boolean {
+	if (!isRecord(value)) return false;
+	if (value.role === "user") return typeof value.content === "string" || Array.isArray(value.content);
+	if (value.role === "assistant" || value.role === "toolResult") return Array.isArray(value.content);
+	return false;
+}
+
 function isEntryShaped(value: unknown): value is SessionEntry {
-	if (typeof value !== "object" || value === null) return false;
-	const entry = value as { id?: unknown; type?: unknown };
-	if (typeof entry.id !== "string" || entry.id.length === 0) return false;
-	return entry.type === "header" || entry.type === "message" || entry.type === "compaction" || entry.type === "custom";
+	if (!isRecord(value)) return false;
+	if (typeof value.id !== "string" || value.id.length === 0) return false;
+	if (value.type === "header") {
+		return (
+			typeof value.sessionId === "string" &&
+			typeof value.cwd === "string" &&
+			typeof value.createdAt === "number" &&
+			typeof value.version === "number"
+		);
+	}
+	if (value.type === "message") {
+		return typeof value.timestamp === "number" && isMessageShaped(value.message);
+	}
+	if (value.type === "compaction") {
+		return typeof value.timestamp === "number" && isMessageShaped(value.message) && typeof value.summary === "string";
+	}
+	if (value.type === "custom") {
+		return typeof value.timestamp === "number" && typeof value.kind === "string";
+	}
+	return false;
 }
 
 function textPreview(text: string, max = 60): string {

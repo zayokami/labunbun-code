@@ -80,7 +80,7 @@
  * invariant in `.labunbun/skills/code-review-security/SKILL.md:8`, and the code
  * was the thing that disagreed with it.
  */
-import { realpathSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import {
 	classifyDangerousCommand,
@@ -128,6 +128,9 @@ export function parseRuleText(text: string): { toolName: string; specifier?: str
 	const toolName = trimmed.slice(0, open).trim();
 	const specifier = trimmed.slice(open + 1, -1);
 	if (!toolName) return null;
+	// `Bash()` advertises a specifier but names none; treating it as the empty
+	// wildcard would turn a typo into an allow-all (or deny-all) rule.
+	if (specifier.trim() === "") return null;
 	return { toolName, specifier };
 }
 
@@ -502,13 +505,70 @@ export function inputMatchesSpecifier(toolName: string, specifier: string, input
 }
 
 /**
- * Whether rule matching folds case. It is a property of the filesystem, not of
- * the rule syntax: on Windows and on macOS's default APFS a path and its case
- * variant are one file, so a rule written in either spelling must name it. On
- * Linux the two are different files, and folding would let an allow rule cover
- * a file it does not name.
+ * Whether rule matching folds case on the volume holding `anchor`. It is a
+ * property of the volume, not the platform: macOS can be formatted
+ * case-sensitive and Windows supports per-directory case sensitivity. Probe
+ * once per volume by flipping the case of an existing name and asking whether
+ * it resolves to the same inode; an unprobeable volume refuses to fold.
  */
-const foldsRulePathCase = process.platform === "win32" || process.platform === "darwin";
+const caseFoldCache = new Map<string, boolean>();
+function sameDirEntry(dir: string, name: string): boolean {
+	const flipped = name.replace(/[A-Za-z]/, (char) =>
+		char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase(),
+	);
+	if (flipped === name) return false;
+	try {
+		const a = lstatSync(join(dir, name));
+		const b = lstatSync(join(dir, flipped));
+		return a.dev === b.dev && a.ino === b.ino;
+	} catch {
+		return false;
+	}
+}
+function probeVolumeCase(dir: string): boolean {
+	try {
+		const name = basename(dir);
+		if (name !== "" && /[A-Za-z]/.test(name) && dirname(dir) !== dir) return sameDirEntry(dirname(dir), name);
+		for (const entry of readdirSync(dir)) {
+			if (/[A-Za-z]/.test(entry)) return sameDirEntry(dir, entry);
+		}
+	} catch {
+		// Unreadable volume: treat as case-sensitive, the refusing direction.
+	}
+	return false;
+}
+function foldsRulePathCase(anchor: string): boolean {
+	const absolute = resolve(anchor);
+	let key = `path:${absolute}`;
+	let cursor = absolute;
+	for (;;) {
+		try {
+			key = `dev:${statSync(cursor).dev}`;
+			break;
+		} catch {
+			const parent = dirname(cursor);
+			if (parent === cursor) break;
+			cursor = parent;
+		}
+	}
+	const cached = caseFoldCache.get(key);
+	if (cached !== undefined) return cached;
+	let current = absolute;
+	let answer = false;
+	for (;;) {
+		try {
+			const info = lstatSync(current);
+			answer = probeVolumeCase(info.isDirectory() ? current : dirname(current));
+			break;
+		} catch {
+			const parent = dirname(current);
+			if (parent === current) break;
+			current = parent;
+		}
+	}
+	caseFoldCache.set(key, answer);
+	return answer;
+}
 
 /** Resolve the links in the part of `absolutePath` that exists, keeping the rest verbatim. */
 function resolveExistingPrefix(absolutePath: string): string {
@@ -545,28 +605,27 @@ function resolveCanonical(filePath: string, cwd: string): string {
 
 function pathMatches(filePath: string, specifier: string, cwd: string): boolean {
 	const file = resolveCanonical(filePath, cwd);
+	const foldCase = foldsRulePathCase(file);
 	const spec = normalizePathSpec(specifier);
 	const candidates = new Set<string>();
 	const addCandidate = (value: string): void => {
 		candidates.add(value);
-		if (foldsRulePathCase) candidates.add(value.toLowerCase());
+		if (foldCase) candidates.add(value.toLowerCase());
 	};
 	addCandidate(file);
 
 	// Workspace-relative form.
 	const normalizedCwd = `${resolveCanonical(cwd, cwd).replace(/\/$/, "")}/`;
-	const underCwd = foldsRulePathCase
+	const underCwd = foldCase
 		? file.toLowerCase().startsWith(normalizedCwd.toLowerCase())
 		: file.startsWith(normalizedCwd);
 	if (underCwd) addCandidate(file.slice(normalizedCwd.length));
 	// ~ expansion.
 	const home = normalizePathSpec(process.env.USERPROFILE ?? process.env.HOME ?? "");
-	const underHome = foldsRulePathCase
-		? file.toLowerCase().startsWith(`${home.toLowerCase()}/`)
-		: file.startsWith(`${home}/`);
+	const underHome = foldCase ? file.toLowerCase().startsWith(`${home.toLowerCase()}/`) : file.startsWith(`${home}/`);
 	if (home && underHome) addCandidate(`~${file.slice(home.length)}`);
 
-	const regex = specifierToRegExp(foldsRulePathCase ? spec.toLowerCase() : spec);
+	const regex = specifierToRegExp(foldCase ? spec.toLowerCase() : spec);
 	for (const candidate of candidates) {
 		if (regex.test(candidate)) return true;
 	}

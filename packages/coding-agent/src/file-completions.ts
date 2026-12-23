@@ -22,20 +22,29 @@ export function createFileCompleter(cwd: string, opts: { ttlMs?: number; max?: n
 	const max = opts.max ?? 2_000;
 	let cache: { at: number; files: string[] } | null = null;
 	let inflight: Promise<string[]> | null = null;
+	let generation = 0;
 
 	async function list(): Promise<string[]> {
 		if (cache && Date.now() - cache.at < ttlMs) return cache.files;
 		if (!inflight) {
-			inflight = walkProjectFiles(cwd, fsOps, {}).then((files) => {
-				// The walker returns absolute paths; relative forward-slash ones read
-				// better in a prompt, and the Read tool accepts them from cwd anyway.
-				cache = {
-					at: Date.now(),
-					files: files.slice(0, max).map((f) => relative(cwd, f).split("\\").join("/")),
-				};
-				inflight = null;
-				return cache.files;
-			});
+			const requestedAt = generation;
+			const walk = walkProjectFiles(cwd, fsOps, {}).then(
+				(files) => {
+					// The walker returns absolute paths; relative forward-slash ones read
+					// better in a prompt, and the Read tool accepts them from cwd anyway.
+					const listed = files.slice(0, max).map((f) => relative(cwd, f).split("\\").join("/"));
+					if (requestedAt === generation) cache = { at: Date.now(), files: listed };
+					if (inflight === walk) inflight = null;
+					return listed;
+				},
+				(error) => {
+					// Clear the rejected promise so the next keystroke retries instead
+					// of reusing the failure forever.
+					if (inflight === walk) inflight = null;
+					throw error;
+				},
+			);
+			inflight = walk;
 		}
 		return inflight;
 	}
@@ -43,6 +52,8 @@ export function createFileCompleter(cwd: string, opts: { ttlMs?: number; max?: n
 	const completer: FileCompleter = Object.assign(async () => list(), {
 		bust: () => {
 			cache = null;
+			generation += 1;
+			inflight = null;
 		},
 	});
 

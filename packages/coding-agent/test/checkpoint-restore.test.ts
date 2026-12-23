@@ -19,6 +19,7 @@ import {
 	existsSync,
 	linkSync,
 	lstatSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -94,6 +95,18 @@ function ledgerFor(store: SessionStore) {
 }
 
 describe("restoreCheckpointFile", () => {
+	test("refuses a checkpoint path outside the workspace", () => {
+		const root = tempDir("lbb-restore-root-");
+		const workspace = join(root, "workspace");
+		mkdirSync(workspace, { recursive: true });
+		const outside = join(root, "outside.md");
+		writeFileSync(outside, "keep", "utf8");
+		expect(() => restoreCheckpointFile(outside, "overwritten", { workspaceRoot: workspace })).toThrow(
+			/outside the workspace/i,
+		);
+		expect(readFileSync(outside, "utf8")).toBe("keep");
+	});
+
 	test("restores the content verbatim over a regular file", () => {
 		const target = join(tempDir("lbb-restore-cwd-"), "notes.md");
 		writeFileSync(target, "after the edit", "utf8");

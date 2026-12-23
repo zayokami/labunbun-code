@@ -2693,8 +2693,9 @@ export function acquireWorkspaceGrant(
 	// grants too — the read+execute ACE is still a read the policy denies.
 	// Paths outside every granted root are already unreachable and skipped;
 	// paths that do not exist yet carry nothing to narrow.
-	for (const path of deniedReads) {
-		if (!allRoots.some((root) => isWithinRoot(path, root))) continue;
+	for (const rawPath of deniedReads) {
+		const path = canonicalPathForChild(rawPath);
+		if (!allRoots.some((root) => sameRoot(path, root) || isWithinRoot(path, root))) continue;
 		if (!existsSync(path)) continue;
 		const outcome = denyReadDirForGrant(path, sid, allRoots);
 		if (outcome.error !== undefined) return fail(outcome.error);

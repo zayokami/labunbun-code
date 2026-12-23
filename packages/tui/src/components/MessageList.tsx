@@ -328,10 +328,13 @@ function pad(text: string, width: number, align: ColumnAlign): { before: string;
  * common enough that dropping the row would lose real content.
  */
 function TableView({ block, theme }: { block: Extract<Block, { kind: "table" }>; theme: Theme }) {
-	const columns = Math.max(block.headers.length, ...block.rows.map((row) => row.length), 1);
-	const widths = Array.from({ length: columns }, (_, c) =>
-		Math.max(cellWidth(block.headers[c] ?? []), ...block.rows.map((row) => cellWidth(row[c] ?? [])), 1),
-	);
+	let columns = Math.max(block.headers.length, 1);
+	for (const row of block.rows) columns = Math.max(columns, row.length);
+	const widths = Array.from({ length: columns }, (_, c) => {
+		let width = Math.max(cellWidth(block.headers[c] ?? []), 1);
+		for (const row of block.rows) width = Math.max(width, cellWidth(row[c] ?? []));
+		return width;
+	});
 	const align = (c: number): ColumnAlign => block.align[c] ?? "left";
 	const separator = ` ${theme.marks.tableColumn} `;
 

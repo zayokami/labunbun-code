@@ -99,7 +99,13 @@ export function shortSessionId(sessionId: string): string {
  */
 export function findSession<T extends { sessionId: string }>(sessions: T[], id: string): T | undefined {
 	if (!id) return undefined;
-	return sessions.find((s) => s.sessionId === id) ?? sessions.find((s) => s.sessionId.includes(id));
+	const exact = sessions.find((s) => s.sessionId === id);
+	if (exact) return exact;
+	const matches = sessions.filter((s) => s.sessionId.includes(id));
+	// An ambiguous substring must not silently resume whichever session sorts
+	// first; the caller treats undefined as "no such session" and asks for a
+	// longer id.
+	return matches.length === 1 ? matches[0] : undefined;
 }
 
 /**

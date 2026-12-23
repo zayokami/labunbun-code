@@ -19,6 +19,7 @@
  * the parameter existed.
  */
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { CompactionTrigger, LoopHooks, TaskCalibration } from "@labunbun/agent";
 import type { SpawnConfiner } from "@labunbun/tools";
 import { z } from "zod";
@@ -290,6 +291,11 @@ export function sessionHookDeps(options: {
 			if (!runtime.has("PreToolUse")) return undefined;
 			const outcome = await runtime.run("PreToolUse", { tool_name: toolName, tool_input: input, cwd });
 			for (const error of outcome.errors) console.error(`Warning: PreToolUse hook failed: ${error}`);
+			// A PreToolUse hook that could not run is a gate failure, not advice:
+			// executing the tool after the gate refused to run would fail open.
+			if (outcome.errors.length > 0) {
+				return { block: true, reason: `PreToolUse hook failed: ${outcome.errors.join("; ")}` };
+			}
 			if (outcome.blocked) return { block: true, reason: outcome.reason ?? "Blocked by PreToolUse hook" };
 			return undefined;
 		},
@@ -319,7 +325,10 @@ async function runCommandHook(
 	confine: SpawnConfiner | undefined,
 ): Promise<CommandHookResult> {
 	const timeoutMs = hook.timeout ?? 60_000;
-	const result = await execWithTimeout(hook.command, JSON.stringify(payload), timeoutMs, confine);
+	// A payload cwd that is absent (a test fixture, a removed temp directory)
+	// cannot be a spawn directory; fall back rather than failing every hook.
+	const cwd = payload.cwd !== undefined && existsSync(payload.cwd) ? payload.cwd : process.cwd();
+	const result = await execWithTimeout(hook.command, JSON.stringify(payload), timeoutMs, confine, cwd);
 
 	const out: CommandHookResult = { blocked: false, suppressOutput: false, addedContext: [] };
 
@@ -375,6 +384,7 @@ async function execWithTimeout(
 	stdinData: string,
 	timeoutMs: number,
 	confine: SpawnConfiner | undefined,
+	cwd: string,
 ): Promise<{
 	stdout: string;
 	stderr: string;
@@ -391,14 +401,17 @@ async function execWithTimeout(
 	// propagates and fails this hook run; `HooksRuntime.run` catches it into the
 	// outcome the call sites already report.
 	const prepared = confine
-		? await confine({ command: shell, args, env: undefined, cwd: process.cwd() })
-		: { command: shell, args, env: undefined, cwd: process.cwd() };
+		? await confine({ command: shell, args, env: undefined, cwd })
+		: { command: shell, args, env: undefined, cwd };
 	return new Promise((resolve) => {
 		const child = spawn(prepared.command, prepared.args, {
-			cwd: prepared.cwd ?? process.cwd(),
+			cwd: prepared.cwd ?? cwd,
 			// No increment means no `env` option: the child inherits this
 			// process's environment, which is what it always did.
 			env: prepared.env === undefined ? undefined : { ...process.env, ...prepared.env },
+			// POSIX: a hook gets its own process group so a timeout can kill the
+			// whole tree, not only the shell that leads it.
+			detached: process.platform !== "win32",
 			windowsHide: true,
 			stdio: ["pipe", "pipe", "pipe"],
 		});
@@ -422,8 +435,14 @@ async function execWithTimeout(
 				// child process is an uncaught exception; a `taskkill` that could not
 				// start must not take down the session over a hook being failed anyway.
 				spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }).on("error", () => {});
-			} else {
-				child.kill();
+			} else if (child.pid) {
+				try {
+					process.kill(-child.pid, "SIGKILL");
+				} catch {
+					try {
+						child.kill("SIGKILL");
+					} catch {}
+				}
 			}
 			// Settling on `close` alone waits on a drain a grandchild can hold open
 			// past the kill (see TIMEOUT_KILL_GRACE_MS). The kill has happened; give

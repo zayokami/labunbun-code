@@ -229,7 +229,7 @@ export async function deepSeekSearch(
 			isError: true,
 		};
 	}
-	const body = await readCapped(response, MAX_RESPONSE_BYTES);
+	const body = await readCapped(response, MAX_RESPONSE_BYTES, { signal: ctx.signal });
 	if (!response.ok) {
 		return {
 			content: [
@@ -299,7 +299,7 @@ export async function deepSeekFetch(
 			isError: true,
 		};
 	}
-	const body = await readCapped(response, MAX_RESPONSE_BYTES);
+	const body = await readCapped(response, MAX_RESPONSE_BYTES, { signal: ctx.signal });
 	if (!response.ok) {
 		return {
 			content: [

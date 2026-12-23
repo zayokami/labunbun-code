@@ -51,6 +51,17 @@ describe("the default read-deny list", () => {
 		expect(resolveDeniedReadPaths({ configured: ["/", "C:\\", "D:/"] })).toEqual([...DEFAULT_DENIED_SYSTEM_PATHS]);
 	});
 
+	test("configured paths with dot segments are normalized before storing", () => {
+		const paths = resolveDeniedReadPaths({
+			home: "/home/u",
+			configured: ["/home/u/.aws/../.ssh", "/etc/keys/./sub/..", "C:/x/a/../b"],
+		});
+		expect(paths).toContain("/home/u/.ssh");
+		expect(paths).toContain("/etc/keys");
+		expect(paths).toContain("C:/x/b");
+		expect(paths).not.toContain("/home/u/.aws/../.ssh");
+	});
+
 	test("the /permissions description abbreviates the home prefix", () => {
 		expect(describeDeniedReadPaths({ home: "/home/u" })).toBe(
 			"Read denied: ~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, /var/run/docker.sock",

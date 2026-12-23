@@ -194,7 +194,11 @@ export function createXInputSource(options: XInputSourceOptions): PadSource {
 		// A fresh scratch buffer rather than a shared one: `list()` may be called
 		// while a handle is polling, and the two must not overwrite each other.
 		if (module === null || module === undefined) return false;
-		return module.getState(slot, new Uint8Array(XINPUT_STATE_LENGTH)) === XINPUT_CONNECTED;
+		try {
+			return module.getState(slot, new Uint8Array(XINPUT_STATE_LENGTH)) === XINPUT_CONNECTED;
+		} catch {
+			return false;
+		}
 	}
 
 	return {
@@ -258,27 +262,32 @@ export function createXInputSource(options: XInputSourceOptions): PadSource {
 
 			const poll = (): void => {
 				if (closed) return;
-				if (lib.getState(slot, state) !== XINPUT_CONNECTED) {
-					// The one error XInput raises here is "the pad is gone"; a pulled
-					// cable and an exhausted battery look the same, and both mean the
-					// service should drop this link and look again.
+				try {
+					if (lib.getState(slot, state) !== XINPUT_CONNECTED) {
+						// The one error XInput raises here is "the pad is gone"; a pulled
+						// cable and an exhausted battery look the same, and both mean the
+						// service should drop this link and look again.
+						stop();
+						failure?.(new Error("the controller is no longer connected"));
+						return;
+					}
+					if (polls % batteryPolls === 0 && lib.getBattery(slot, battery) === XINPUT_CONNECTED) {
+						batteryType = battery[0];
+						batteryLevel = battery[1];
+					}
+					polls += 1;
+					// The report the decoder reads: XInput's own state, then the battery
+					// bytes this source adds because `XINPUT_STATE` does not carry them.
+					packet.set(state);
+					packet[XINPUT_STATE_LENGTH] = batteryType;
+					packet[XINPUT_STATE_LENGTH + 1] = batteryLevel;
+					// A copy per report: a handler is allowed to keep the bytes, and the
+					// next poll overwrites the scratch packet.
+					report?.(Uint8Array.from(packet));
+				} catch (error) {
 					stop();
-					failure?.(new Error("the controller is no longer connected"));
-					return;
+					failure?.(error instanceof Error ? error : new Error(String(error)));
 				}
-				if (polls % batteryPolls === 0 && lib.getBattery(slot, battery) === XINPUT_CONNECTED) {
-					batteryType = battery[0];
-					batteryLevel = battery[1];
-				}
-				polls += 1;
-				// The report the decoder reads: XInput's own state, then the battery
-				// bytes this source adds because `XINPUT_STATE` does not carry them.
-				packet.set(state);
-				packet[XINPUT_STATE_LENGTH] = batteryType;
-				packet[XINPUT_STATE_LENGTH + 1] = batteryLevel;
-				// A copy per report: a handler is allowed to keep the bytes, and the
-				// next poll overwrites the scratch packet.
-				report?.(Uint8Array.from(packet));
 			};
 
 			// Started here rather than on the first `onReport`: the service registers
@@ -298,7 +307,11 @@ export function createXInputSource(options: XInputSourceOptions): PadSource {
 					// `XINPUT_VIBRATION` is exactly four bytes; anything shorter is a
 					// packet built for another family and is refused rather than padded.
 					if (closed || bytes.length < XINPUT_VIBRATION_LENGTH) return false;
-					return lib.setState(slot, bytes.subarray(0, XINPUT_VIBRATION_LENGTH)) === XINPUT_CONNECTED;
+					try {
+						return lib.setState(slot, bytes.subarray(0, XINPUT_VIBRATION_LENGTH)) === XINPUT_CONNECTED;
+					} catch {
+						return false;
+					}
 				},
 				close() {
 					stop();

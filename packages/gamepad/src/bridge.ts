@@ -115,10 +115,24 @@ export function createPadBridge(options: PadBridgeOptions): PadInstallation {
 			// has to *ask* that someone (`padRef` in the tui is exactly that), and a
 			// component that both subscribes and is asked will act twice.
 			onActions: (actions) => {
-				for (const action of actions) for (const handler of handlers) handler(action);
+				for (const action of actions) {
+					for (const handler of [...handlers]) {
+						try {
+							handler(action);
+						} catch (error) {
+							console.error(`Gamepad action handler failed: ${error instanceof Error ? error.message : String(error)}`);
+						}
+					}
+				}
 			},
 			onStatus: () => {
-				for (const listener of listeners) listener();
+				for (const listener of [...listeners]) {
+					try {
+						listener();
+					} catch (error) {
+						console.error(`Gamepad status listener failed: ${error instanceof Error ? error.message : String(error)}`);
+					}
+				}
 			},
 		},
 	);

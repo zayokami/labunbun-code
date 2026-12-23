@@ -57,7 +57,13 @@ export function createCombinedSource(sources: readonly PadSource[]): PadSource {
 			const devices: PadSourceDevice[] = [];
 			for (const source of sources) {
 				if (unavailableFrom(source) !== undefined) continue;
-				devices.push(...source.list());
+				try {
+					devices.push(...source.list());
+				} catch (error) {
+					// One family's enumeration failure must not take the other family
+					// or the polling timer down with it.
+					console.error(`Gamepad source list failed: ${error instanceof Error ? error.message : String(error)}`);
+				}
 			}
 			return devices;
 		},
@@ -65,10 +71,14 @@ export function createCombinedSource(sources: readonly PadSource[]): PadSource {
 		open(device) {
 			for (const source of sources) {
 				if (unavailableFrom(source) !== undefined) continue;
-				const owned = source
-					.list()
-					.some((candidate) => candidate === device || (device.path !== undefined && candidate.path === device.path));
-				if (owned) return source.open(device);
+				try {
+					const owned = source
+						.list()
+						.some((candidate) => candidate === device || (device.path !== undefined && candidate.path === device.path));
+					if (owned) return source.open(device);
+				} catch (error) {
+					throw error instanceof Error ? error : new Error(String(error));
+				}
 			}
 			throw new Error(`${describePadDevice(device)} is no longer attached`);
 		},

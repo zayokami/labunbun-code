@@ -183,6 +183,11 @@ export class SubscriptionGate {
 			const cooldown = this.cooldownRemaining(key);
 			if (cooldown > 0) await this.sleep(cooldown, signal);
 		} catch (error) {
+			// An aborted waiter never entered the critical section, but later
+			// callers still have to wait behind the request it was queued behind.
+			// Point the map back at the predecessor instead of resolving the tail
+			// early, or a third caller would run concurrently with the holder.
+			if (this.locks.get(key) === tail) this.locks.set(key, previous);
 			release();
 			throw error;
 		}

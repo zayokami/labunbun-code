@@ -114,7 +114,15 @@ export class TaskStore {
 	}
 
 	#notify(change: TaskChange): void {
-		for (const listener of this.#listeners) listener(change);
+		for (const listener of this.#listeners) {
+			try {
+				listener(change);
+			} catch (error) {
+				// A UI subscriber's bug must not turn a committed state change into
+				// a failed tool result, nor starve the listeners after it.
+				console.error(`TaskStore listener failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
 	}
 
 	create(
@@ -150,7 +158,7 @@ export class TaskStore {
 			updatedAt: now,
 		};
 		this.#tasks.set(task.id, task);
-		this.#notify({ type: "create", task });
+		this.#notify({ type: "create", task: cloneTask(task) });
 		return task;
 	}
 
@@ -229,7 +237,7 @@ export class TaskStore {
 		}
 		task.rev = (task.rev ?? 0) + 1;
 		task.updatedAt = Date.now();
-		this.#notify({ type: "update", task, previous });
+		this.#notify({ type: "update", task: cloneTask(task), previous });
 		return task;
 	}
 

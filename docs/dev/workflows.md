@@ -6,7 +6,9 @@ The runtime is `packages/coding-agent/src/workflow-*.ts`. Saved definitions are 
 
 ## Why the script sits in a sandbox
 
-`workflow-script.ts` evaluates the body in a fresh `node:vm` context with no `process`, `require`, `fetch` or filesystem. That is not a security boundary against malicious code — the script is written by the model in the same session — it is a correctness boundary. A workflow's value is that its calls are reproducible: the same script and args must produce the same sequence of agent calls. Two globals would break that, so both throw:
+`workflow-script.ts` evaluates the body in a fresh `node:vm` context with no `process`, `require`, `fetch` or filesystem. `node:vm` alone is not a boundary: a host object or promise reachable from guest code exposes the host realm's `Function` constructor (`x.constructor.constructor`). The runner therefore uses a null-prototype sandbox with string code generation disabled and a JSON-only bridge of synchronous, frozen, prototype-free host callbacks that return only primitives; guest wrappers create `agent()` promises in the guest realm, serialize requests/results as JSON, and rebuild errors as guest errors. Meta is evaluated in the same null-prototype context. This keeps the pattern of forced `Date`/`Math.random` failures and reproducibility as a correctness boundary while also closing the host-constructor escape.
+
+A workflow's value is that its calls are reproducible: the same script and args must produce the same sequence of agent calls. Two globals would break that, so both throw:
 
 - `Date.now()` and `new Date()` — a timestamp in a prompt changes the call, and resume could never match it. Timestamps travel through `args`.
 - `Math.random()` — the same reason. Variation belongs in an index or a prompt.

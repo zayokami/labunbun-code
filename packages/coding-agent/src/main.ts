@@ -146,6 +146,14 @@ interface CliArgs {
 	historyLimit: string | null;
 }
 
+/** A malformed command line: main() turns it into exit code 2, never a crash. */
+export class CliUsageError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "CliUsageError";
+	}
+}
+
 export function parseArgs(argv: string[]): CliArgs {
 	const args: CliArgs = {
 		subcommand: null,
@@ -194,7 +202,15 @@ export function parseArgs(argv: string[]): CliArgs {
 		args.loginProvider = rest[0];
 		rest = rest.slice(1);
 	}
-	for (let i = 0; i < rest.length; i++) {
+	const takeValue = (flag: string): string => {
+		const value = rest[++i];
+		if (value === undefined || (value.startsWith("-") && value.length > 1)) {
+			throw new CliUsageError(`${flag} requires a value`);
+		}
+		return value;
+	};
+	let i = 0;
+	for (; i < rest.length; i++) {
 		const arg = rest[i];
 		switch (arg) {
 			case "--help":
@@ -207,22 +223,22 @@ export function parseArgs(argv: string[]): CliArgs {
 				break;
 			case "--print":
 			case "-p":
-				args.print = rest[++i] ?? "";
+				args.print = takeValue(arg);
 				break;
 			case "--model":
-				args.model = rest[++i] ?? null;
+				args.model = takeValue(arg);
 				break;
 			case "--permission-mode":
-				args.permissionMode = rest[++i] ?? null;
+				args.permissionMode = takeValue(arg);
 				break;
 			case "--sandbox":
-				args.sandbox = rest[++i] ?? null;
+				args.sandbox = takeValue(arg);
 				break;
 			case "--network":
-				args.network = rest[++i] ?? null;
+				args.network = takeValue(arg);
 				break;
 			case "--autonomy":
-				args.autonomy = rest[++i] ?? null;
+				args.autonomy = takeValue(arg);
 				break;
 			case "--max-turns": {
 				// `Number(x) || null` turned every typo into "unbounded", which is
@@ -231,8 +247,7 @@ export function parseArgs(argv: string[]): CliArgs {
 				const raw = rest[++i];
 				const value = raw === undefined ? Number.NaN : Number(raw);
 				if (!Number.isInteger(value) || value < 1) {
-					console.error(`Invalid --max-turns value: ${raw ?? "(missing)"} (expected a positive integer)`);
-					process.exit(2);
+					throw new CliUsageError(`Invalid --max-turns value: ${raw ?? "(missing)"} (expected a positive integer)`);
 				}
 				args.maxTurns = value;
 				break;
@@ -241,14 +256,14 @@ export function parseArgs(argv: string[]): CliArgs {
 				args.noSession = true;
 				break;
 			case "--resume":
-				args.resume = rest[++i] ?? null;
+				args.resume = takeValue(arg);
 				break;
 			case "--continue":
 			case "-c":
 				args.continueLast = true;
 				break;
 			case "--output-format":
-				args.outputFormat = rest[++i] ?? null;
+				args.outputFormat = takeValue(arg);
 				break;
 			case "--output-schema":
 				// Empty string rather than null when the value is missing, so a
@@ -278,7 +293,7 @@ export function parseArgs(argv: string[]): CliArgs {
 				args.force = true;
 				break;
 			case "--from":
-				args.from = rest[++i] ?? null;
+				args.from = takeValue(arg);
 				break;
 			case "--yoshi":
 			case "--migrate":
@@ -295,17 +310,16 @@ export function parseArgs(argv: string[]): CliArgs {
 				args.subcommand = "acp";
 				break;
 			case "--only":
-				args.only = rest[++i] ?? null;
+				args.only = takeValue(arg);
 				break;
 			case "--history-scope":
-				args.historyScope = rest[++i] ?? null;
+				args.historyScope = takeValue(arg);
 				break;
 			case "--history-limit":
-				args.historyLimit = rest[++i] ?? null;
+				args.historyLimit = takeValue(arg);
 				break;
 			default:
-				console.error(`Unknown argument: ${arg} (see --help)`);
-				process.exit(2);
+				throw new CliUsageError(`Unknown argument: ${arg} (see --help)`);
 		}
 	}
 	return args;
@@ -369,9 +383,19 @@ yoshi options:
  * argv entry can comfortably hold, and a terminal keeps the REPL. The caller
  * decides what an empty read means; this function only collects bytes.
  */
+const MAX_STDIN_BYTES = 8_000_000;
+
 async function readStdinText(): Promise<string> {
 	const chunks: Buffer[] = [];
-	for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+	let total = 0;
+	for await (const chunk of process.stdin) {
+		const buffer = Buffer.from(chunk);
+		total += buffer.byteLength;
+		if (total > MAX_STDIN_BYTES) {
+			throw new CliUsageError(`Standard input is larger than ${MAX_STDIN_BYTES} bytes`);
+		}
+		chunks.push(buffer);
+	}
 	return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -454,7 +478,16 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 		}
 		return 0;
 	}
-	const args = parseArgs(argv);
+	let args: CliArgs;
+	try {
+		args = parseArgs(argv);
+	} catch (error) {
+		if (error instanceof CliUsageError) {
+			console.error(error.message);
+			return 2;
+		}
+		throw error;
+	}
 
 	if (args.version) {
 		console.log(`${CLI_NAME} ${CODING_AGENT_VERSION}`);
@@ -478,7 +511,12 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 	// `Writable.toWeb` hands it is `-1` — so it falls through to cutting every
 	// 8 KiB raw. That is byte-preserving over a pipe (measured), and it is an
 	// accident of type coercion either way; the ACP path never imports it.
-	if (args.subcommand !== "acp") {
+	if (
+		args.subcommand === null &&
+		args.print === null &&
+		process.stdin.isTTY === true &&
+		process.stdout.isTTY === true
+	) {
 		const { chunkWritesForConPTY, isConPTYHost } = await import("@labunbun/tui/conpty");
 		if (isConPTYHost()) chunkWritesForConPTY(process.stdout);
 	}
@@ -637,7 +675,16 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 	// way an empty `-p` is refused below.
 	let printPrompt = args.print;
 	if (printPrompt === null && args.subcommand === null && process.stdin.isTTY !== true) {
-		printPrompt = promptFromStdin(await readStdinText());
+		try {
+			printPrompt = promptFromStdin(await readStdinText());
+		} catch (error) {
+			console.error(
+				error instanceof CliUsageError
+					? error.message
+					: `Could not read stdin: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return 2;
+		}
 	}
 
 	if (printPrompt !== null) {
@@ -753,5 +800,13 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 }
 
 if (import.meta.main) {
-	process.exit(await main());
+	let code = 1;
+	try {
+		code = await main();
+	} catch (error) {
+		console.error(`Fatal: ${error instanceof Error ? error.message : String(error)}`);
+	}
+	// Let stdout flush naturally rather than calling process.exit, which can
+	// truncate a piped JSON result on Windows.
+	process.exitCode = code;
 }

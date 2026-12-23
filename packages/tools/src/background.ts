@@ -13,6 +13,7 @@ import {
 	type ExecOperations,
 	powershellScript,
 	type ShellResolution,
+	signalExitCode,
 } from "./operations.ts";
 import { killProcessTree } from "./process-tree.ts";
 import {
@@ -261,9 +262,9 @@ interface ShellProcess {
 	readonly stdout: ShellStream | null;
 	readonly stderr: ShellStream | null;
 	on(event: "error", listener: (error: Error) => void): void;
-	on(event: "exit" | "close", listener: (code: number | null) => void): void;
+	on(event: "exit" | "close", listener: (code: number | null, signal?: NodeJS.Signals | null) => void): void;
 	once(event: "error", listener: (error: Error) => void): void;
-	once(event: "exit" | "close", listener: (code: number | null) => void): void;
+	once(event: "exit" | "close", listener: (code: number | null, signal?: NodeJS.Signals | null) => void): void;
 }
 
 interface ShellEntry {
@@ -618,7 +619,9 @@ export class BackgroundShellManager {
 	 * {@link #onEnded}, which is what announces and bounds it.
 	 */
 	#attachExit(entry: ShellEntry, append: (chunk: Buffer | string) => void): void {
+		let spawnErrored = false;
 		entry.proc.on("error", (error) => {
+			spawnErrored = true;
 			append(`\n[spawn error: ${error.message}]`);
 			if (entry.info.status !== "killed") entry.info.status = "completed";
 			entry.info.exitCode = 127;
@@ -633,9 +636,12 @@ export class BackgroundShellManager {
 		// still lands its exit code on the record, as it always did, but adds
 		// no second line to the log — one end, one `[exit code]` line.
 		let exitLine = false;
-		const settle = (code: number | null) => {
+		const settle = (code: number | null, signal: NodeJS.Signals | null | undefined) => {
+			if (spawnErrored) return;
 			if (entry.info.status !== "killed") entry.info.status = "completed";
-			entry.info.exitCode = code ?? 0;
+			// A signal death reports code null; mapping it like a shell does keeps
+			// the record from claiming success for an OOM-killed or killed shell.
+			entry.info.exitCode = code ?? (signal ? signalExitCode(signal) : 0);
 			if (!exitLine) {
 				exitLine = true;
 				append(`\n[exit code: ${entry.info.exitCode}]`);
@@ -643,13 +649,13 @@ export class BackgroundShellManager {
 			this.#onEnded(entry);
 		};
 		let exitGrace: ReturnType<typeof setTimeout> | null = null;
-		entry.proc.on("exit", (code) => {
+		entry.proc.on("exit", (code, signal) => {
 			if (entry.endedAt !== undefined) return;
-			exitGrace = setTimeout(() => settle(code), EXIT_DRAIN_GRACE_MS);
+			exitGrace = setTimeout(() => settle(code, signal), EXIT_DRAIN_GRACE_MS);
 		});
-		entry.proc.on("close", (code) => {
+		entry.proc.on("close", (code, signal) => {
 			if (exitGrace) clearTimeout(exitGrace);
-			settle(code);
+			settle(code, signal);
 		});
 	}
 

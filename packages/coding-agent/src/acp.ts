@@ -600,6 +600,8 @@ interface LiveSession {
 	hooks: { runtime: HooksRuntime; context: string[] };
 	/** True while a `session/prompt` turn is in flight — one at a time per session. */
 	running: boolean;
+	/** Settles when the in-flight turn finishes; shutdown waits on it after aborting. */
+	turnDone?: Promise<void>;
 	/**
 	 * The prompt's repository section, kept fresh between turns: the watcher is
 	 * this live session's, and closing it is part of shutting the session down.
@@ -761,6 +763,10 @@ class AcpAgent {
 			throw acp.RequestError.invalidParams({ message: "the prompt carried no text" });
 		}
 		live.running = true;
+		let finishTurn!: () => void;
+		live.turnDone = new Promise<void>((resolve) => {
+			finishTurn = resolve;
+		});
 		try {
 			// Files saved in the editor since the last turn refresh the map section
 			// here, before this request is built. A no-op when nothing the map reads
@@ -799,6 +805,8 @@ class AcpAgent {
 			return { stopReason };
 		} finally {
 			live.running = false;
+			live.turnDone = undefined;
+			finishTurn();
 		}
 	}
 
@@ -812,7 +820,15 @@ class AcpAgent {
 
 	/** One `session/update` notification. */
 	async #update(sessionId: string, update: SessionUpdate): Promise<void> {
-		await this.#conn?.notify(acp.methods.client.session.update, { sessionId, update });
+		try {
+			await this.#conn?.notify(acp.methods.client.session.update, { sessionId, update });
+		} catch (error) {
+			// A client that disconnected mid-turn must not turn every later event
+			// into an unhandled rejection.
+			process.stderr.write(
+				`Warning: ACP update notification failed: ${error instanceof Error ? error.message : String(error)}\n`,
+			);
+		}
 	}
 
 	#onEvent(live: LiveSession, event: AgentEvent): void {
@@ -962,6 +978,26 @@ class AcpAgent {
 	 * session that closes out in silence.
 	 */
 	async shutdown(): Promise<void> {
+		// Stop any turn still running and give it a bounded moment to settle its
+		// tools before close-out, so nothing keeps writing after shutdown returns.
+		const pendingTurns: Promise<void>[] = [];
+		for (const live of this.#sessions.values()) {
+			if (live.running) {
+				live.session.abort();
+				if (live.turnDone) pendingTurns.push(live.turnDone);
+			}
+		}
+		if (pendingTurns.length > 0) {
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			await Promise.race([
+				Promise.allSettled(pendingTurns),
+				new Promise<void>((resolve) => {
+					timer = setTimeout(resolve, 5_000);
+					timer.unref?.();
+				}),
+			]);
+			if (timer !== undefined) clearTimeout(timer);
+		}
 		for (const live of this.#sessions.values()) {
 			try {
 				writeMissionRecord(live.store, {

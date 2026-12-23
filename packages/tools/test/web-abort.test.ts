@@ -6,6 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { createWebFetchTool, createWebSearchTool, type WebFetchTransport } from "../src/web.ts";
+import { readCapped } from "../src/web-common.ts";
 
 /** A transport that behaves like a real hop: rejects as soon as its signal aborts. */
 function stallingTransport() {
@@ -100,4 +101,17 @@ describe("web tools honour the run's abort signal", () => {
 			stub.restore();
 		}
 	}, 15_000);
+
+	test("a response body that stalls after headers times out instead of hanging", async () => {
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new TextEncoder().encode("partial"));
+				// Never closes: the server answered headers and then stalled.
+			},
+		});
+		const response = new Response(body);
+		const started = Date.now();
+		await expect(readCapped(response, 1024, { timeoutMs: 50 })).rejects.toThrow(/timed out/i);
+		expect(Date.now() - started).toBeLessThan(2_000);
+	});
 });

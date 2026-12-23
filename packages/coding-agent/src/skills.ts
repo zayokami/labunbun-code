@@ -15,7 +15,7 @@
  * (agentskills.io: "Must match the parent directory name", lowercase, hyphens,
  * ≤64); an invalid skill is held back and named in a notice instead.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isMissingPathError } from "@labunbun/tools";
@@ -69,6 +69,13 @@ function loadSkillsFromDir(skillsRoot: string, notes: string[]): Skill[] {
 			const skillPath = join(skillsRoot, entry.name, "SKILL.md");
 			if (!existsSync(skillPath)) continue;
 			try {
+				// lstat, not the follows-link check: a symlinked SKILL.md could read
+				// an arbitrary file into every prompt this skill reaches.
+				const stats = lstatSync(skillPath);
+				if (stats.isSymbolicLink() || !stats.isFile()) {
+					notes.push(`skill "${entry.name}" not loaded: SKILL.md is not a regular file`);
+					continue;
+				}
 				const { data, body } = parseFrontmatter(readFileSync(skillPath, "utf8"));
 				const problem = skillNameProblem(entry.name, data);
 				if (problem !== null) {

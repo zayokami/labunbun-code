@@ -907,12 +907,36 @@ export function REPL({
 			// The submit gate may be async (UserPromptSubmit hooks shell out), so
 			// the prompt is held until it reports back. A blocked prompt never
 			// reaches the transcript or the model.
+			const reportFailedSend = (error: unknown): void => {
+				store.set((s) => ({
+					...s,
+					entries: [
+						...s.entries,
+						{
+							kind: "info" as const,
+							text: `Could not send that message: ${error instanceof Error ? error.message : String(error)}`,
+						},
+					],
+				}));
+			};
 			void (async () => {
 				let verdict: PromptSubmitResult;
 				try {
 					verdict = await onSubmitText?.(text);
-				} catch {
-					verdict = undefined; // a failing gate must not swallow the prompt
+				} catch (error) {
+					// A failing gate must not silently swallow the prompt, but the
+					// failure has to be visible rather than disappearing.
+					store.set((s) => ({
+						...s,
+						entries: [
+							...s.entries,
+							{
+								kind: "info" as const,
+								text: `Prompt check failed: ${error instanceof Error ? error.message : String(error)}`,
+							},
+						],
+					}));
+					verdict = undefined;
 				}
 				if (verdict?.block) {
 					store.set((s) => ({
@@ -935,7 +959,7 @@ export function REPL({
 					enqueue(text, "queue");
 					return;
 				}
-				void session.prompt(text);
+				void session.prompt(text).catch(reportFailedSend);
 			})();
 		},
 		[

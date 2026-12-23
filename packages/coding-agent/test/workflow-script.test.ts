@@ -401,6 +401,35 @@ describe("abort", () => {
 		await expect(run()).rejects.toBeInstanceOf(WorkflowAbortedError);
 	});
 
+	test("the vm context cannot escape to host process through constructors", async () => {
+		const { run } = harness({
+			script: `
+				let escaped = "no";
+				try {
+					const proc = this.constructor.constructor("return process")();
+					escaped = typeof proc?.pid === "number" ? "yes" : "no";
+				} catch {}
+				try {
+					const proc = agent.constructor?.constructor?.("return process")?.();
+					if (proc) escaped = "yes";
+				} catch {}
+				return escaped;
+			`,
+		});
+		const result = await run();
+		expect(result.value).toBe("no");
+	});
+
+	test("meta getters cannot reach the host process", () => {
+		const parsed = parseWorkflowScript(`
+			export const meta = {
+				get name() { return this.constructor.constructor("return process")().pid; },
+				description: "x",
+			};
+		`);
+		expect(parsed.error).toContain("Invalid workflow meta");
+	});
+
 	test("a script that never settles does not keep the run alive after a cancel", async () => {
 		// The script cannot be unwound, but the runner must stop waiting for it;
 		// otherwise an `await new Promise(() => {})` outlives the user's stop.

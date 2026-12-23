@@ -452,8 +452,13 @@ function ThemedTree({ store, children }: { store: Store<UiState>; children: Reac
 export function cancelOpenPicker(store: Store<UiState>): void {
 	const picker = store.get().picker;
 	if (!picker) return;
-	picker.onCancel?.();
-	picker.resolve(null);
+	try {
+		picker.onCancel?.();
+	} catch (error) {
+		console.error(`Warning: picker cancel hook failed: ${error instanceof Error ? error.message : String(error)}`);
+	} finally {
+		picker.resolve(null);
+	}
 }
 
 /**
@@ -541,45 +546,57 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 	//
 	// The query goes out from Ink's constructor, before raw mode is on. A terminal
 	// that answers at once (iTerm2) would have the answer echoed as `^[[?0u`.
+	const wasRaw = (process.stdin as { isRaw?: boolean }).isRaw === true;
 	enterRawModeEarly(process.stdin);
 	const keypadInput = normalizeKeypadInput(process.stdin);
 	// Filled in right after render() returns; a resize repaint asks it to forget
 	// Ink's recorded frame before writing ED 0 directly (see `clearInkFrame`).
 	const inkClear: { clear?: () => void } = {};
-	const instance = render(
-		<ThemedTree store={store}>
-			<REPL
-				getSession={() => sessionHolder.current}
-				store={store}
-				modelName={options.modelName}
-				onExit={createExitHandler(options.onExitRequest, () => instance.unmount())}
-				clearInkFrame={() => inkClear.clear?.()}
-				onCommand={options.onCommand}
-				onSubmitText={options.onSubmitText}
-				onMidRunText={options.onMidRunText}
-				onMemoryShortcut={options.onMemoryShortcut}
-				onCancelCommand={options.onCancelCommand}
-				onModeChange={options.onModeChange}
-				commandSuggestions={options.commandSuggestions}
-				completeFiles={options.completeFiles}
-				dirName={options.dirName}
-				cwd={options.cwd}
-				version={options.version}
-				history={options.history}
-				pad={options.pad}
-			/>
-		</ThemedTree>,
-		{
-			stdin: keypadInput,
-			exitOnCtrlC: false,
-			kittyKeyboard: { mode: "auto" },
-			// Only the lines that changed are rewritten, instead of erasing the
-			// frame and printing it again. Ink has implemented this per line since
-			// 7.1, but leaves it off by default; with a live answer streaming into
-			// the last rows it is the difference between a repaint and a flicker.
-			incrementalRendering: true,
-		},
-	);
+	let instance: ReturnType<typeof render>;
+	try {
+		instance = render(
+			<ThemedTree store={store}>
+				<REPL
+					getSession={() => sessionHolder.current}
+					store={store}
+					modelName={options.modelName}
+					onExit={createExitHandler(options.onExitRequest, () => instance.unmount())}
+					clearInkFrame={() => inkClear.clear?.()}
+					onCommand={options.onCommand}
+					onSubmitText={options.onSubmitText}
+					onMidRunText={options.onMidRunText}
+					onMemoryShortcut={options.onMemoryShortcut}
+					onCancelCommand={options.onCancelCommand}
+					onModeChange={options.onModeChange}
+					commandSuggestions={options.commandSuggestions}
+					completeFiles={options.completeFiles}
+					dirName={options.dirName}
+					cwd={options.cwd}
+					version={options.version}
+					history={options.history}
+					pad={options.pad}
+				/>
+			</ThemedTree>,
+			{
+				stdin: keypadInput,
+				exitOnCtrlC: false,
+				kittyKeyboard: { mode: "auto" },
+				// Only the lines that changed are rewritten, instead of erasing the
+				// frame and printing it again. Ink has implemented this per line since
+				// 7.1, but leaves it off by default; with a live answer streaming into
+				// the last rows it is the difference between a repaint and a flicker.
+				incrementalRendering: true,
+			},
+		);
+	} catch (error) {
+		// render() did not take over stdin, so Ink will not restore raw mode.
+		if (!wasRaw) {
+			try {
+				(process.stdin as { setRawMode?: (on: boolean) => void }).setRawMode?.(false);
+			} catch {}
+		}
+		throw error;
+	}
 	inkClear.clear = () => instance.clear();
 
 	const permissionQueue = createPermissionQueue({
@@ -663,8 +680,20 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 		setTasks: (tasks) => {
 			store.set((s) => ({ ...s, tasks }));
 		},
-		pickFromList: (title, items, options) =>
-			new Promise<number | null>((resolve) => {
+		pickFromList: (title, items, options) => {
+			const previous = store.get().picker;
+			if (previous) {
+				try {
+					previous.onCancel?.();
+				} catch (error) {
+					console.error(
+						`Warning: picker cancel hook failed: ${error instanceof Error ? error.message : String(error)}`,
+					);
+				} finally {
+					previous.resolve(null);
+				}
+			}
+			return new Promise<number | null>((resolve) => {
 				store.set((s) => ({
 					...s,
 					picker: {
@@ -680,7 +709,8 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 						},
 					},
 				}));
-			}),
+			});
+		},
 		setTheme: (theme) => {
 			inputTrace("ui.setTheme", theme.name);
 			applyTheme(store, theme);

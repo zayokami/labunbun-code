@@ -264,19 +264,23 @@ export class NodeFileSystemOperations implements FileSystemOperations {
 		// it waits beside the target.
 		const tmp = `${path}.lbb-tmp-${randomBytes(8).toString("hex")}`;
 		await writeFile(tmp, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
-		try {
-			await rename(tmp, path);
-		} catch {
-			// Windows rename-over-existing can fail on some filesystems.
+		let lastError: unknown;
+		for (let attempt = 0; attempt < 3; attempt++) {
 			try {
-				await writeFile(path, content, "utf8");
-			} finally {
-				// The temp file goes even when the fallback fails too: the first
-				// failure is the rename, the second is the error the caller sees,
-				// and neither is a reason to leave `path.lbb-tmp-*` behind.
-				await unlink(tmp).catch(() => {});
+				await rename(tmp, path);
+				return;
+			} catch (error) {
+				lastError = error;
+				// A transient lock on Windows can clear after a short pause; retrying
+				// the atomic replace is always safer than truncating the target.
+				if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
 			}
 		}
+		// Never fall back to an in-place write: a failure partway through that
+		// would destroy the original file. Leave the target untouched, remove the
+		// temp sibling, and report the rename error.
+		await unlink(tmp).catch(() => {});
+		throw lastError instanceof Error ? lastError : new Error(`Could not replace ${path}`);
 	}
 
 	async exists(path: string): Promise<boolean> {

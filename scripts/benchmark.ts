@@ -564,7 +564,15 @@ export async function listWorktrees(repoRoot: string): Promise<WorktreeInfo[]> {
  */
 export async function staleWorktrees(repoRoot: string): Promise<WorktreeInfo[]> {
 	const all = await listWorktrees(repoRoot);
-	return all.filter((w) => w.path.startsWith(WORKSPACE_ROOT));
+	const normalize = (value: string): string => {
+		const slashed = value.replace(/\\/g, "/").replace(/\/+$/, "");
+		return process.platform === "win32" ? slashed.toLowerCase() : slashed;
+	};
+	const root = normalize(WORKSPACE_ROOT);
+	return all.filter((w) => {
+		const path = normalize(w.path);
+		return path === root || path.startsWith(`${root}/`);
+	});
 }
 
 /**

@@ -78,7 +78,7 @@ const APP_KEYPAD: Readonly<Record<string, string>> = {
 // prefix in a regex literal.
 const ESC = String.fromCharCode(0x1b);
 const KITTY_CSI_U = new RegExp(`${ESC}\\[(\\d+)(?::\\d*(?::\\d+)?)?(?:;(\\d*)(?::(\\d+))?)?u`, "g");
-const KITTY_CSI_U_TAIL = new RegExp(`${ESC}\\[\\d[\\d;:]*$`);
+const KITTY_CSI_U_TAIL = new RegExp(`${ESC}\\[[\\d;:]*$`);
 const APP_KEYPAD_SEQUENCE = new RegExp(`${ESC}O([p-ynojmkX])`, "g");
 
 function replaceKeypadSequences(text: string): string {
@@ -115,6 +115,12 @@ export function createKeypadNormalizer(): (chunk: string) => string {
 				pending = tail;
 				text = text.slice(0, tailStart);
 			}
+		} else if (text.endsWith("\x1bO")) {
+			// A chunk boundary between SS3 ESC O and its final letter: hold the
+			// prefix for the next chunk. A lone ESC is never held because it may be
+			// the Escape key with no following byte.
+			pending = text.slice(-2);
+			text = text.slice(0, -2);
 		}
 		return replaceKeypadSequences(text);
 	};

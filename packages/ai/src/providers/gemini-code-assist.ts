@@ -305,10 +305,14 @@ export async function* parseCodeAssistSse(body: ReadableStream<Uint8Array> | nul
 	const decoder = new TextDecoder();
 	const dataLines: string[] = [];
 	let pending = "";
+	let drained = false;
 	try {
 		while (true) {
 			const { done, value } = await reader.read();
-			if (done) break;
+			if (done) {
+				drained = true;
+				break;
+			}
 			pending += decoder.decode(value, { stream: true });
 			while (true) {
 				const breakIndex = pending.indexOf("\n");
@@ -334,6 +338,9 @@ export async function* parseCodeAssistSse(body: ReadableStream<Uint8Array> | nul
 			}
 		}
 	} finally {
+		// A consumer that stopped early (abort, provider error) leaves the body
+		// open; cancel it so the connection is not held until GC.
+		if (!drained) await reader.cancel().catch(() => {});
 		reader.releaseLock();
 	}
 }

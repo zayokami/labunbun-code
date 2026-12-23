@@ -117,6 +117,51 @@ export function createGrepTool(cwd: string, ops: Operations): AnyTool {
 				return { content: [{ type: "text", text: probe.message }], isError: true };
 			}
 
+			/**
+			 * A nested quantifier (`(a+)+`, `([a-z]*)*`, `(x+){2,}`) is the classic
+			 * catastrophic-backtracking shape, and a JS RegExp cannot be interrupted while
+			 * one match is running — the per-line deadline cannot fire inside `test()`.
+			 * Reject the obvious shapes up front instead of freezing the event loop.
+			 */
+			function hasNestedQuantifier(pattern: string): boolean {
+				let depth = 0;
+				const hasQuantifier: boolean[] = [];
+				let inClass = false;
+				for (let i = 0; i < pattern.length; i++) {
+					const char = pattern[i];
+					if (char === "\\") {
+						i++;
+						continue;
+					}
+					if (inClass) {
+						if (char === "]") inClass = false;
+						continue;
+					}
+					if (char === "[") {
+						inClass = true;
+						continue;
+					}
+					if (char === "(") {
+						depth++;
+						hasQuantifier.push(false);
+						continue;
+					}
+					if (char === ")") {
+						const inner = hasQuantifier.pop() ?? false;
+						depth = Math.max(0, depth - 1);
+						const next = pattern[i + 1];
+						const quantified = next === "+" || next === "*" || next === "{";
+						if (inner && quantified) return true;
+						if (inner && hasQuantifier.length > 0) hasQuantifier[hasQuantifier.length - 1] = true;
+						continue;
+					}
+					if (char === "+" || char === "*" || char === "{") {
+						if (hasQuantifier.length > 0) hasQuantifier[hasQuantifier.length - 1] = true;
+					}
+				}
+				return false;
+			}
+
 			const flags = input.case_insensitive ? "i" : "";
 			let regex: RegExp;
 			try {
@@ -124,6 +169,17 @@ export function createGrepTool(cwd: string, ops: Operations): AnyTool {
 			} catch (error) {
 				return {
 					content: [{ type: "text", text: `Invalid regular expression: ${message(error)}` }],
+					isError: true,
+				};
+			}
+			if (hasNestedQuantifier(input.pattern)) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: "Search rejected: pattern contains a nested quantifier (such as `(a+)+`) that can cause catastrophic backtracking; simplify the expression.",
+						},
+					],
 					isError: true,
 				};
 			}

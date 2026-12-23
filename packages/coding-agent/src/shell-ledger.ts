@@ -33,6 +33,8 @@
  * unanswerable probe is reported as unknown rather than quietly counted among
  * the ended.
  */
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { type BackgroundShell, readTail } from "@labunbun/tools";
 
 /** The session-file kind of a shell's start; see the module header for why. */
@@ -57,6 +59,8 @@ export interface ShellStartRecord {
 	cwd: string;
 	startedAt: number;
 	outputFile: string;
+	/** OS start-time identity captured at spawn; absent on records from older builds. */
+	identity?: string | null;
 }
 
 /**
@@ -95,6 +99,8 @@ export interface RecoveredShell extends BackgroundShell {
 	 * would be counting this program's watch, not the shell's life.
 	 */
 	observedAt: number;
+	/** OS start-time identity from the ledger record, when that build recorded one. */
+	identity?: string | null;
 }
 
 /** Whether a shell came from the ledger rather than from this run's manager. */
@@ -129,6 +135,72 @@ export function probePidState(pid: number): PidState {
 		if (code === "ESRCH") return "dead";
 		return "unknown";
 	}
+}
+
+/** The OS start time of `pid` as epoch milliseconds, or null when it cannot be read. */
+export function processStartTime(pid: number): number | null {
+	if (!Number.isInteger(pid) || pid <= 0) return null;
+	try {
+		if (process.platform === "linux") {
+			const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+			const close = stat.lastIndexOf(")");
+			if (close < 0) return null;
+			const fields = stat.slice(close + 2).split(/\s+/);
+			const startTicks = Number(fields[19]);
+			const btimeLine = readFileSync("/proc/stat", "utf8")
+				.split("\n")
+				.find((line) => line.startsWith("btime "));
+			const btime = Number(btimeLine?.slice("btime ".length));
+			if (!Number.isFinite(startTicks) || !Number.isFinite(btime)) return null;
+			// USER_HZ is 100 on Linux in practice; only a coarse identity check.
+			return (btime + startTicks / 100) * 1000;
+		}
+		if (process.platform === "darwin") {
+			const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+				encoding: "utf8",
+				timeout: 2_000,
+				windowsHide: true,
+			}).trim();
+			const parsed = Date.parse(out);
+			return Number.isFinite(parsed) ? parsed : null;
+		}
+		if (process.platform === "win32") {
+			const out = execFileSync(
+				"powershell",
+				[
+					"-NoProfile",
+					"-NonInteractive",
+					"-Command",
+					`$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Subtract([datetime]'1970-01-01').TotalMilliseconds }`,
+				],
+				{ encoding: "utf8", timeout: 4_000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] },
+			).trim();
+			const parsed = Number(out);
+			return out !== "" && Number.isFinite(parsed) ? parsed : null;
+		}
+	} catch {
+		return null;
+	}
+	return null;
+}
+
+/** Whether a live pid still matches the identity the ledger recorded. */
+export function shellIdentityMatches(
+	pid: number,
+	identity: string | null | undefined,
+	startTime: (pid: number) => number | null = processStartTime,
+): boolean {
+	if (identity === undefined || identity === null || identity === "") return true;
+	const actual = startTime(pid);
+	if (actual === null) return true;
+	// New records store the spawn timestamp (`time:<ms>`): cheap at spawn, and
+	// compared to the OS start time within a small tolerance at recovery. Older
+	// records may carry an exact OS timestamp string.
+	if (identity.startsWith("time:")) {
+		const recorded = Number(identity.slice("time:".length));
+		return Number.isFinite(recorded) && Math.abs(actual - recorded) <= 30_000;
+	}
+	return String(actual) === identity;
 }
 
 /**
@@ -181,6 +253,9 @@ export function attachShellLedger(
 		// A shell with no pid has nothing a later run could pair or probe, so it
 		// is not written at all: half a ledger is worse than a gap in one.
 		if (shell.pid === undefined) return;
+		// Cheap at spawn (no OS query): the spawn timestamp is compared to the
+		// OS start time only when a recovered shell is being judged or stopped.
+		const identity = shell.startTime >= 1_000_000_000 ? `time:${shell.startTime}` : undefined;
 		const data: ShellStartRecord = {
 			shellId: shell.id,
 			pid: shell.pid,
@@ -188,6 +263,7 @@ export function attachShellLedger(
 			cwd: shell.cwd,
 			startedAt: shell.startTime,
 			outputFile: shell.outputFile,
+			...(identity === undefined ? {} : { identity }),
 		};
 		write(SHELL_START_KIND, data);
 	});
@@ -219,6 +295,7 @@ export function attachShellLedger(
 export function readShellLedger(
 	session: { linearEntries(): readonly LedgerEntry[] },
 	probe: (pid: number) => PidState = probePidState,
+	startTime: (pid: number) => number | null = processStartTime,
 ): ShellRecovery {
 	const open = new Map<number, ShellStartRecord>();
 	let ended = 0;
@@ -241,8 +318,14 @@ export function readShellLedger(
 	const unknown: RecoveredShell[] = [];
 	for (const start of open.values()) {
 		const state = probe(start.pid);
-		if (state === "alive") {
+		if (state === "alive" && shellIdentityMatches(start.pid, start.identity, startTime)) {
 			alive.push(recoveredShell(start, "running"));
+			continue;
+		}
+		if (state === "alive") {
+			// The pid answers but belongs to a different process now (reused after
+			// the original exited). That is an ended shell, not a live one.
+			ended += 1;
 			continue;
 		}
 		if (state === "unknown") {
@@ -401,6 +484,7 @@ function startRecord(data: unknown): ShellStartRecord | null {
 		cwd: typeof d.cwd === "string" ? d.cwd : "",
 		startedAt: typeof d.startedAt === "number" ? d.startedAt : 0,
 		outputFile: typeof d.outputFile === "string" ? d.outputFile : "",
+		identity: typeof d.identity === "string" || d.identity === null ? (d.identity as string | null) : undefined,
 	};
 }
 
@@ -430,5 +514,6 @@ function recoveredShell(start: ShellStartRecord, liveness: RecoveredLiveness): R
 		recovered: true,
 		liveness,
 		observedAt: Date.now(),
+		identity: start.identity,
 	};
 }

@@ -106,68 +106,74 @@ export interface IdleSummary {
 export function createIdleSummary(deps: IdleSummaryDeps): IdleSummary {
 	let inFlight: AbortController | undefined;
 	let stopped = false;
+	let checking = false;
 
 	const check = async (at?: number): Promise<void> => {
-		if (stopped || inFlight) return;
-		// A turn owns the context while it runs, and its request is the one the
-		// cache records describe. Reading a half-finished turn is not a smaller
-		// version of this decision; it is a different one.
-		if (deps.isRunning()) return;
-		const now = at ?? deps.now();
-		const manager = deps.manager();
-		if (manager.isDisabled) return;
-		const context = deps.context();
-		if (context === undefined) return;
-		const model = deps.model();
-		const summarizer = deps.summarizer();
-		// The summary request is built from this same context, so it reads this
-		// family's cache only when the two model identities produce the same
-		// prefix key. A different summarizer would pay full price for a prefix
-		// the session had just paid to keep warm.
-		if (prefixIdentity(model, context) !== prefixIdentity(summarizer, context)) return;
-		const ttl = effectiveCacheTtl(deps.policy(), cacheCapability(model), deps.notices());
-		if (ttl === undefined) return;
-		const state = cacheFamilyState(deps.records(), model, context, now, CACHE_TTL_MS[ttl]);
-		// No record in this family means nothing here has been sent — there is no
-		// entry to expire, and nothing to save.
-		if (state === undefined) return;
-		// After the entry is gone, the free idle trim owns the moment: previews
-		// cost no model call, and firing a summary here would pay full price for
-		// exactly the cold prefix the trim exists to avoid sending.
-		if (!state.warm) return;
-		const lead = Math.min(IDLE_SUMMARY_LEAD_MS, Math.floor(state.ttlMs / 2));
-		if (now < state.expiresAt - lead) return;
-		if (!manager.idleSummaryWorthwhile(context)) return;
-		if (!deps.canSpend()) return;
-		const veto = await deps.preCompact();
-		if (stopped) return;
-		if (veto.blocked) {
-			deps.report(`Idle compaction skipped by PreCompact hook${veto.reason ? `: ${veto.reason}` : ""}`);
-			return;
-		}
-		// A turn may have started while the veto was being asked.
-		if (deps.isRunning()) return;
-		const controller = new AbortController();
-		inFlight = controller;
-		// The summary's own request is activity: the host's idle clock has to
-		// start again from it, or the next turn would believe the session had
-		// been quiet since before the pass and rewrite the prefix it just warmed.
-		deps.noteRequest(now);
+		if (stopped || checking || inFlight) return;
+		checking = true;
 		try {
-			const compacted = await manager.compact(context, { trigger: "idle", signal: controller.signal });
-			// The turn that aborted this one may already own the context — the
-			// session marks itself running before its start event is emitted — so
-			// adopting here would replace a transcript that has a new user message
-			// in it. The file already holds the record; memory catches up on the
-			// next resume rather than losing the message.
-			if (controller.signal.aborted || deps.isRunning()) return;
-			deps.noteRewrite("compaction");
-			deps.apply(compacted);
-		} catch {
-			// An abort is a turn arriving, not a failure worth a line. A real
-			// failure was already reported by the manager's `failed` phase.
+			// A turn owns the context while it runs, and its request is the one the
+			// cache records describe. Reading a half-finished turn is not a smaller
+			// version of this decision; it is a different one.
+			if (deps.isRunning()) return;
+			const now = at ?? deps.now();
+			const manager = deps.manager();
+			if (manager.isDisabled) return;
+			const context = deps.context();
+			if (context === undefined) return;
+			const model = deps.model();
+			const summarizer = deps.summarizer();
+			// The summary request is built from this same context, so it reads this
+			// family's cache only when the two model identities produce the same
+			// prefix key. A different summarizer would pay full price for a prefix
+			// the session had just paid to keep warm.
+			if (prefixIdentity(model, context) !== prefixIdentity(summarizer, context)) return;
+			const ttl = effectiveCacheTtl(deps.policy(), cacheCapability(model), deps.notices());
+			if (ttl === undefined) return;
+			const state = cacheFamilyState(deps.records(), model, context, now, CACHE_TTL_MS[ttl]);
+			// No record in this family means nothing here has been sent — there is no
+			// entry to expire, and nothing to save.
+			if (state === undefined) return;
+			// After the entry is gone, the free idle trim owns the moment: previews
+			// cost no model call, and firing a summary here would pay full price for
+			// exactly the cold prefix the trim exists to avoid sending.
+			if (!state.warm) return;
+			const lead = Math.min(IDLE_SUMMARY_LEAD_MS, Math.floor(state.ttlMs / 2));
+			if (now < state.expiresAt - lead) return;
+			if (!manager.idleSummaryWorthwhile(context)) return;
+			if (!deps.canSpend()) return;
+			const veto = await deps.preCompact();
+			if (stopped) return;
+			if (veto.blocked) {
+				deps.report(`Idle compaction skipped by PreCompact hook${veto.reason ? `: ${veto.reason}` : ""}`);
+				return;
+			}
+			// A turn may have started while the veto was being asked.
+			if (deps.isRunning()) return;
+			const controller = new AbortController();
+			inFlight = controller;
+			// The summary's own request is activity: the host's idle clock has to
+			// start again from it, or the next turn would believe the session had
+			// been quiet since before the pass and rewrite the prefix it just warmed.
+			deps.noteRequest(now);
+			try {
+				const compacted = await manager.compact(context, { trigger: "idle", signal: controller.signal });
+				// The turn that aborted this one may already own the context — the
+				// session marks itself running before its start event is emitted — so
+				// adopting here would replace a transcript that has a new user message
+				// in it. The file already holds the record; memory catches up on the
+				// next resume rather than losing the message.
+				if (controller.signal.aborted || deps.isRunning()) return;
+				deps.noteRewrite("compaction");
+				deps.apply(compacted);
+			} catch {
+				// An abort is a turn arriving, not a failure worth a line. A real
+				// failure was already reported by the manager's `failed` phase.
+			} finally {
+				if (inFlight === controller) inFlight = undefined;
+			}
 		} finally {
-			if (inFlight === controller) inFlight = undefined;
+			checking = false;
 		}
 	};
 

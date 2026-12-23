@@ -39,7 +39,6 @@ import {
 	disconnectAllMcpServers,
 	loadApprovedMcpServersWithStatus,
 	loadMcpConfig,
-	loadProjectMcpServerNames,
 	type McpServerConfig,
 	parseMcpServersRecord,
 } from "@labunbun/mcp";
@@ -736,7 +735,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 	for (const error of [...mcpLoad.errors, ...settingsMcp.errors]) {
 		console.error(`Warning: MCP config: ${error.path} — ${error.message}`);
 	}
-	const projectMcpServerNames = loadProjectMcpServerNames(cwd);
+	const projectMcpServerNames = new Set(mcpLoad.projectServerNames ?? []);
 	const approvalStatus = loadApprovedMcpServersWithStatus(cwd, home);
 	const approvedProjectMcpServers = approvalStatus.approved;
 	if (approvalStatus.warning) console.error(`Warning: ${approvalStatus.warning}`);
@@ -1300,6 +1299,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 			for (const message of advisoryHookFailures("SessionEnd", endOutcome)) {
 				console.error(`Warning: ${message}`);
 			}
+			await subagentRegistry.close();
 			await disconnectAllMcpServers(mcpConnections);
 			return 1;
 		}
@@ -1329,6 +1329,18 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 		// that just happens to start with a slash) is sent as typed; the hook above
 		// saw the typed text either way.
 		reason = await session.prompt(expandPromptCommand(commands, options.prompt) ?? options.prompt);
+	} catch (error) {
+		// The run threw instead of returning a reason. Release the child processes
+		// and hooks before the error reaches main, or an MCP server outlives it.
+		await subagentRegistry.close();
+		await disconnectAllMcpServers(mcpConnections);
+		try {
+			const endOutcome = await hooksRuntime.run("SessionEnd", { session_id: sessionId, cwd });
+			for (const message of advisoryHookFailures("SessionEnd", endOutcome)) {
+				console.error(`Warning: ${message}`);
+			}
+		} catch {}
+		throw error;
 	} finally {
 		process.off("SIGINT", onSigint);
 	}
@@ -1457,6 +1469,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 	for (const message of advisoryHookFailures("SessionEnd", sessionEnd)) {
 		console.error(`Warning: ${message}`);
 	}
+	await subagentRegistry.close();
 	// The stdio servers are child processes, and the transports are what keep
 	// them attached: closing here is the difference between a `-p` run that ends
 	// cleanly and one that leaves a server process behind on every invocation.

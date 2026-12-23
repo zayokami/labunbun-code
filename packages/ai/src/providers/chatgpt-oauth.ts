@@ -496,17 +496,30 @@ export function createChatGptTokenProvider(
 			});
 		} catch (error) {
 			// Only a dead grant empties the store; an endpoint having a bad day
-			// must not cost the user their login.
-			if (error instanceof ChatGptOAuthError && error.invalidGrant) await store.clear();
+			// must not cost the user their login. Clear only when the store still
+			// holds the refresh token that failed — a concurrent winner may have
+			// saved a rotated token already.
+			if (error instanceof ChatGptOAuthError && error.invalidGrant) {
+				const current = await store.load();
+				if (current?.refreshToken === credential.refreshToken) await store.clear();
+			}
 			throw error;
 		}
 		await store.save(refreshed);
 		return serve(refreshed);
 	}
 
-	const provider = ((call?: { forceRefresh?: boolean }) => {
-		const force = call?.forceRefresh ?? false;
-		if (inflight !== null && (!force || inflightForced)) return inflight;
+	const launch = (force: boolean): Promise<ChatGptTokenGrant> => {
+		if (inflight !== null) {
+			if (!force || inflightForced) return inflight;
+			// A forced refresh waits for the non-forced refresh to settle rather
+			// than racing it on the same rotating refresh token. Once it settles,
+			// the forced refresh starts as the next serialized mint.
+			return inflight.then(
+				() => launch(true),
+				() => launch(true),
+			);
+		}
 		const run = mint(force);
 		inflight = run;
 		inflightForced = force;
@@ -518,7 +531,8 @@ export function createChatGptTokenProvider(
 		};
 		void run.then(settle, settle);
 		return run;
-	}) as ChatGptTokenProvider;
+	};
+	const provider = ((call?: { forceRefresh?: boolean }) => launch(call?.forceRefresh ?? false)) as ChatGptTokenProvider;
 
 	provider.available = async () => {
 		const credential = await store.load();
@@ -663,6 +677,7 @@ export async function completeChatGptDeviceLogin(
 				signal: options.signal,
 			});
 		}
+		await response.body?.cancel().catch(() => {});
 		// 403 and 404 both mean "not approved yet" on this endpoint.
 		if (response.status !== 403 && response.status !== 404) {
 			throw new ChatGptOAuthError(`Device sign-in failed (${response.status}): ${response.statusText}`);

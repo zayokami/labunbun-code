@@ -130,10 +130,9 @@ describe("loadMemoryFiles", () => {
 		writeFileSync(join(project, "LABUNBUN.md"), "PROJECT LEVEL");
 		writeFileSync(join(project, ".labunbun", "rules", "style.md"), "STYLE RULE");
 		writeFileSync(join(sub, "child.txt"), "not memory");
-		// The project walk is behind the trust gate; without this the two project
-		// files below would be withheld and the test would be asserting the gate,
-		// not the walk. The user tier needs no approval.
-		approveProjectDefinitions(sub, ["memory"], join(root, "fakehome"));
+		// The project walk is behind the trust gate per directory; approve each
+		// level the test expects to load. The user tier needs no approval.
+		for (const dir of [root, project, sub]) approveProjectDefinitions(dir, ["memory"], join(root, "fakehome"));
 
 		const result = loadMemoryFiles(sub, join(root, "fakehome"));
 		const combined = result.files.join("|");
@@ -452,6 +451,7 @@ describe("loadMemoryFiles, continued", () => {
 		writeFileSync(join(project, "AGENTS.md"), `ROOT-BIG-MARKER\n${"R".repeat(50_000)}`);
 		writeFileSync(join(cwd, "LABUNBUN.md"), "NEAR-CWD-MARKER");
 		approveProjectDefinitions(cwd, ["memory"], home);
+		approveProjectDefinitions(project, ["memory"], home);
 
 		const result = loadMemoryFiles(cwd, home);
 		expect(result.content).toContain("NEAR-CWD-MARKER");

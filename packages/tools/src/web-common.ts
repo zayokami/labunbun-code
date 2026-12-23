@@ -68,12 +68,38 @@ export async function fetchWithTimeout(url: string, init?: RequestInit, signal?:
 	}
 }
 
-/** Read a response body up to a byte cap, aborting the stream once exceeded. */
-export async function readCapped(response: Response, maxBytes: number): Promise<string> {
+/**
+ * Read a response body up to a byte cap, aborting the stream once exceeded.
+ *
+ * The fetch deadline covers headers only; a server that answers 200 and then
+ * trickles or stalls the body would otherwise pin the tool forever. This read
+ * has its own bounded timer and follows the caller's abort by cancelling the
+ * reader, so the body phase is interruptible as well.
+ */
+export async function readCapped(
+	response: Response,
+	maxBytes: number,
+	options: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<string> {
 	if (!response.body) return response.text();
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];
 	let total = 0;
+	let timedOut = false;
+	let cancelled = false;
+	const timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+	const cancelReader = () => {
+		if (cancelled) return;
+		cancelled = true;
+		void reader.cancel().catch(() => {});
+	};
+	const timer = setTimeout(() => {
+		timedOut = true;
+		cancelReader();
+	}, timeoutMs);
+	const onAbort = () => cancelReader();
+	if (options.signal?.aborted) onAbort();
+	else options.signal?.addEventListener("abort", onAbort, { once: true });
 	try {
 		while (true) {
 			const { done, value } = await reader.read();
@@ -81,12 +107,28 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
 			if (!value) continue;
 			total += value.byteLength;
 			if (total > maxBytes) {
-				await reader.cancel();
+				cancelReader();
 				break;
 			}
 			chunks.push(value);
 		}
+		if (timedOut) throw new Error(`Response body timed out after ${timeoutMs}ms`);
+		if (options.signal?.aborted) {
+			const aborted = new Error("The operation was aborted.");
+			aborted.name = "AbortError";
+			throw aborted;
+		}
+	} catch (error) {
+		if (timedOut) throw new Error(`Response body timed out after ${timeoutMs}ms`);
+		if (options.signal?.aborted) {
+			const aborted = new Error("The operation was aborted.");
+			aborted.name = "AbortError";
+			throw aborted;
+		}
+		throw error;
 	} finally {
+		clearTimeout(timer);
+		options.signal?.removeEventListener("abort", onAbort);
 		reader.releaseLock?.();
 	}
 	return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");

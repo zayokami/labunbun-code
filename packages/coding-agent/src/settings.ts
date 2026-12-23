@@ -985,9 +985,9 @@ export function collectPermissionRules(loaded: LoadedSettings): PermissionRule[]
 /** Resolve the effective pair, letting the policy tier veto the unrestricted sandbox. */
 export function resolveMode(
 	requested: { mode: PermissionMode; sandbox: SandboxMode },
-	loaded: LoadedSettings,
+	loaded: LoadedSettings | undefined,
 ): { mode: PermissionMode; sandbox: SandboxMode; downgradeReason?: string } {
-	if (requested.sandbox === "danger-full-access" && loaded.perSource.policy?.disableBypassPermissionsMode === true) {
+	if (requested.sandbox === "danger-full-access" && loaded?.perSource?.policy?.disableBypassPermissionsMode === true) {
 		return {
 			mode: requested.mode,
 			sandbox: "workspace-write",

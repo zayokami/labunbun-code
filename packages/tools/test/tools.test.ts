@@ -848,6 +848,15 @@ describe("Grep tool", () => {
 		expect(text).not.toContain(dirName);
 	});
 
+	test("a nested-quantifier pattern is rejected instead of freezing the event loop", async () => {
+		const dir = tempDir();
+		writeFileSync(join(dir, "a.txt"), "aaaaaaaaaaaaaaaaaaaaaa!\n");
+		const tool = createGrepTool(dir, defaultOperations());
+		const result = await call(tool, { pattern: "(a+)+$" });
+		expect(result.isError).toBe(true);
+		expect((result.content[0] as any).text).toContain("nested quantifier");
+	});
+
 	test("the description claims the subset that is implemented, not ripgrep", () => {
 		const tool = createGrepTool(process.cwd(), defaultOperations());
 		expect(tool.description).toContain(".gitignore");

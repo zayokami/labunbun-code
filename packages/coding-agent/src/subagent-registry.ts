@@ -122,7 +122,7 @@ export interface SubagentHandle extends SubagentProgress {
 	 * kept and reported, and a continuation can still use the directory while
 	 * the handle stays addressable.
 	 */
-	onEvict?: () => void;
+	onEvict?: () => void | Promise<void>;
 }
 
 /**
@@ -201,7 +201,21 @@ export class SubagentRegistry {
 		ended.sort((a, b) => a.endedAt - b.endedAt);
 		for (const handle of ended.slice(0, ended.length - MAX_RETAINED_SUBAGENTS)) {
 			this.#handles.delete(handle.sidechainId);
-			handle.onEvict?.();
+			void Promise.resolve(handle.onEvict?.()).catch((error) => {
+				console.error(`Subagent cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+			});
 		}
+	}
+
+	/**
+	 * Drop every retained handle and await its cleanup — the shutdown path.
+	 * Live handles are ended by their callers before this; anything still
+	 * retained gets the same eviction cleanup (unchanged worktrees removed,
+	 * changed ones reported) instead of leaking until process exit.
+	 */
+	async close(): Promise<void> {
+		const handles = [...this.#handles.values()];
+		this.#handles.clear();
+		await Promise.allSettled(handles.map((handle) => handle.onEvict?.()));
 	}
 }

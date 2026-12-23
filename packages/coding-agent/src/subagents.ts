@@ -119,8 +119,11 @@ function loadDefinitionsFromDir(dir: string, source: "user" | "project"): AgentD
 	const out: AgentDefinition[] = [];
 	if (!existsSync(dir)) return out;
 	try {
-		for (const name of readdirSync(dir)) {
-			if (!name.endsWith(".md")) continue;
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const name = entry.name;
+			// A symlinked definition is not a definition: following it could pull
+			// an arbitrary outside file into a system prompt.
+			if (!entry.isFile() || !name.endsWith(".md")) continue;
 			try {
 				const { data, body } = parseFrontmatter(readFileSync(join(dir, name), "utf8"));
 				const agentType = data.name ?? data.agent ?? name.replace(/\.md$/, "");
@@ -685,35 +688,6 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 		// Sidechain persistence: record start + final transcript in the parent tree.
 		const sidechainId = `sidechain-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-		let runCwd = run?.cwd ?? scope.cwd;
-		// A Task-level worktree isolation creates its checkout before the nested
-		// session exists (the session's cwd is fixed at construction). Workflow's
-		// run.cwd path already points at a worktree created by the workflow runner.
-		let taskWorktree: WorkflowWorktree | undefined;
-		if (input.isolation === "worktree" && !run?.cwd) {
-			const worktreesRoot = ctx.worktreesRoot ?? join(homedir(), ".labunbun", "worktrees");
-			try {
-				taskWorktree = await createWorkflowWorktree({
-					cwd: scope.cwd,
-					dest: join(worktreesRoot, `task-${sidechainId}`),
-				});
-				runCwd = taskWorktree.path;
-				for (const warning of taskWorktree.warnings ?? []) ctx.report?.(`[${definition.agentType}] ${warning}`);
-			} catch (error) {
-				return refused(error instanceof Error ? error.message : String(error));
-			}
-		}
-		const allTools = ctx.toolsForCwd ? ctx.toolsForCwd(runCwd) : ctx.allTools();
-		const tools = definition.tools ? allTools.filter((t) => definition.tools?.includes(t.name)) : allTools;
-		// The subagent's plan gate reads the same declaration the parent's does.
-		// Computed from this definition's tool list, not the parent's: a plan-mode
-		// subagent restricted to read tools should not inherit an answer about
-		// tools it does not have.
-		const readOnlyToolNames = collectReadOnlyToolNames(tools);
-		const store = ctx.store?.();
-		const permissionMode = ctx.permissionMode?.();
-		const sandbox = ctx.sandbox?.();
-		const network = ctx.network?.();
 		// A definition may name its own model. One that no longer resolves falls
 		// back to the session's — said out loud, because a subagent quietly
 		// running on a different model than its definition asks for is the kind
@@ -749,6 +723,35 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 			const refusal = ctx.budgetGate?.(seat.role);
 			if (refusal) return refused(`${refusal}\n\nNo subagent was started.`);
 		}
+		let runCwd = run?.cwd ?? scope.cwd;
+		// A Task-level worktree isolation creates its checkout before the nested
+		// session exists (the session's cwd is fixed at construction). Workflow's
+		// run.cwd path already points at a worktree created by the workflow runner.
+		let taskWorktree: WorkflowWorktree | undefined;
+		if (input.isolation === "worktree" && !run?.cwd) {
+			const worktreesRoot = ctx.worktreesRoot ?? join(homedir(), ".labunbun", "worktrees");
+			try {
+				taskWorktree = await createWorkflowWorktree({
+					cwd: scope.cwd,
+					dest: join(worktreesRoot, `task-${sidechainId}`),
+				});
+				runCwd = taskWorktree.path;
+				for (const warning of taskWorktree.warnings ?? []) ctx.report?.(`[${definition.agentType}] ${warning}`);
+			} catch (error) {
+				return refused(error instanceof Error ? error.message : String(error));
+			}
+		}
+		const allTools = ctx.toolsForCwd ? ctx.toolsForCwd(runCwd) : ctx.allTools();
+		const tools = definition.tools ? allTools.filter((t) => definition.tools?.includes(t.name)) : allTools;
+		// The subagent's plan gate reads the same declaration the parent's does.
+		// Computed from this definition's tool list, not the parent's: a plan-mode
+		// subagent restricted to read tools should not inherit an answer about
+		// tools it does not have.
+		const readOnlyToolNames = collectReadOnlyToolNames(tools);
+		const store = ctx.store?.();
+		const permissionMode = ctx.permissionMode?.();
+		const sandbox = ctx.sandbox?.();
+		const network = ctx.network?.();
 
 		/** What the subagent did to its own context; lives on its handle so
 		 *  continuations can record what each run added. */
@@ -891,15 +894,14 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 			endedAt: 0,
 			isolation: input.isolation,
 			onEvict: taskWorktree
-				? () => {
+				? async () => {
 						const worktree = taskWorktree as WorkflowWorktree;
-						void removeWorkflowWorktreeIfUnchanged(worktree)
-							.then((removed) => {
-								if (!removed) ctx.report?.(`[${definition.agentType}] kept worktree: ${worktree.path}`);
-							})
-							.catch(() => {
-								ctx.report?.(`[${definition.agentType}] kept worktree: ${worktree.path}`);
-							});
+						try {
+							const removed = await removeWorkflowWorktreeIfUnchanged(worktree);
+							if (!removed) ctx.report?.(`[${definition.agentType}] kept worktree: ${worktree.path}`);
+						} catch {
+							ctx.report?.(`[${definition.agentType}] kept worktree: ${worktree.path}`);
+						}
 					}
 				: undefined,
 		};

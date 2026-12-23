@@ -143,15 +143,21 @@ function safeRelativePath(path: string): boolean {
 async function seedWorktree(worktree: WorkflowWorktree, git: WorkflowGit): Promise<void> {
 	let changed: string[] = [];
 	let untracked: string[] = [];
+	const warn = (message: string) => {
+		worktree.warnings = [...(worktree.warnings ?? []), message];
+	};
 	try {
 		changed = nullSeparatedPaths(await git(["diff", "--name-only", "--no-renames", "-z", "HEAD"], worktree.repoRoot));
-	} catch {
+	} catch (error) {
 		// A repository whose diff cannot be read still gets an empty worktree
-		// rather than failing the call.
+		// rather than failing the call, but the skipped seed is not silent.
+		warn(`could not read uncommitted tracked changes (${messageOf(error)})`);
 	}
 	try {
 		untracked = nullSeparatedPaths(await git(["ls-files", "--others", "--exclude-standard", "-z"], worktree.repoRoot));
-	} catch {}
+	} catch (error) {
+		warn(`could not list untracked files (${messageOf(error)})`);
+	}
 	const paths = new Set([...changed, ...untracked]);
 	let touched = false;
 	for (const relative of paths) {
@@ -194,7 +200,7 @@ async function seedWorktree(worktree: WorkflowWorktree, git: WorkflowGit): Promi
 		try {
 			await git(["submodule", "update", "--init", "--recursive"], worktree.path);
 		} catch (error) {
-			worktree.warnings = [`submodule initialization failed (${messageOf(error)})`];
+			warn(`submodule initialization failed (${messageOf(error)})`);
 		}
 	}
 }
@@ -208,21 +214,17 @@ export async function worktreeChanged(
 	// a log or a local config writes exactly those, and a plain status call would
 	// call the worktree untouched and delete the files. `traditional` mode
 	// collapses an ignored directory to one line, so a dependency install costs a
-	// line rather than a directory walk. A git too old for the flag falls back to
-	// the plain check rather than keeping every worktree forever.
+	// line rather than a directory walk. Any status failure propagates: cleanup
+	// fails closed (keeps the worktree) rather than falling back to a check that
+	// cannot see ignored output.
 	//
 	// `--untracked-files=normal` is passed even though it is the default: the
 	// default is the *config* `status.showUntrackedFiles`, and a user who set it
 	// to `no` would otherwise hide exactly the new files an agent writes — the
 	// worktree would read as unchanged and be removed.
-	let status: string;
-	try {
-		status = (
-			await git(["status", "--porcelain", "--untracked-files=normal", "--ignored=traditional"], worktree.path)
-		).trim();
-	} catch {
-		status = (await git(["status", "--porcelain", "--untracked-files=normal"], worktree.path)).trim();
-	}
+	const status = (
+		await git(["status", "--porcelain", "--untracked-files=normal", "--ignored=traditional"], worktree.path)
+	).trim();
 	if (status !== "") return true;
 	const head = (await git(["rev-parse", "HEAD"], worktree.path)).trim();
 	return head !== worktree.baseHead;

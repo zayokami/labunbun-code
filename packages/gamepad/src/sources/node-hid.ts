@@ -123,7 +123,12 @@ export function createNodeHidSource(options: NodeHidSourceOptions): PadSource {
 
 		list() {
 			if (!module) return [];
-			return module.devices().map(toSourceDevice).filter(isDs4Device);
+			try {
+				return module.devices().map(toSourceDevice).filter(isDs4Device);
+			} catch (error) {
+				console.error(`node-hid device enumeration failed: ${error instanceof Error ? error.message : String(error)}`);
+				return [];
+			}
 		},
 
 		open(device) {

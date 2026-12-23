@@ -384,8 +384,13 @@ export function createClaudeTokenProvider(
 			});
 		} catch (error) {
 			// Only a dead grant empties the store; an endpoint having a bad day
-			// must not cost the user their login.
-			if (error instanceof ClaudeOAuthError && error.invalidGrant) await store.clear();
+			// must not cost the user their login. Clear only when the store still
+			// holds the refresh token that failed — a concurrent winner may have
+			// saved a rotated token already.
+			if (error instanceof ClaudeOAuthError && error.invalidGrant) {
+				const current = await store.load();
+				if (current?.refreshToken === credential.refreshToken) await store.clear();
+			}
 			throw error;
 		}
 		await store.save(refreshed);
@@ -395,9 +400,17 @@ export function createClaudeTokenProvider(
 		};
 	}
 
-	const provider = ((call?: { forceRefresh?: boolean }) => {
-		const force = call?.forceRefresh ?? false;
-		if (inflight !== null && (!force || inflightForced)) return inflight;
+	const launch = (force: boolean): Promise<{ token: string; expiresAt: number | null }> => {
+		if (inflight !== null) {
+			if (!force || inflightForced) return inflight;
+			// A forced refresh waits for the non-forced refresh to settle rather
+			// than racing it on the same rotating refresh token. Once it settles,
+			// the forced refresh starts as the next serialized mint.
+			return inflight.then(
+				() => launch(true),
+				() => launch(true),
+			);
+		}
 		const run = mint(force);
 		inflight = run;
 		inflightForced = force;
@@ -409,7 +422,8 @@ export function createClaudeTokenProvider(
 		};
 		void run.then(settle, settle);
 		return run;
-	}) as ClaudeTokenProvider;
+	};
+	const provider = ((call?: { forceRefresh?: boolean }) => launch(call?.forceRefresh ?? false)) as ClaudeTokenProvider;
 
 	provider.available = async () => {
 		const credential = await store.load();

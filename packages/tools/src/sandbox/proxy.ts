@@ -355,7 +355,15 @@ async function handleConnect(
 // Long-form design notes: docs/dev/sandbox.md
 /** Absolute-form `GET http://host/path` — the shape `HTTP_PROXY` clients use. Origin-form fails as a malformed host. */
 async function handleHttp(options: NetworkProxyOptions, req: IncomingMessage, res: ServerResponse): Promise<void> {
-	const target = new URL(req.url ?? "");
+	let target: URL;
+	try {
+		target = new URL(req.url ?? "");
+		if (target.protocol !== "http:" && target.protocol !== "https:") throw new Error("unsupported scheme");
+	} catch {
+		res.writeHead(400, { "content-type": "text/plain" });
+		res.end("proxy requires an absolute http(s) request target\n");
+		return;
+	}
 	// `URL.hostname` keeps the brackets around an IPv6 literal; every layer
 	// below — the blocklist, the resolver's literal fast path, the connect —
 	// speaks the unbracketed spelling.
@@ -367,6 +375,23 @@ async function handleHttp(options: NetworkProxyOptions, req: IncomingMessage, re
 		return;
 	}
 
+	// Strip proxy-only and hop-by-hop headers before the origin sees them; a
+	// client's Proxy-Authorization must never leak to a third-party site.
+	const hopByHop = new Set([
+		"proxy-authorization",
+		"proxy-connection",
+		"connection",
+		"keep-alive",
+		"te",
+		"trailer",
+		"transfer-encoding",
+		"upgrade",
+	]);
+	const headers: Record<string, string | string[] | undefined> = {};
+	for (const [key, value] of Object.entries(req.headers)) {
+		if (!hopByHop.has(key.toLowerCase())) headers[key] = value;
+	}
+	headers.host = target.host;
 	const upstream = httpRequest(
 		{
 			// The vetted literal, not `host`: `Host` below still names the
@@ -379,7 +404,7 @@ async function handleHttp(options: NetworkProxyOptions, req: IncomingMessage, re
 			method: req.method,
 			path: `${target.pathname}${target.search}`,
 			// The client sent the proxy's own `Host`; the origin needs its own.
-			headers: { ...req.headers, host: target.host },
+			headers,
 		},
 		(upstreamRes) => {
 			res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);

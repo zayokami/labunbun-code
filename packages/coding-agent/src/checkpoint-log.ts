@@ -25,7 +25,17 @@
  * history silently.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants, lstatSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	constants,
+	existsSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	writeFileSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { SessionEntry, SessionStore } from "@labunbun/agent";
 import type { ToolResultMessage } from "@labunbun/ai";
 import { type AgentTask, isMissingPathError } from "@labunbun/tools";
@@ -605,7 +615,29 @@ const RESTORE_FILE_MODE = 0o600;
  * the mode it arrived with, because `open` consults the mode only when it
  * creates.
  */
-export function restoreCheckpointFile(path: string, content: string): void {
+export function restoreCheckpointFile(path: string, content: string, options: { workspaceRoot?: string } = {}): void {
+	if (options.workspaceRoot !== undefined) {
+		// Session data is not trusted: a crafted or migrated checkpoint must not
+		// overwrite a file outside the workspace. Resolve the existing parent
+		// chain (so a symlinked parent cannot escape) and compare canonically.
+		const root = resolve(options.workspaceRoot);
+		const rootCanonical = realpathSync(root);
+		const target = resolve(path);
+		let current = dirname(target);
+		const missing: string[] = [basename(target)];
+		while (!existsSync(current)) {
+			const parent = dirname(current);
+			if (parent === current) break;
+			missing.unshift(basename(current));
+			current = parent;
+		}
+		const canonicalParent = realpathSync(current);
+		const canonicalTarget = join(canonicalParent, ...missing);
+		const rel = relative(rootCanonical, canonicalTarget);
+		if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+			throw new Error(`Refusing to restore ${path}: it is outside the workspace (${rootCanonical}).`);
+		}
+	}
 	let mode = RESTORE_FILE_MODE;
 	try {
 		const stats = lstatSync(path);

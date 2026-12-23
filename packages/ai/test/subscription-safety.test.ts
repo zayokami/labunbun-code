@@ -136,6 +136,27 @@ describe("SubscriptionGate", () => {
 		expect(gate.cooldownRemaining("claude")).toBe(0);
 	});
 
+	test("a waiter that aborts behind a holder does not let a third caller run concurrently", async () => {
+		const gate = new SubscriptionGate({ now: () => 0 });
+		const first = await gate.acquire("claude");
+		const controller = new AbortController();
+		const middle = gate.acquire("claude", controller.signal).catch(() => "aborted");
+		controller.abort();
+		await middle;
+		let thirdAcquired = false;
+		const third = gate.acquire("claude").then((release) => {
+			thirdAcquired = true;
+			return release;
+		});
+		await delay(10);
+		// The third caller must still be queued behind the first holder.
+		expect(thirdAcquired).toBe(false);
+		first();
+		const releaseThird = await third;
+		expect(thirdAcquired).toBe(true);
+		releaseThird();
+	});
+
 	test("an aborted waiter releases its place in the queue", async () => {
 		const gate = new SubscriptionGate({ now: () => 0 });
 		const release = await gate.acquire("claude");

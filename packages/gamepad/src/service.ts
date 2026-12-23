@@ -809,25 +809,29 @@ export function createPadService(config: PadServiceConfig, deps: PadServiceDeps)
 	function startTick(): void {
 		if (tick !== undefined) return;
 		tick = clock.setInterval(() => {
-			const now = clock.now();
-			if (links.length > 0 && now - (activeReportAt() ?? activeSince) > silenceMs) {
-				// Gone without saying so. Same as a cable: keep what the user had, drop
-				// the pad, look again.
-				if (padKeys().length > 1) {
-					// Another pad is attached and healthy, and losing everything would
-					// close it too. Only the silent pad's links go: the last of them hands
-					// the app to the next pad, as a pulled cable does.
-					for (const link of activeLinks()) dropLink(link, "the controller stopped reporting");
+			try {
+				const now = clock.now();
+				if (links.length > 0 && now - (activeReportAt() ?? activeSince) > silenceMs) {
+					// Gone without saying so. Same as a cable: keep what the user had, drop
+					// the pad, look again.
+					if (padKeys().length > 1) {
+						// Another pad is attached and healthy, and losing everything would
+						// close it too. Only the silent pad's links go: the last of them hands
+						// the app to the next pad, as a pulled cable does.
+						for (const link of activeLinks()) dropLink(link, "the controller stopped reporting");
+						return;
+					}
+					lose("the controller stopped reporting");
 					return;
 				}
-				lose("the controller stopped reporting");
-				return;
+				if (now - scannedAt >= LINK_SCAN_MS) {
+					scannedAt = now;
+					lookForLinks();
+				}
+				flush(now);
+			} catch (error) {
+				stats = { ...stats, lastError: message(error) };
 			}
-			if (now - scannedAt >= LINK_SCAN_MS) {
-				scannedAt = now;
-				lookForLinks();
-			}
-			flush(now);
 		}, outputMs);
 	}
 
@@ -840,7 +844,14 @@ export function createPadService(config: PadServiceConfig, deps: PadServiceDeps)
 	function lookForLinks(): void {
 		if (closed || links.length === 0) return;
 		const known = new Set(links.map((link) => link.device.path));
-		for (const device of pickLinks(deps.source.list(), config.device)) {
+		let listed: ReturnType<typeof deps.source.list>;
+		try {
+			listed = deps.source.list();
+		} catch (error) {
+			stats = { ...stats, lastError: message(error) };
+			return;
+		}
+		for (const device of pickLinks(listed, config.device)) {
 			if (known.has(device.path)) continue;
 			let opened: PadSourceHandle;
 			try {
@@ -1032,8 +1043,25 @@ export function createPadService(config: PadServiceConfig, deps: PadServiceDeps)
 		retry = clock.setInterval(() => {
 			if (retry !== undefined) clock.clearInterval(retry);
 			retry = undefined;
-			connect();
+			safeConnect();
 		}, reconnectMs);
+	}
+
+	/** A timer callback must never let a source failure escape as an uncaught throw. */
+	function safeConnect(): void {
+		try {
+			connect();
+		} catch (error) {
+			stats = { ...stats, lastError: message(error) };
+			setStatus({
+				phase: "error",
+				detail: stats.lastError,
+				device: undefined,
+				transport: undefined,
+				links: undefined,
+			});
+			scheduleRetry();
+		}
 	}
 
 	function connect(): void {
@@ -1041,12 +1069,27 @@ export function createPadService(config: PadServiceConfig, deps: PadServiceDeps)
 		// A source that cannot work at all is not worth retrying: waiting three
 		// seconds to ask again whether node-hid is installed answers the same way
 		// every time, and the user is owed the reason instead of a search.
-		const blocked = deps.source.unavailable();
+		let blocked: string | undefined;
+		let devices: ReturnType<typeof deps.source.list> = [];
+		try {
+			blocked = deps.source.unavailable();
+			if (blocked === undefined) devices = deps.source.list();
+		} catch (error) {
+			stats = { ...stats, lastError: message(error) };
+			setStatus({
+				phase: "error",
+				detail: stats.lastError,
+				device: undefined,
+				transport: undefined,
+				links: undefined,
+			});
+			scheduleRetry();
+			return;
+		}
 		if (blocked !== undefined) {
 			setStatus({ phase: "off", detail: blocked, device: undefined, transport: undefined, links: undefined });
 			return;
 		}
-		const devices = deps.source.list();
 		const wanted = pickLinks(devices, config.device);
 		if (wanted.length === 0) {
 			setStatus({
@@ -1111,6 +1154,21 @@ export function createPadService(config: PadServiceConfig, deps: PadServiceDeps)
 		pushSignal();
 		startTick();
 	}
+
+	const deliverActions = (actions: PadAction[]): void => {
+		try {
+			deps.onActions?.(actions);
+		} catch (error) {
+			stats = { ...stats, lastError: message(error) };
+		}
+	};
+	const deliverReport = (sample: PadSample): void => {
+		try {
+			deps.onReport?.(sample);
+		} catch (error) {
+			stats = { ...stats, lastError: message(error) };
+		}
+	};
 
 	function onBytes(link: PadLink, bytes: Uint8Array): void {
 		if (closed || !links.includes(link)) return;
@@ -1223,13 +1281,13 @@ export function createPadService(config: PadServiceConfig, deps: PadServiceDeps)
 			// not. The first report that is idle *and* finger-free clears this and
 			// is itself mapped; because the surface never saw that finger, the lift
 			// that clears it cannot be read as a tap.
-			deps.onReport?.(sample);
+			deliverReport(sample);
 			return;
 		}
 		suppressUntilNeutral = false;
 		const actions = mapper.update(report.state, now, gestures, quietMs > REPORT_GAP_MS ? quietMs : 0);
-		if (actions.length > 0) deps.onActions?.(actions);
-		deps.onReport?.(sample);
+		if (actions.length > 0) deliverActions(actions);
+		deliverReport(sample);
 	}
 
 	return {
@@ -1246,7 +1304,7 @@ export function createPadService(config: PadServiceConfig, deps: PadServiceDeps)
 				return;
 			}
 			if (!enabled || closed) return;
-			connect();
+			safeConnect();
 		},
 
 		disable() {
@@ -1273,7 +1331,7 @@ export function createPadService(config: PadServiceConfig, deps: PadServiceDeps)
 			// searching with the reason, error with it — and it runs before this returns,
 			// so anything said here would be overwritten unread. The retry timer `release`
 			// stopped is not restarted either: the looking happens right here.
-			connect();
+			safeConnect();
 		},
 
 		close() {
@@ -1294,7 +1352,14 @@ export function createPadService(config: PadServiceConfig, deps: PadServiceDeps)
 		status: () => status,
 		stats: () => stats,
 		lastSample: () => sample,
-		devices: () => deps.source.list(),
+		devices: () => {
+			try {
+				return deps.source.list();
+			} catch (error) {
+				stats = { ...stats, lastError: message(error) };
+				return [];
+			}
+		},
 
 		switchPad(target) {
 			if (closed || !enabled) return false;

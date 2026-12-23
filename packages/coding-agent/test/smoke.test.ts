@@ -56,6 +56,20 @@ describe("flags that cannot mean anything are refused, not dropped", () => {
 		expect(errors.join("\n")).toContain("Invalid autonomy level: turbo");
 	});
 
+	test("a value flag without a value is a CLI error, not a default", async () => {
+		const errors: string[] = [];
+		const original = console.error;
+		console.error = (...args: unknown[]) => errors.push(args.map(String).join(" "));
+		try {
+			expect(await main(["--resume"], { home })).toBe(2);
+			expect(await main(["-p", "--model", "x"], { home })).toBe(2);
+		} finally {
+			console.error = original;
+		}
+		expect(errors.join("\n")).toContain("--resume requires a value");
+		expect(errors.join("\n")).toContain("-p requires a value");
+	});
+
 	test("--output-format and --max-turns are refused when no one-shot run asked for them", async () => {
 		// Both used to parse and then go unread, so the REPL silently ignored a
 		// cap or a format the user had just named.

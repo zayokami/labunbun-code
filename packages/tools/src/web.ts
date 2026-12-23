@@ -434,7 +434,7 @@ export function createWebFetchTool(options: WebFetchOptions = {}): AnyTool {
 				};
 			}
 			const contentType = response.headers.get("content-type") ?? "";
-			const body = await readCapped(response, MAX_RESPONSE_BYTES);
+			const body = await readCapped(response, MAX_RESPONSE_BYTES, { signal: ctx.signal });
 			const text = contentType.includes("html") ? htmlToText(body) : body;
 			const trimmed = truncateWithMarker(text, input.max_chars ?? MAX_CONTENT_CHARS);
 			if (!trimmed.trim()) {
@@ -518,10 +518,9 @@ export function createWebSearchTool(options: WebSearchOptions = {}): AnyTool {
 					isError: true,
 				};
 			}
-			const results = parseDuckDuckGoResults(await readCapped(response, MAX_RESPONSE_BYTES)).slice(
-				0,
-				input.max_results ?? 5,
-			);
+			const results = parseDuckDuckGoResults(
+				await readCapped(response, MAX_RESPONSE_BYTES, { signal: ctx.signal }),
+			).slice(0, input.max_results ?? 5);
 			if (results.length === 0) {
 				return { content: [textContent("No results found.")] };
 			}

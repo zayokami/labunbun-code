@@ -45,6 +45,11 @@ export function createQuestionSlot(options: QuestionSlotOptions): QuestionSlot {
 
 	return {
 		ask: (questions) => {
+			// Nothing askable would render a dialog that ignores every key and
+			// never settles; resolve as cancelled immediately instead.
+			if (questions.length === 0 || questions.some((question) => question.options.length === 0)) {
+				return Promise.resolve(null);
+			}
 			const previous = pending;
 			const token = {};
 			const asking = new Promise<string[] | null>((resolve) => {

@@ -636,8 +636,10 @@ function streamedText(partial: unknown): string | undefined {
 export function toolPreview(_toolName: string, input: unknown): string {
 	if (typeof input !== "object" || input === null) return previewInput(input);
 	const record = input as Record<string, unknown>;
-	const key = ["command", "file_path", "pattern", "path", "description"].find((k) => k in record);
-	if (key) return String(record[key]);
+	const key = ["command", "file_path", "pattern", "path", "description"].find(
+		(k) => k in record && record[k] !== undefined && record[k] !== null,
+	);
+	if (key) return previewInput(record[key]);
 	return previewInput(input);
 }
 

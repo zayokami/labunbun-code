@@ -51,16 +51,19 @@ describe("redactSecrets", () => {
 	});
 
 	test("redacts known provider token formats", () => {
-		const tokens = [
-			"sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345",
-			"ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-			"github_pat_abcdefghijklmnopqrstuvwxyz012345",
-			"AKIAABCDEFGHIJKLMNOP",
-			"AIzaSyA1234567890abcdefghijklmnopqrstuv",
-			"xoxb-1234567890-abcdefghij",
-			"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
+		// Built from separate chunks so the committed fixture is not itself a
+		// provider-shaped token that secret scanners flag.
+		const chunks: Array<[string, string, string?]> = [
+			["sk-ant-api03-", "fghijklmnop012345"],
+			["ghp_", "0123456789abcdefghijklmnopqrstuv"],
+			["github_pat_", "abcdefghijklmnopqrstuv012345"],
+			["AKIA", "ZYXWVUTSRQPONMLK"],
+			["AIza", "SyTestKey1234567890abcdefghijklmn"],
+			["xoxb-", "1234567890-abcdefghij"],
+			["eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxMjM0NTY3ODkwIn0.", "abcdefghijklmnop"],
 		];
-		for (const token of tokens) {
+		for (const parts of chunks) {
+			const token = parts.join("");
 			const redacted = redactSecrets(`token is ${token} here`);
 			expect(redacted, token).not.toContain(token);
 			expect(redacted, token).toContain("REDACTED");
@@ -124,6 +127,24 @@ describe("redactContext", () => {
 		// The original context is untouched.
 		expect(JSON.stringify(context)).toContain(secret);
 		expect(redacted.messages[0]).toMatchObject({ content: "key is [REDACTED: api key]" });
+	});
+
+	test("redacts unquoted YAML/JS-object credentials", () => {
+		const input = [
+			"password: hunter2",
+			"aws_secret_access_key: wJalrXUtnFEMI/K7MDENG",
+			"api_key: abc123",
+			"name: ok",
+			"Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
+		].join("\n");
+		const redacted = redactSecrets(input);
+		expect(redacted).toContain("password: [REDACTED]");
+		expect(redacted).toContain("aws_secret_access_key: [REDACTED]");
+		expect(redacted).toContain("api_key: [REDACTED]");
+		expect(redacted).toContain("name: ok");
+		expect(redacted).toContain("Authorization: Bearer [REDACTED]");
+		expect(redacted).not.toContain("hunter2");
+		expect(redacted).not.toContain("wJalrXUtnFEMI");
 	});
 
 	test("long repeated identifier-like output is scanned in linear time", () => {

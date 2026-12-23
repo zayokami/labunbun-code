@@ -511,6 +511,10 @@ export class AgentSession {
 			this.#admitMessage(userMsg);
 
 			while (true) {
+				// Per-turn error state: an overflow retry that succeeds must not
+				// carry the previous turn's errorKind into agent_end.
+				errorKind = undefined;
+				errorMessage = undefined;
 				// Checked before context preparation and the steering drain, and
 				// `turns` counts only turns that reached a `turn_end`: a check
 				// that ran after the drain would persist steered messages this
@@ -863,14 +867,14 @@ export class AgentSession {
 		} finally {
 			this.#running = false;
 			this.#abortController = null;
-			const remedy =
-				reason === "error" && errorKind !== undefined ? this.#deps.errorRemedy?.(errorKind, this.#model) : undefined;
+			const endingKind = reason === "error" ? errorKind : undefined;
+			const remedy = endingKind !== undefined ? this.#deps.errorRemedy?.(endingKind, this.#model) : undefined;
 			await this.#emit({
 				type: "agent_end",
 				reason,
 				messages: this.messages,
 				errorMessage,
-				...(errorKind === undefined ? {} : { errorKind }),
+				...(endingKind === undefined ? {} : { errorKind: endingKind }),
 				...(remedy === undefined ? {} : { errorRemedy: remedy }),
 				...(this.#interrupted === undefined ? {} : { interrupted: this.#interrupted }),
 			});
