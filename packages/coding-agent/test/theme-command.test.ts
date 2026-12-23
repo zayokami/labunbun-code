@@ -65,6 +65,9 @@ async function makeCtx(configured?: string, tiers: ReturnType<typeof settingsWit
 				previewed.push(theme.name);
 				store.set((s) => ({ ...s, theme }));
 			},
+			setSnow: (on: boolean) => {
+				store.set((s) => (s.snow === on ? s : { ...s, snow: on }));
+			},
 			pickFromList: (title: string, items: Pick["items"], options?: Pick) => {
 				picks.push({ title, items, ...options });
 				return new Promise<number | null>((resolve) => {
@@ -450,6 +453,36 @@ describe("/theme and the theme files on disk", () => {
 		expect(description("ocean")).toBeUndefined();
 		h.finish(null);
 		await delay(10);
+	});
+
+	test("choosing christmas turns the snow effect on, and leaving it turns automatic snow off", async () => {
+		const h = await makeCtx();
+		expect(h.store.get().snow).toBe(false);
+
+		handleAppCommand("/theme christmas", h.ctx);
+		await delay(30);
+		expect(h.store.get().theme.name).toBe("christmas");
+		expect(h.store.get().snow).toBe(true);
+
+		handleAppCommand("/theme dark", h.ctx);
+		await delay(30);
+		expect(h.store.get().theme.name).toBe("dark");
+		expect(h.store.get().snow).toBe(false);
+	});
+
+	test("an explicit snow setting survives a theme change", async () => {
+		const h = await makeCtx();
+		h.ctx.settings.snow = false;
+		handleAppCommand("/theme christmas", h.ctx);
+		await delay(30);
+		expect(h.store.get().theme.name).toBe("christmas");
+		expect(h.store.get().snow).toBe(false);
+
+		h.ctx.settings.snow = true;
+		h.store.set((s) => ({ ...s, snow: true }));
+		handleAppCommand("/theme dark", h.ctx);
+		await delay(30);
+		expect(h.store.get().snow).toBe(true);
 	});
 });
 

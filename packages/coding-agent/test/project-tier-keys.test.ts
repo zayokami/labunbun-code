@@ -61,6 +61,7 @@ describe("the project tier's key policy", () => {
 		// And the ones that are nobody's business but the terminal's.
 		expect(PROJECT_TIER_KEY_POLICY.theme).toBe("repo");
 		expect(PROJECT_TIER_KEY_POLICY.vimMode).toBe("repo");
+		expect(PROJECT_TIER_KEY_POLICY.snow).toBe("repo");
 		expect(PROJECT_TIER_KEY_POLICY.tokenUnit).toBe("repo");
 	});
 

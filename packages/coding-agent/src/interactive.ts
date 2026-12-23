@@ -2456,6 +2456,9 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		theme: resolvedTheme.theme,
 		vimMode: settings.vimMode,
 		emacsMode: settings.emacsMode,
+		// Unset follows the Christmas theme: /theme christmas turns the effect
+		// on so the theme arrives with its snow, and /snow overrides it.
+		snow: settings.snow ?? resolvedTheme.theme.name === "christmas",
 		// Both the registry commands and the app-level ones, so /help and Tab
 		// completion cover everything that actually dispatches.
 		commandSuggestions: [
@@ -4006,6 +4009,7 @@ export function appCommandTable(): Array<[string, string]> {
 		["/rename", "Rename session: /rename [<title>|--clear]"],
 		["/resume", "Resume an earlier session"],
 		["/rewind", "Restore file from checkpoint: /rewind [number]"],
+		["/snow", "Snow effect: /snow [on|off]"],
 		["/status", "Session overview"],
 		["/stop", "Stop background shell: /stop [id]"],
 		["/subagents", "Subagents: /subagents [stop|retry|log] [id]"],
@@ -5565,6 +5569,15 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 					ctx.theme.theme = resolved.theme;
 					ctx.theme.available = resolved.available;
 					ctx.handle?.setTheme(resolved.theme);
+					// The Christmas theme brings its snow unless the user explicitly
+					// turned the effect off; leaving it while the setting is unset
+					// turns the automatic snow back off. An explicit `/snow` choice
+					// keeps the effect independent of the theme.
+					if (resolved.theme.name === "christmas") {
+						if (ctx.settings.snow !== false) ctx.handle?.setSnow?.(true);
+					} else if (ctx.settings.snow === undefined) {
+						ctx.handle?.setSnow?.(false);
+					}
 				};
 				const save = (name: string, resolved: ResolvedTheme) => {
 					// The choice moves with the choice, not with the write: if the
@@ -6098,6 +6111,9 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 			return applyEditorCommand(ctx, text, "vimMode");
 		case "/emacs":
 			return applyEditorCommand(ctx, text, "emacsMode");
+		case "/snow":
+			applySnowCommand(ctx, text);
+			return true;
 		case "/yolo":
 			applyYoloCommand(ctx, text);
 			return true;
@@ -6388,6 +6404,36 @@ function applyEditorCommand(ctx: AppCommandContext, text: string, kind: "vimMode
 		);
 	}
 	return true;
+}
+
+/**
+ * `/snow`: toggle the holiday snowfall band and remember the choice.
+ *
+ * Mirrors the editor toggle: no argument flips the live state, `on`/`off` are
+ * absolute, and the user file is written so the next start matches the screen.
+ * `ctx.settings.snow` is kept in step so `/theme` can tell an explicit choice
+ * from the Christmas-theme default without reading the file back on every
+ * theme commit.
+ */
+function applySnowCommand(ctx: AppCommandContext, text: string): void {
+	const arg = text.split(/\s+/)[1]?.toLowerCase();
+	if (arg && arg !== "on" && arg !== "off") {
+		pushInfo(ctx.handle, "Usage: /snow [on|off] — with no argument it toggles");
+		return;
+	}
+	const on = ctx.handle?.store.get()?.snow === true;
+	const next = arg ? arg === "on" : !on;
+	ctx.handle?.setSnow?.(next);
+	ctx.settings.snow = next;
+	const shadowed = shadowedChoiceNotice(ctx.loadedSettings, "snow", (path) => shortenHome(path, ctx.home));
+	const said = `Snow ${next ? "on" : "off"}${shadowed ? ` (${shadowed})` : ""}`;
+	try {
+		writeUserSettingsPatch({ snow: next }, ctx.home);
+		pushInfo(ctx.handle, said);
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		pushInfo(ctx.handle, `Snow ${next ? "on" : "off"}${shadowed ? ` (${shadowed}; ` : " ("}not saved: ${why})`);
+	}
 }
 
 /**

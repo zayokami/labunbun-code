@@ -36,6 +36,7 @@ import { PromptInput } from "./PromptInput.tsx";
 import { QuestionDialog } from "./QuestionDialog.tsx";
 import { QueuedMessages } from "./QueuedMessages.tsx";
 import { ShortcutOverlay } from "./ShortcutOverlay.tsx";
+import { Snowfall } from "./Snowfall.tsx";
 import {
 	buildConversation,
 	displayWidth,
@@ -470,6 +471,7 @@ export function REPL({
 	// the store rather than only on a change of editor.
 	const vim = useStore(store, (s) => s.vim);
 	const emacs = useStore(store, (s) => s.emacs);
+	const snowOn = useStore(store, (s) => s.snow);
 	const editor = resolveEditingMode({ vimMode: vim, emacsMode: emacs });
 	// Ctrl+L wipes the screen the sealed transcript was printed onto; this is the
 	// stamp that says so, and it rides along in the list's key.
@@ -1023,6 +1025,12 @@ export function REPL({
 		activity !== null ||
 		wheelOpen ||
 		shortcutsOpen;
+	// The holiday snowfall band: a live band above the status row, sized to the
+	// window, hidden when an overlay, the transcript or the split view owns the
+	// screen and in non-TTY output where an animation would only dirty a pipe.
+	const snowHeight = Math.max(3, Math.min(10, Math.floor((windowRows ?? 24) / 4)));
+	const snowVisible =
+		snowOn && !transcriptMode && !splitActive && !overlayOpen && isTTYStream(stdout) && (windowRows ?? 24) >= 12;
 
 	// While the split is open, the live list keeps its place in the tree (its
 	// `<Static>` index is what stops sealed rows printing twice) but is handed
@@ -1599,6 +1607,7 @@ export function REPL({
 						showThinking={thinkingExpanded}
 					/>
 				)}
+				{snowVisible ? <Snowfall columns={Math.max(1, windowColumns ?? 80)} height={snowHeight} /> : null}
 				<Box marginBottom={1} flexDirection="column">
 					{cardOwnsTheRow ? null : (
 						<LiveStatusLine

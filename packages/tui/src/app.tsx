@@ -54,6 +54,8 @@ export interface ReplAppOptions {
 	vimMode?: boolean;
 	/** Modeless emacs editing in the prompt. Exclusive with {@link vimMode}. */
 	emacsMode?: boolean;
+	/** Draw the animated holiday snow band above the prompt (`/snow`). */
+	snow?: boolean;
 	/** App-level slash-command handler; false falls through to built-ins. */
 	onCommand?: (text: string) => boolean;
 	/**
@@ -304,6 +306,8 @@ export interface ReplAppHandle {
 	setVimMode(on: boolean): void;
 	/** Turn modeless emacs editing in the prompt on or off (`/emacs`). */
 	setEmacsMode(on: boolean): void;
+	/** Turn the holiday snow effect on or off (`/snow`). */
+	setSnow(on: boolean): void;
 	/**
 	 * Republish the permission mode the prompt shows.
 	 *
@@ -498,6 +502,7 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 			options.vimMode ?? false,
 			options.emacsMode ?? false,
 			describeModeChoice(options.session.permissionMode, options.session.sandbox),
+			options.snow ?? false,
 		),
 		theme: options.theme ?? DEFAULT_THEME,
 		// What is on screen at startup was never printed before, so the stamp
@@ -646,6 +651,11 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 		},
 		setEmacsMode: (on) => {
 			store.set((s) => (on ? { ...s, emacs: true, vim: false } : { ...s, emacs: false }));
+		},
+		setSnow: (on) => {
+			// Identity guard like the other publishers: a repeated `/snow on` must
+			// not rerender the tree just to change nothing.
+			store.set((s) => (s.snow === on ? s : { ...s, snow: on }));
 		},
 		setModeLabel: (label) => {
 			store.set((s) => (s.modeLabel === label ? s : { ...s, modeLabel: label }));

@@ -385,6 +385,12 @@ export interface UiState {
 	 */
 	emacs: boolean;
 	/**
+	 * Whether the holiday snowfall band is drawn above the prompt. In the store
+	 * because `/snow` toggles it while the app is running and the settings file
+	 * seeds it at mount; the animation itself lives inside `Snowfall`.
+	 */
+	snow: boolean;
+	/**
 	 * Asked-for repaints of the transcript. `<Static>` prints its children once
 	 * and only prints them again when the list remounts, so anything that wipes
 	 * the terminal underneath a sealed transcript (Ctrl+L) has to ask for one.
@@ -559,7 +565,7 @@ export interface PlanReviewDialogState {
  */
 export const RESULT_TEXT_CAP = 16_000;
 
-export function initialUiState(vim = false, emacs = false, modeLabel = ""): UiState {
+export function initialUiState(vim = false, emacs = false, modeLabel = "", snow = false): UiState {
 	return {
 		entries: [],
 		startupNotes: [],
@@ -587,6 +593,7 @@ export function initialUiState(vim = false, emacs = false, modeLabel = ""): UiSt
 		modeLabel,
 		vim,
 		emacs,
+		snow,
 		paint: 0,
 		paintFrom: 0,
 	};

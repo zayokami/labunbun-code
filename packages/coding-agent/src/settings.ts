@@ -209,6 +209,11 @@ export const SettingsSchema = z.object({
 	 * is actually in effect, so setting both is reportable rather than ambiguous.
 	 */
 	emacsMode: z.boolean().optional(),
+	/**
+	 * The holiday snowfall effect (`/snow`). Unset follows the Christmas theme:
+	 * on while `christmas` is active, off otherwise. Cosmetic, like the theme.
+	 */
+	snow: z.boolean().optional(),
 	// Long-form design notes: docs/dev/migration-framework.md
 	/**
 	 * Let the cheap rung run by itself: at the compaction threshold, and after an
@@ -604,6 +609,7 @@ export const PROJECT_TIER_KEY_POLICY: Record<keyof Settings, "denied" | "repo"> 
 	tokenUnit: "repo",
 	vimMode: "repo",
 	emacsMode: "repo",
+	snow: "repo",
 	// Merged field by field — see PROJECT_TIER_PERMISSION_KEY_POLICY below.
 	permissions: "repo",
 };
@@ -689,6 +695,7 @@ export type UserChoiceKey =
 	| "model"
 	| "vimMode"
 	| "emacsMode"
+	| "snow"
 	| "gamepad"
 	| "thinkingLevel"
 	| "tokenUnit"

@@ -358,6 +358,8 @@ Set `LBB_TASK_SCALE=off` to turn the read off. See `docs/dev/task-scale.md`.
 | `halloween` | Pumpkin orange and witch purple. |
 | `christmas` | Evergreen, warm gold, and candy red. |
 
+The `christmas` theme also turns on the snowfall band above the prompt. `/snow [on|off]` toggles it for any theme and saves the choice (`snow` in settings); with the setting absent, snow follows the Christmas theme.
+
 The key `theme` in the settings file selects a theme. The value `auto` asks your terminal for its background color. The tool asks for the OSC 11 color first. The tool then asks for `COLORFGBG`. A terminal that does not answer uses `dark`.
 
 The tool shows a symbol for each state. Success, warning, error, pending, and the selected row each have a symbol. The transcript is readable without color.

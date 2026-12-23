@@ -169,6 +169,7 @@ const GROUP_BY_COMMAND: Record<string, HelpGroupTitle> = {
 	"/gamepad": "Workspace & tools",
 
 	"/theme": "Interface",
+	"/snow": "Interface",
 	"/vim": "Interface",
 	"/emacs": "Interface",
 	"/tokens": "Interface",
