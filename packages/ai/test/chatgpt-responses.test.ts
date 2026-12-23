@@ -14,7 +14,12 @@ import {
 	type ChatGptTokenGrant,
 	type ChatGptTokenProvider,
 } from "../src/providers/chatgpt-oauth.ts";
-import { buildChatGptRequest, chatGptHeaders, createChatGptStreamFn } from "../src/providers/chatgpt-responses.ts";
+import {
+	buildChatGptRequest,
+	chatGptHeaders,
+	codexUserAgent,
+	createChatGptStreamFn,
+} from "../src/providers/chatgpt-responses.ts";
 import type { ResponsesRawEvent } from "../src/providers/openai-responses.ts";
 import type { Context, Model } from "../src/types.ts";
 import { userMessage } from "../src/types.ts";
@@ -214,12 +219,34 @@ describe("chatGptHeaders", () => {
 			"x-gateway": "route-a",
 		});
 	});
+
+	test("session identity headers and the codex User-Agent ride when an identity is given", () => {
+		expect(chatGptHeaders(GRANT, { "x-gateway": "route-a" }, { sessionId: "sess-1", threadId: "thread-1" })).toEqual({
+			"x-gateway": "route-a",
+			originator: CHATGPT_ORIGINATOR,
+			"session-id": "sess-1",
+			"thread-id": "thread-1",
+			"x-client-request-id": "thread-1",
+			"user-agent": codexUserAgent(),
+			"ChatGPT-Account-ID": "acct-1",
+		});
+		// A caller cannot substitute the identity the wire requires.
+		expect(
+			chatGptHeaders(GRANT, { "session-id": "spoofed" }, { sessionId: "sess-2", clientRequestId: "req-2" }),
+		).toMatchObject({
+			"session-id": "sess-2",
+			"thread-id": "sess-2",
+			"x-client-request-id": "req-2",
+		});
+	});
 });
 
 describe("createChatGptStreamFn", () => {
 	test("the request goes out on responses.create with the grant's headers and the lite body", async () => {
 		const seen: Array<{ params: any; headers: any; token: string }> = [];
 		const streamFn = createChatGptStreamFn({
+			sessionId: "sess-1",
+			threadId: "thread-1",
 			credentials: grantProvider([GRANT]),
 			clientFactory: (grant) => ({
 				responses: {
@@ -237,6 +264,10 @@ describe("createChatGptStreamFn", () => {
 		expect(seen[0]?.headers).toEqual({
 			"x-gateway": "route-a",
 			originator: CHATGPT_ORIGINATOR,
+			"session-id": "sess-1",
+			"thread-id": "thread-1",
+			"x-client-request-id": "thread-1",
+			"user-agent": codexUserAgent(),
 			"ChatGPT-Account-ID": "acct-1",
 		});
 		// The lite body rode along: this is the request shape, through the live path.

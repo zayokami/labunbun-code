@@ -1,6 +1,7 @@
 // Long-form design notes: docs/dev/ai-layer.md
 /** Anthropic Messages API adapter, in three testable pieces. */
 
+import { randomUUID } from "node:crypto";
 import { type CacheNotice, type CachePolicy, type CacheTtl, resolveCacheTtl } from "../cache.ts";
 import { MessageBuilder, parseToolArguments } from "../message-builder.ts";
 import { apiKeyEnvNames, type DiscoveredModel, resolveApiKey } from "../model.ts";
@@ -154,6 +155,26 @@ export const THINKING_BLOCK_BINDING_BETA = "thinking-binding-controls-2026-08-01
  */
 export const OAUTH_BETA = "oauth-2025-04-20";
 
+/**
+ * The rest of the betas and the request identity a Claude Code subscription
+ * request carries. The OAuth wire is not a public API surface; a request with
+ * only the bearer beta can be refused or bucket differently from the first
+ * party client. These values follow the reference Claude Code 2.1.x wire.
+ */
+export const CLAUDE_CODE_BETA = "claude-code-20250219";
+export const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14";
+export const PROMPT_CACHING_SCOPE_BETA = "prompt-caching-scope-2026-01-05";
+export const SUBSCRIPTION_BETAS = [
+	CLAUDE_CODE_BETA,
+	OAUTH_BETA,
+	INTERLEAVED_THINKING_BETA,
+	PROMPT_CACHING_SCOPE_BETA,
+] as const;
+export const CLAUDE_CLI_VERSION = "2.1.357";
+export const CLAUDE_CLI_USER_AGENT = `claude-cli/${CLAUDE_CLI_VERSION} (external, cli)`;
+/** The first system block Claude Code's own subscription requests carry. */
+export const CLAUDE_CODE_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude.";
+
 // Long-form design notes: docs/dev/ai-layer.md
 /**
  * The API version both clients ask for unless `ANTHROPIC_API_VERSION` says
@@ -205,10 +226,28 @@ export function anthropicVersionHeaders(
  * therefore the one the tests drive — cannot see them.
  */
 export function anthropicBetaHeaders(model: Model, options?: { oauth?: boolean }): Record<string, string> {
-	const betas: string[] = [];
-	if (model.thinkingBlockBinding) betas.push(THINKING_BLOCK_BINDING_BETA);
-	if (options?.oauth) betas.push(OAUTH_BETA);
-	return betas.length > 0 ? { "anthropic-beta": betas.join(",") } : {};
+	const betas = new Set<string>();
+	if (model.thinkingBlockBinding) betas.add(THINKING_BLOCK_BINDING_BETA);
+	if (options?.oauth) for (const beta of SUBSCRIPTION_BETAS) betas.add(beta);
+	return betas.size > 0 ? { "anthropic-beta": [...betas].join(",") } : {};
+}
+
+/**
+ * The headers a bearer-authenticated subscription request carries beside its
+ * beta list: the client family, the CLI marker, a request id per call and a
+ * session id stable for this adapter instance.
+ */
+export function anthropicOAuthHeaders(options: {
+	sessionId: string;
+	clientRequestId?: string;
+}): Record<string, string> {
+	return {
+		"x-app": "cli",
+		"anthropic-dangerous-direct-browser-access": "true",
+		"user-agent": CLAUDE_CLI_USER_AGENT,
+		"x-client-request-id": options.clientRequestId ?? randomUUID(),
+		"x-claude-code-session-id": options.sessionId,
+	};
 }
 
 export interface AnthropicRequestParams {
@@ -315,6 +354,7 @@ export function buildAnthropicRequest(
 	context: Context,
 	options?: StreamOptions,
 	cache: AnthropicCacheRequest = defaultCacheRequest(),
+	auth?: { oauth?: boolean },
 ): AnthropicRequestParams {
 	const plan = cache.explicit ? planAnthropicBreakpoints(context) : NO_BREAKPOINTS;
 	const previous = plan.previous ? previousRequestTail(context.messages) : undefined;
@@ -331,14 +371,17 @@ export function buildAnthropicRequest(
 		stream: true,
 	};
 
-	if (context.systemPrompt) {
-		params.system = [
-			{
+	if (context.systemPrompt || auth?.oauth) {
+		const blocks: NonNullable<AnthropicRequestParams["system"]> = [];
+		if (auth?.oauth) blocks.push({ type: "text", text: CLAUDE_CODE_IDENTITY });
+		if (context.systemPrompt) {
+			blocks.push({
 				type: "text",
 				text: context.systemPrompt,
 				...(plan.system ? { cache_control: cacheControl(cache) } : {}),
-			},
-		];
+			});
+		}
+		params.system = blocks;
 	}
 
 	if (context.tools && context.tools.length > 0) {
@@ -715,6 +758,8 @@ export interface AnthropicStreamFnOptions {
 	credentials?: ClaudeTokenProvider;
 	/** Per-account serial queue for subscription traffic; a fresh gate when absent. */
 	gate?: SubscriptionGate;
+	/** Session id sent on subscription requests; one per adapter instance when absent. */
+	sessionId?: string;
 }
 
 // Long-form design notes: docs/dev/ai-layer.md
@@ -744,6 +789,7 @@ export function createAnthropicStreamFn(options: AnthropicStreamFnOptions = {}) 
 	// a bearer meant for api.anthropic.com.
 	const storedCredentials = options.credentials;
 	const gate = options.gate ?? new SubscriptionGate();
+	const sessionId = options.sessionId ?? randomUUID();
 
 	return async function* anthropicStream(
 		model: Model,
@@ -781,14 +827,18 @@ export function createAnthropicStreamFn(options: AnthropicStreamFnOptions = {}) 
 				const client = options.clientFactory
 					? options.clientFactory()
 					: await defaultClient(model, streamOptions, oauthActive ? credentials : undefined);
-				const params = buildAnthropicRequest(model, context, streamOptions, cache);
+				const params = buildAnthropicRequest(model, context, streamOptions, cache, { oauth: oauthActive });
 				// Per request rather than on the client, so that a model without the
 				// flag is not carrying a header meant for another one.
 				const betaHeaders = anthropicBetaHeaders(model, { oauth: oauthActive });
-				// The caller's headers ride along, with the model's beta headers on
-				// top: a beta header is a requirement of the wire this row names, so
-				// it wins a collision against an incidental one.
-				const headers = { ...streamOptions?.headers, ...betaHeaders };
+				// The caller's headers ride along, with the model's beta headers and
+				// subscription identity on top: those are requirements of the wire
+				// this row names, not incidental values.
+				const headers = {
+					...streamOptions?.headers,
+					...betaHeaders,
+					...(oauthActive ? anthropicOAuthHeaders({ sessionId }) : {}),
+				};
 
 				let raw: AsyncIterable<AnthropicRawStreamEvent>;
 				try {

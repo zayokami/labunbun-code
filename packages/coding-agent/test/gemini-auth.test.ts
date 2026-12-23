@@ -83,6 +83,7 @@ function credential(overrides: Partial<GeminiOAuthCredential> = {}): GeminiOAuth
 		expiresAt: 1_000_000,
 		lastRefreshAt: 900_000,
 		accountEmail: "user@example.com",
+		projectId: "proj-1",
 		...overrides,
 	};
 }
@@ -559,7 +560,7 @@ describe("createGeminiTokenProvider", () => {
 		const { calls, fetchFn } = fakeFetch();
 		const provider = createGeminiTokenProvider(store, { fetch: fetchFn, now: () => NOW });
 		const grant = await provider();
-		expect(grant).toEqual({ token: "fresh", expiresAt: NOW + 3_600_000 });
+		expect(grant).toEqual({ token: "fresh", expiresAt: NOW + 3_600_000, project: "proj-1" });
 		expect(calls.length).toBe(0);
 	});
 
@@ -567,9 +568,11 @@ describe("createGeminiTokenProvider", () => {
 		const store = memoryStore(credential({ accessToken: "stale", expiresAt: NOW + 1_000 }));
 		const { calls, fetchFn } = fakeFetch({ access_token: "fresh", expires_in: 3600 });
 		const provider = createGeminiTokenProvider(store, { fetch: fetchFn, now: () => NOW });
-		expect(await provider()).toEqual({ token: "fresh", expiresAt: NOW + 3_600_000 });
+		expect(await provider()).toEqual({ token: "fresh", expiresAt: NOW + 3_600_000, project: "proj-1" });
 		expect(calls.length).toBe(1);
 		expect(store.current?.accessToken).toBe("fresh");
+		// A refresh rotates the tokens, not the onboarded project.
+		expect(store.current?.projectId).toBe("proj-1");
 	});
 
 	test("concurrent refreshes coalesce into one", async () => {
@@ -665,6 +668,131 @@ describe("createGeminiTokenProvider", () => {
 		});
 		expect(await husk.available()).toBe(false);
 	});
+
+	test("an existing Code Assist account resolves its project once and persists it", async () => {
+		const store = memoryStore(credential({ projectId: undefined, expiresAt: NOW + 3_600_000 }));
+		const calls: Array<{ url: string; method: string; headers: Record<string, string>; body: any }> = [];
+		const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+			calls.push({
+				url: String(url),
+				method: init?.method ?? "GET",
+				headers: (init?.headers ?? {}) as Record<string, string>,
+				body: JSON.parse(String(init?.body ?? "null")),
+			});
+			return new Response(
+				JSON.stringify({ currentTier: { id: "standard-tier" }, cloudaicompanionProject: "managed-proj" }),
+				{
+					status: 200,
+					headers: { "content-type": "application/json" },
+				},
+			);
+		}) as typeof fetch;
+		const provider = createGeminiTokenProvider(store, { fetch: fetchFn, now: () => NOW, env: {} });
+		expect(await provider()).toEqual({ token: "access-1", expiresAt: NOW + 3_600_000, project: "managed-proj" });
+		expect(store.current?.projectId).toBe("managed-proj");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist");
+		expect(calls[0]?.method).toBe("POST");
+		expect(calls[0]?.headers.authorization).toBe("Bearer access-1");
+		expect(calls[0]?.body.metadata).toEqual({
+			ideType: "IDE_UNSPECIFIED",
+			platform: "PLATFORM_UNSPECIFIED",
+			pluginType: "GEMINI",
+		});
+		// The project lives on the credential now: a later request does not onboard again.
+		expect((await provider()).project).toBe("managed-proj");
+		expect(calls).toHaveLength(1);
+	});
+
+	test("a new free-tier account onboards and polls until the project arrives", async () => {
+		const store = memoryStore(credential({ projectId: undefined, expiresAt: NOW + 3_600_000 }));
+		const calls: Array<{ url: string; method: string; body: any }> = [];
+		const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+			const parsed = JSON.parse(String(init?.body ?? "null"));
+			calls.push({ url: String(url), method: init?.method ?? "GET", body: parsed });
+			if (String(url).endsWith(":loadCodeAssist")) {
+				return new Response(
+					JSON.stringify({
+						allowedTiers: [
+							{ id: "legacy-tier", isDefault: false },
+							{ id: "free-tier", isDefault: true },
+						],
+					}),
+					{ status: 200 },
+				);
+			}
+			if (String(url).endsWith(":onboardUser")) {
+				return new Response(JSON.stringify({ name: "operations/onboard-1", done: false }), { status: 200 });
+			}
+			return new Response(
+				JSON.stringify({
+					name: "operations/onboard-1",
+					done: true,
+					response: { cloudaicompanionProject: { id: "created-proj" } },
+				}),
+				{ status: 200 },
+			);
+		}) as typeof fetch;
+		const provider = createGeminiTokenProvider(store, {
+			fetch: fetchFn,
+			now: () => NOW,
+			env: {},
+			pollIntervalMs: 1,
+		});
+		expect((await provider()).project).toBe("created-proj");
+		expect(store.current?.projectId).toBe("created-proj");
+		expect(calls.map((call) => call.url)).toEqual([
+			"https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+			"https://cloudcode-pa.googleapis.com/v1internal:onboardUser",
+			"https://cloudcode-pa.googleapis.com/v1internal/operations/onboard-1",
+		]);
+		expect(calls[1]?.body.tierId).toBe("free-tier");
+		expect("cloudaicompanionProject" in (calls[1]?.body ?? {})).toBe(false);
+		expect(calls[2]?.method).toBe("GET");
+	});
+
+	test("GOOGLE_CLOUD_PROJECT overrides the project and reaches loadCodeAssist", async () => {
+		const store = memoryStore(credential({ projectId: undefined, expiresAt: NOW + 3_600_000 }));
+		let body: any;
+		const fetchFn = (async (_url: string | URL | Request, init?: RequestInit) => {
+			body = JSON.parse(String(init?.body ?? "null"));
+			return new Response(JSON.stringify({ currentTier: { id: "standard-tier" } }), { status: 200 });
+		}) as typeof fetch;
+		const provider = createGeminiTokenProvider(store, {
+			fetch: fetchFn,
+			now: () => NOW,
+			env: { GOOGLE_CLOUD_PROJECT: "env-proj" },
+		});
+		expect((await provider()).project).toBe("env-proj");
+		expect(body.cloudaicompanionProject).toBe("env-proj");
+		expect(body.metadata.duetProject).toBe("env-proj");
+	});
+
+	test("a failed onboarding surfaces the error and keeps the stored login", async () => {
+		const store = memoryStore(credential({ projectId: undefined, expiresAt: NOW + 3_600_000 }));
+		const fetchFn = (async () =>
+			new Response("denied by policy", { status: 403, statusText: "Forbidden" })) as unknown as typeof fetch;
+		const provider = createGeminiTokenProvider(store, { fetch: fetchFn, now: () => NOW, env: {} });
+		await expect(provider()).rejects.toThrow("loadCodeAssist failed (403");
+		expect(store.current?.accessToken).toBe("access-1");
+	});
+
+	test("a numeric GOOGLE_CLOUD_PROJECT is refused before any request", async () => {
+		const store = memoryStore(credential({ projectId: undefined, expiresAt: NOW + 3_600_000 }));
+		let calls = 0;
+		const fetchFn = (async () => {
+			calls++;
+			return new Response("{}", { status: 200 });
+		}) as unknown as typeof fetch;
+		const provider = createGeminiTokenProvider(store, {
+			fetch: fetchFn,
+			now: () => NOW,
+			env: { GOOGLE_CLOUD_PROJECT: "123456" },
+		});
+		await expect(provider()).rejects.toThrow("project ID, not a numeric project number");
+		expect(calls).toBe(0);
+		expect(store.current?.accessToken).toBe("access-1");
+	});
 });
 
 describe("createGeminiCredentials", () => {
@@ -674,7 +802,7 @@ describe("createGeminiCredentials", () => {
 			const warnings: string[] = [];
 			const store = createGeminiCredentialStore({ home, keychain: null, warn: (m) => warnings.push(m) });
 			await store.save(credential({ accessToken: "wired", expiresAt: Date.now() + 3_600_000 }));
-			const provider = createGeminiCredentials({ home, keychain: null, warn: (m) => warnings.push(m) });
+			const provider = createGeminiCredentials({ home, keychain: null, warn: (m) => warnings.push(m), env: {} });
 			expect(await provider.available()).toBe(true);
 			expect((await provider()).token).toBe("wired");
 		} finally {

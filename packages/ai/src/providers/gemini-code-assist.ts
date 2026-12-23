@@ -17,6 +17,7 @@
  * The request builder and the stream mapper are plain functions over plain
  * data, so a test drives the whole shape with fixtures and no network.
  */
+import { randomUUID } from "node:crypto";
 import { MessageBuilder, parseToolArguments } from "../message-builder.ts";
 import { retryAfterMsFromHeaders, SubscriptionGate } from "../subscription-safety.ts";
 import type {
@@ -110,6 +111,8 @@ export interface CodeAssistRequestParams {
 		systemInstruction?: CodeAssistContent;
 		tools?: CodeAssistTool[];
 		generationConfig?: CodeAssistGenerationConfig;
+		/** Stable client session id; the backend uses it for affinity and abuse controls. */
+		session_id?: string;
 	};
 }
 
@@ -152,12 +155,16 @@ export function buildCodeAssistRequest(
 	context: Context,
 	options?: StreamOptions,
 	project?: string | null,
+	sessionId?: string,
 ): CodeAssistRequestParams {
 	const params: CodeAssistRequestParams = {
 		model: model.id,
 		// A fresh id per request; the backend echoes it in the frames' trace ids.
 		user_prompt_id: crypto.randomUUID(),
-		request: { contents: convertContents(context) },
+		request: {
+			contents: convertContents(context),
+			...(sessionId ? { session_id: sessionId } : {}),
+		},
 	};
 	if (project) params.project = project;
 	if (context.systemPrompt) {
@@ -573,11 +580,14 @@ export interface CodeAssistStreamFnOptions {
 	fetch?: typeof fetch;
 	/** Per-account serial queue for subscription traffic; a fresh gate when absent. */
 	gate?: SubscriptionGate;
+	/** Session id placed inside every request; one per adapter instance when absent. */
+	sessionId?: string;
 }
 
 export function createCodeAssistStreamFn(settings: CodeAssistStreamFnOptions = {}) {
 	const credentials = settings.credentials;
 	const gate = settings.gate ?? new SubscriptionGate();
+	const sessionId = settings.sessionId ?? randomUUID();
 
 	return async function* codeAssistStream(
 		model: Model,
@@ -593,7 +603,7 @@ export function createCodeAssistStreamFn(settings: CodeAssistStreamFnOptions = {
 			const release = await gate.acquire("gemini", options?.signal);
 			try {
 				const grant = await mintGrant(credentials);
-				const params = buildCodeAssistRequest(model, context, options, grant.project);
+				const params = buildCodeAssistRequest(model, context, options, grant.project, sessionId);
 				const headers = codeAssistHeaders(model, grant, options?.headers);
 				const doFetch = settings.fetch ?? fetch;
 				const response = await doFetch(codeAssistUrl(model), {

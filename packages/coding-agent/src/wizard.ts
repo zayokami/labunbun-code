@@ -94,7 +94,7 @@ const WIZARD_ANTHROPIC_MODEL = "anthropic/claude-sonnet-5";
  * `settings.model` is; wizard.test.ts resolves it against `listModels()`, so a
  * registry rename cannot leave a dead string here.
  */
-export const WIZARD_CHATGPT_MODEL = "chatgpt/gpt-6-astra";
+export const WIZARD_CHATGPT_MODEL = "chatgpt/gpt-6.3-astra";
 
 /** Pure translation of answers into a schema-valid settings object. */
 export function buildWizardSettings(a: WizardAnswers): Record<string, unknown> {

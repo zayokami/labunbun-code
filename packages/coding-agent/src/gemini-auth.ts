@@ -63,6 +63,21 @@ export const GEMINI_REFRESH_WINDOW_MS = 300_000;
  */
 export const GEMINI_REFRESH_FALLBACK_MS = 3_300_000;
 
+/** The Code Assist backend that serves Gemini CLI's subscription requests. */
+export const GEMINI_CODE_ASSIST_ENDPOINT = "https://cloudcode-pa.googleapis.com";
+export const GEMINI_CODE_ASSIST_API_VERSION = "v1internal";
+/** The metadata Gemini CLI sends on loadCodeAssist and onboardUser calls. */
+export const GEMINI_CODE_ASSIST_METADATA = {
+	ideType: "IDE_UNSPECIFIED",
+	platform: "PLATFORM_UNSPECIFIED",
+	pluginType: "GEMINI",
+} as const;
+
+/** Setup polls the long-running onboarding operation every five seconds. */
+const CODE_ASSIST_ONBOARD_POLL_MS = 5_000;
+/** Give up on a pending onboarding operation after five minutes. */
+const CODE_ASSIST_ONBOARD_TIMEOUT_MS = 300_000;
+
 /** Every sign-in POST gets its own deadline; none of them is a long poll. */
 const TOKEN_TIMEOUT_MS = 30_000;
 
@@ -163,6 +178,8 @@ export interface GeminiOAuthCredential {
 	lastRefreshAt: number;
 	/** Shown at login so the user can see which account is signed in. */
 	accountEmail?: string;
+	/** The managed or user Cloud project the Code Assist backend routes this account's traffic by. */
+	projectId?: string;
 }
 
 export interface ExchangeGeminiCodeOptions extends TokenWireOptions {
@@ -248,6 +265,7 @@ export async function refreshGeminiToken(options: RefreshGeminiTokenOptions): Pr
 	};
 	if (typeof detail.scope === "string") refreshed.scope = detail.scope;
 	if (previous?.accountEmail !== undefined) refreshed.accountEmail = previous.accountEmail;
+	if (previous?.projectId !== undefined) refreshed.projectId = previous.projectId;
 	return refreshed;
 }
 
@@ -275,6 +293,190 @@ export async function revokeGeminiToken(token: string, options: TokenWireOptions
 		// Offline, aborted, DNS gone: the local sign-out still happens.
 		return false;
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Code Assist project onboarding
+// ---------------------------------------------------------------------------
+
+export interface EnsureGeminiProjectOptions {
+	fetch?: typeof fetch;
+	signal?: AbortSignal;
+	/** Environment read for the GOOGLE_CLOUD_PROJECT override; the process env by default. */
+	env?: Record<string, string | undefined>;
+	/** Poll interval while onboardUser is pending; five seconds by default. */
+	pollIntervalMs?: number;
+	/** Overall wait for a pending onboarding operation; five minutes by default. */
+	maxWaitMs?: number;
+}
+
+function projectIdOf(value: unknown): string | undefined {
+	if (typeof value === "string") return value.trim() === "" ? undefined : value.trim();
+	if (typeof value === "object" && value !== null) {
+		const id = (value as { id?: unknown }).id;
+		if (typeof id === "string" && id.trim() !== "") return id.trim();
+	}
+	return undefined;
+}
+
+function setupFailureDetail(loaded: Record<string, unknown>): string {
+	const ineligible = Array.isArray(loaded.ineligibleTiers)
+		? (loaded.ineligibleTiers as Array<Record<string, unknown>>)
+		: [];
+	const blocked = ineligible.find(
+		(tier) => typeof tier.validationUrl === "string" || typeof tier.reasonMessage === "string",
+	);
+	const reason =
+		typeof blocked?.validationErrorMessage === "string"
+			? blocked.validationErrorMessage
+			: typeof blocked?.reasonMessage === "string"
+				? blocked.reasonMessage
+				: undefined;
+	const url = typeof blocked?.validationUrl === "string" ? blocked.validationUrl : undefined;
+	const parts: string[] = [];
+	if (reason) parts.push(reason.endsWith(".") ? reason : `${reason}.`);
+	if (url) parts.push(`Complete validation at ${url}.`);
+	parts.push(
+		"Set GOOGLE_CLOUD_PROJECT or GOOGLE_CLOUD_PROJECT_ID to use an existing Google Cloud project, or run /login gemini again after fixing the account.",
+	);
+	return parts.join(" ");
+}
+
+async function codeAssistPostJson(
+	accessToken: string,
+	url: string,
+	init: { method: "POST" | "GET"; body?: string },
+	options: EnsureGeminiProjectOptions,
+	label: string,
+): Promise<Record<string, unknown>> {
+	const doFetch = options.fetch ?? fetch;
+	const timeout = AbortSignal.timeout(TOKEN_TIMEOUT_MS);
+	const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+	let response: Response;
+	try {
+		response = await doFetch(url, {
+			method: init.method,
+			headers: {
+				"content-type": "application/json",
+				authorization: `Bearer ${accessToken}`,
+			},
+			...(init.body !== undefined ? { body: init.body } : {}),
+			signal,
+		});
+	} catch (error) {
+		if (options.signal?.aborted) throw error;
+		if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+			throw new GeminiOAuthError(`Gemini Code Assist ${label} did not answer within ${TOKEN_TIMEOUT_MS / 1000}s.`);
+		}
+		throw error;
+	}
+	const text = await response.text();
+	let detail: Record<string, unknown> = {};
+	try {
+		detail = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+	} catch {
+		detail = {};
+	}
+	if (!response.ok) {
+		const body = text.trim().slice(0, 300);
+		throw new GeminiOAuthError(
+			`Gemini Code Assist ${label} failed (${response.status} ${response.statusText})${body ? `: ${body}` : ""}`,
+		);
+	}
+	return detail;
+}
+
+function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(signal.reason ?? new Error("Gemini Code Assist onboarding aborted."));
+			return;
+		}
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal?.reason ?? new Error("Gemini Code Assist onboarding aborted."));
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+/**
+ * Resolve the Cloud project a Gemini Code Assist subscription request needs.
+ *
+ * This is the loadCodeAssist / onboardUser flow Gemini CLI runs after login:
+ * an account already onboarded answers with a currentTier and its managed
+ * project; a new account picks the default allowed tier (free-tier is
+ * onboarded without a project and receives the managed project from the
+ * long-running operation) and polls until the operation is done. Without a
+ * project the generation endpoint refuses the request, which is why the token
+ * provider persists the result on the credential.
+ */
+export async function ensureGeminiCodeAssistProject(
+	accessToken: string,
+	options: EnsureGeminiProjectOptions = {},
+): Promise<string> {
+	const env = options.env ?? process.env;
+	const envProject = (env.GOOGLE_CLOUD_PROJECT ?? env.GOOGLE_CLOUD_PROJECT_ID ?? "").trim() || undefined;
+	if (envProject && /^\d+$/.test(envProject)) {
+		throw new GeminiOAuthError("GOOGLE_CLOUD_PROJECT must be a project ID, not a numeric project number.");
+	}
+	const base = `${GEMINI_CODE_ASSIST_ENDPOINT}/${GEMINI_CODE_ASSIST_API_VERSION}`;
+	const metadata = { ...GEMINI_CODE_ASSIST_METADATA };
+	const loadBody: Record<string, unknown> = {
+		metadata: envProject ? { ...metadata, duetProject: envProject } : metadata,
+	};
+	if (envProject) loadBody.cloudaicompanionProject = envProject;
+	const loaded = await codeAssistPostJson(
+		accessToken,
+		`${base}:loadCodeAssist`,
+		{ method: "POST", body: JSON.stringify(loadBody) },
+		options,
+		"loadCodeAssist",
+	);
+	const currentTier = loaded.currentTier;
+	if (currentTier !== undefined && currentTier !== null) {
+		const project = projectIdOf(loaded.cloudaicompanionProject) ?? envProject;
+		if (project) return project;
+		throw new GeminiOAuthError(
+			`Gemini Code Assist did not return a project for this account. ${setupFailureDetail(loaded)}`,
+		);
+	}
+	const allowed = Array.isArray(loaded.allowedTiers) ? (loaded.allowedTiers as Array<Record<string, unknown>>) : [];
+	const tier = allowed.find((entry) => entry.isDefault === true) ?? allowed[0] ?? { id: "legacy-tier" };
+	const tierId = typeof tier.id === "string" && tier.id !== "" ? tier.id : "legacy-tier";
+	const freeTier = tierId === "free-tier";
+	const onboardBody: Record<string, unknown> = {
+		tierId,
+		metadata: freeTier ? metadata : envProject ? { ...metadata, duetProject: envProject } : metadata,
+	};
+	if (!freeTier && envProject) onboardBody.cloudaicompanionProject = envProject;
+	let operation = await codeAssistPostJson(
+		accessToken,
+		`${base}:onboardUser`,
+		{ method: "POST", body: JSON.stringify(onboardBody) },
+		options,
+		"onboardUser",
+	);
+	const pollMs = options.pollIntervalMs ?? CODE_ASSIST_ONBOARD_POLL_MS;
+	const deadline = Date.now() + (options.maxWaitMs ?? CODE_ASSIST_ONBOARD_TIMEOUT_MS);
+	while (operation.done !== true) {
+		const name = typeof operation.name === "string" ? operation.name.replace(/^\/+/, "") : "";
+		if (!name) break;
+		if (Date.now() + pollMs > deadline) {
+			throw new GeminiOAuthError("Gemini Code Assist onboarding timed out; run /login gemini again.");
+		}
+		await sleepUnlessAborted(pollMs, options.signal);
+		operation = await codeAssistPostJson(accessToken, `${base}/${name}`, { method: "GET" }, options, "onboarding");
+	}
+	const response = operation.response as { cloudaicompanionProject?: unknown } | undefined;
+	const project =
+		projectIdOf(response?.cloudaicompanionProject) ?? envProject ?? projectIdOf(loaded.cloudaicompanionProject);
+	if (project) return project;
+	throw new GeminiOAuthError(`Gemini Code Assist onboarding finished without a project. ${setupFailureDetail(loaded)}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -419,11 +621,13 @@ export interface GeminiCredentialStore {
 	clear(): Promise<void>;
 }
 
-/** What one request needs from a login: the bearer, and when it goes stale. */
+/** What one request needs from a login: the bearer, its expiry, and the routed project. */
 export interface GeminiTokenGrant {
 	token: string;
 	/** Epoch ms, in the credential's own unit — no SDK shapes this provider. */
 	expiresAt: number | null;
+	/** Cloud project from Code Assist onboarding; omitted when setup has not resolved one. */
+	project?: string | null;
 }
 
 /**
@@ -441,6 +645,10 @@ export interface GeminiTokenProviderOptions {
 	signal?: AbortSignal;
 	/** Injectable clock, for tests. */
 	now?: () => number;
+	/** Environment read by Code Assist onboarding for GOOGLE_CLOUD_PROJECT; process.env by default. */
+	env?: Record<string, string | undefined>;
+	pollIntervalMs?: number;
+	maxWaitMs?: number;
 }
 
 /**
@@ -477,25 +685,47 @@ export function createGeminiTokenProvider(
 	let inflightForced = false;
 
 	function serve(credential: GeminiOAuthCredential): GeminiTokenGrant {
-		return { token: credential.accessToken, expiresAt: credential.expiresAt };
+		return {
+			token: credential.accessToken,
+			expiresAt: credential.expiresAt,
+			...(credential.projectId ? { project: credential.projectId } : {}),
+		};
+	}
+
+	/**
+	 * Ensure the credential carries its Code Assist project before the request
+	 * is built. The load happens once and is saved back, so later requests and
+	 * later processes skip it; a failed setup leaves the login intact.
+	 */
+	async function withProject(credential: GeminiOAuthCredential): Promise<GeminiOAuthCredential> {
+		if (credential.projectId) return credential;
+		const project = await ensureGeminiCodeAssistProject(credential.accessToken, {
+			fetch: options.fetch,
+			signal: options.signal,
+			env: options.env,
+			pollIntervalMs: options.pollIntervalMs,
+			maxWaitMs: options.maxWaitMs,
+		});
+		const ready = { ...credential, projectId: project };
+		await store.save(ready);
+		return ready;
 	}
 
 	async function mint(force: boolean): Promise<GeminiTokenGrant> {
-		const credential = await store.load();
+		let credential = await store.load();
 		if (!credential || (credential.accessToken === "" && credential.refreshToken === "")) {
 			throw new GeminiOAuthError("Not signed in to a Gemini subscription.", { invalidGrant: true });
 		}
 		const now = clock();
-		if (!force && !geminiRefreshDue(credential, now)) return serve(credential);
+		if (!force && !geminiRefreshDue(credential, now)) return serve(await withProject(credential));
 		if (credential.refreshToken === "") {
 			await store.clear();
 			throw new GeminiOAuthError("The Gemini subscription session expired and cannot refresh: sign in again.", {
 				invalidGrant: true,
 			});
 		}
-		let refreshed: GeminiOAuthCredential;
 		try {
-			refreshed = await refreshGeminiToken({
+			credential = await refreshGeminiToken({
 				refreshToken: credential.refreshToken,
 				previous: credential,
 				fetch: options.fetch,
@@ -508,8 +738,8 @@ export function createGeminiTokenProvider(
 			if (error instanceof GeminiOAuthError && error.invalidGrant) await store.clear();
 			throw error;
 		}
-		await store.save(refreshed);
-		return serve(refreshed);
+		await store.save(credential);
+		return serve(await withProject(credential));
 	}
 
 	const provider = ((call?: { forceRefresh?: boolean }) => {

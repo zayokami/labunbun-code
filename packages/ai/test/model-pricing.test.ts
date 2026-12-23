@@ -137,6 +137,7 @@ const BUILT_IN_REFS = [
 	"openai/gpt-5.6-sol",
 	"openai/gpt-5.6-terra",
 	"openai/gpt-5.6-luna",
+	"chatgpt/gpt-6.3-astra",
 	"chatgpt/gpt-6-astra",
 	"chatgpt/gpt-6.1-sol",
 	"chatgpt/gpt-6-sol",
@@ -968,6 +969,7 @@ describe("the built-in catalog", () => {
 			// reason the Ollama Cloud rows state below: the plan bills a
 			// subscription, no per-token rate exists to transcribe, and the zero
 			// reads as "this table cannot price it" rather than as "free".
+			["chatgpt/gpt-6.3-astra", 0, 0, 0, 0],
 			["chatgpt/gpt-6-astra", 0, 0, 0, 0],
 			["chatgpt/gpt-6.1-sol", 0, 0, 0, 0],
 			["chatgpt/gpt-6-sol", 0, 0, 0, 0],
@@ -1452,6 +1454,7 @@ describe("the built-in catalog", () => {
 			// catalogue's rows carry a `context_window` and nothing shaped like a
 			// token limit — so the third column is the window itself, the same
 			// reading as the MiniMax and Ollama rows around it.
+			["chatgpt/gpt-6.3-astra", 272_000, 272_000],
 			["chatgpt/gpt-6-astra", 272_000, 272_000],
 			["chatgpt/gpt-6.1-sol", 272_000, 272_000],
 			["chatgpt/gpt-6-sol", 272_000, 272_000],

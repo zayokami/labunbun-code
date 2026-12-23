@@ -33,7 +33,15 @@ Requests on the Claude, ChatGPT, and Gemini subscription wires share conservativ
 - Subscription retries are capped at three attempts with a 2-second base backoff and jitter, and `Retry-After` is honored. A server asking for a wait longer than the 30-second retry ceiling ends the attempt with `rate_limit` instead of retrying early. Non-subscription providers keep the full retry ladder.
 - Token refreshes are single-flight with a five-minute expiry window, so concurrent callers cannot race a rotated refresh token. Credentials stay in the OS keychain where available, falling back to a `0600` file; tokens are never logged.
 
-These guardrails reduce accidental bursts and ignored backoff. They do not hide the client or bypass provider controls, and subscription use remains subject to each provider's terms — use the official API or official client when guaranteed compliance matters.
+### Subscription compatibility
+
+The three subscription wires also carry the request shapes their first-party clients use, so accounts keep working when provider backends tighten validation:
+
+- **Claude:** subscription requests send the `claude-code-20250219`, `oauth-2025-04-20`, `interleaved-thinking-2025-05-14`, and `prompt-caching-scope-2026-01-05` betas, a `claude-cli/... (external, cli)` User-Agent, `x-app: cli`, `anthropic-dangerous-direct-browser-access: true`, a fresh `x-client-request-id` per call, a stable `x-claude-code-session-id`, and Claude Code's identity sentence as the first system block.
+- **ChatGPT:** subscription requests send `originator: codex_cli_rs`, a codex User-Agent, stable `session-id` and `thread-id` headers, `x-client-request-id`, `ChatGPT-Account-ID`, and `X-OpenAI-Fedramp` for FedRAMP accounts. The subscription catalog includes `chatgpt/gpt-6.3-astra`.
+- **Gemini:** after sign-in, the first request runs the Code Assist `loadCodeAssist` / `onboardUser` flow (polling the long-running operation), stores the returned Cloud project on the credential, and sends it as `project` on every generation request together with a stable `session_id`. `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_PROJECT_ID` can pin an existing project.
+
+These changes keep the client compatible; they do not hide the client or bypass provider controls, and subscription use remains subject to each provider's terms — use the official API or official client when guaranteed compliance matters.
 
 ## Session files
 

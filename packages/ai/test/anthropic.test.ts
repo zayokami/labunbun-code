@@ -7,6 +7,8 @@ import {
 	anthropicClientDefaults,
 	anthropicVersionHeaders,
 	buildAnthropicRequest,
+	CLAUDE_CLI_USER_AGENT,
+	CLAUDE_CODE_IDENTITY,
 	convertMessages,
 	createAnthropicStreamFn,
 	DEFAULT_ANTHROPIC_API_VERSION,
@@ -14,6 +16,7 @@ import {
 	OAUTH_BETA,
 	planAnthropicBreakpoints,
 	previousRequestTail,
+	SUBSCRIPTION_BETAS,
 	THINKING_BLOCK_BINDING_BETA,
 } from "../src/providers/anthropic.ts";
 import { ClaudeOAuthError } from "../src/providers/anthropic-oauth.ts";
@@ -1481,11 +1484,23 @@ function credentialsStub(
 	return { provider, mints, availableCalls: () => availableCalls };
 }
 
+const SUBSCRIPTION_BETA_HEADER = SUBSCRIPTION_BETAS.join(",");
+
+function oauthIdentity(sessionId: string): Record<string, string> {
+	return {
+		"x-app": "cli",
+		"anthropic-dangerous-direct-browser-access": "true",
+		"user-agent": CLAUDE_CLI_USER_AGENT,
+		"x-claude-code-session-id": sessionId,
+	};
+}
+
 describe("createAnthropicStreamFn — the Claude subscription", () => {
 	test("a 401 is answered with one forced refresh, and the retry goes out on the fresh token", async () => {
 		const seen: Array<{ headers?: Record<string, string> } | undefined> = [];
 		const credentials = credentialsStub();
 		const streamFn = createAnthropicStreamFn({
+			sessionId: "session-test",
 			credentials: credentials.provider,
 			clientFactory: fakeClient((_params, call, options) => {
 				seen.push(options);
@@ -1497,10 +1512,15 @@ describe("createAnthropicStreamFn — the Claude subscription", () => {
 		expect(events.at(-1)?.type).toBe("done");
 		// Two dials, both on the bearer: a fresh token behind the second request
 		// is what proves the loop went round rather than the error being swallowed.
-		expect(seen).toEqual([
-			{ headers: { "anthropic-beta": OAUTH_BETA } },
-			{ headers: { "anthropic-beta": OAUTH_BETA } },
-		]);
+		expect(seen).toHaveLength(2);
+		for (const call of seen) {
+			expect(call?.headers).toMatchObject({
+				"anthropic-beta": SUBSCRIPTION_BETA_HEADER,
+				...oauthIdentity("session-test"),
+			});
+			expect(typeof call?.headers?.["x-client-request-id"]).toBe("string");
+		}
+		expect(seen[0]?.headers?.["x-client-request-id"]).not.toBe(seen[1]?.headers?.["x-client-request-id"]);
 		expect(credentials.mints).toEqual([{ forceRefresh: true }]);
 	});
 
@@ -1590,13 +1610,16 @@ describe("createAnthropicStreamFn — the Claude subscription", () => {
 		}
 	});
 
-	test("the bearer request carries the oauth beta, after the row's own", async () => {
+	test("the bearer request carries the subscription betas, identity and session headers", async () => {
 		expect(OAUTH_BETA).toBe("oauth-2025-04-20");
-		const seen: Array<{ headers?: Record<string, string> } | undefined> = [];
+		const seen: Array<{ headers?: Record<string, string>; [key: string]: unknown } | undefined> = [];
+		const params: Array<Record<string, unknown>> = [];
 		const credentials = credentialsStub();
 		const streamFn = createAnthropicStreamFn({
+			sessionId: "session-test",
 			credentials: credentials.provider,
-			clientFactory: fakeClient((_params, _call, options) => {
+			clientFactory: fakeClient((request, _call, options) => {
+				params.push(request);
 				seen.push(options);
 				return okStream();
 			}),
@@ -1605,14 +1628,29 @@ describe("createAnthropicStreamFn — the Claude subscription", () => {
 		await collect(streamFn(MODEL, longCtx()));
 		await collect(streamFn(MODEL, longCtx(), { apiKey: "sk-explicit" }));
 		await collect(streamFn(MODEL, longCtx(), { headers: { "anthropic-beta": "spoofed" } }));
-		expect(seen).toEqual([
-			{ headers: { "anthropic-beta": `${THINKING_BLOCK_BINDING_BETA},${OAUTH_BETA}` } },
-			{ headers: { "anthropic-beta": OAUTH_BETA } },
-			undefined,
-			// The model's beta wins the collision, exactly as it does without
-			// credentials: it is a requirement of the wire, not a preference.
-			{ headers: { "anthropic-beta": OAUTH_BETA } },
-		]);
+		expect(seen).toHaveLength(4);
+		expect(seen[0]?.headers).toMatchObject({
+			"anthropic-beta": `${THINKING_BLOCK_BINDING_BETA},${SUBSCRIPTION_BETA_HEADER}`,
+			...oauthIdentity("session-test"),
+		});
+		expect(seen[1]?.headers).toMatchObject({
+			"anthropic-beta": SUBSCRIPTION_BETA_HEADER,
+			...oauthIdentity("session-test"),
+		});
+		// A per-call key opts out of the subscription path entirely.
+		expect(seen[2]).toBeUndefined();
+		// The model's beta wins the collision, exactly as it does without
+		// credentials: it is a requirement of the wire, not a preference.
+		expect(seen[3]?.headers).toMatchObject({
+			"anthropic-beta": SUBSCRIPTION_BETA_HEADER,
+			...oauthIdentity("session-test"),
+		});
+		// A subscription request carries Claude Code's own identity block first.
+		const firstSystem = params[0]?.system as Array<{ type: string; text: string }> | undefined;
+		expect(firstSystem?.[0]).toEqual({ type: "text", text: CLAUDE_CODE_IDENTITY });
+		expect(firstSystem?.[1]?.text).toBe(longCtx().systemPrompt);
+		const keySystem = params[2]?.system as Array<{ type: string; text: string }> | undefined;
+		expect(keySystem?.[0]?.text).toBe(longCtx().systemPrompt);
 	});
 
 	test("a reseller row on the same wire is never handed the subscription", async () => {

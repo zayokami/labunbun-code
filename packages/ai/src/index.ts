@@ -151,9 +151,12 @@ export {
 export {
 	buildChatGptRequest,
 	CHATGPT_FUNCTION_NAMESPACE,
+	type ChatGptHeaderIdentity,
 	type ChatGptRequestParams,
 	type ChatGptStreamFnOptions,
+	CODEX_CLI_VERSION,
 	chatGptHeaders,
+	codexUserAgent,
 	createChatGptStreamFn,
 	subscriptionMissingError,
 } from "./providers/chatgpt-responses.ts";

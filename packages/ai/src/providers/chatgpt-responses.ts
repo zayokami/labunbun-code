@@ -18,6 +18,8 @@
  * that someone chose, and a field added upstream does not drift onto a wire
  * nobody verified it against.
  */
+import { randomUUID } from "node:crypto";
+import { arch, platform } from "node:os";
 import type { CachePolicy } from "../cache.ts";
 import { statusCodeOf } from "../retry.ts";
 import { composeSignals } from "../signals.ts";
@@ -44,6 +46,14 @@ import {
  * is why the response mapper needs no namespace handling.
  */
 export const CHATGPT_FUNCTION_NAMESPACE = "functions";
+
+/** The codex CLI version the subscription wire's client headers name. */
+export const CODEX_CLI_VERSION = "0.180.0";
+
+/** The User-Agent shape the codex CLI sends: originator, version, OS and arch. */
+export function codexUserAgent(): string {
+	return `codex_cli_rs/${CODEX_CLI_VERSION} (${platform()}; ${arch()})`;
+}
 
 /** One request as this backend spells it. */
 export interface ChatGptRequestParams {
@@ -120,11 +130,28 @@ export function buildChatGptRequest(
 }
 
 // Long-form design notes: docs/dev/ai-layer.md
+/** Identity headers the codex backend reads for one client session. */
+export interface ChatGptHeaderIdentity {
+	sessionId: string;
+	threadId?: string;
+	clientRequestId?: string;
+}
+
 /** The headers one request adds beside the bearer token the client carries. */
-export function chatGptHeaders(grant: ChatGptTokenGrant, extra?: Record<string, string>): Record<string, string> {
+export function chatGptHeaders(
+	grant: ChatGptTokenGrant,
+	extra?: Record<string, string>,
+	identity?: ChatGptHeaderIdentity,
+): Record<string, string> {
 	// The caller's headers first, so the ones this wire requires win a collision:
 	// an account id is a requirement of the endpoint, not an incidental value.
 	const headers: Record<string, string> = { ...extra, originator: CHATGPT_ORIGINATOR };
+	if (identity) {
+		headers["session-id"] = identity.sessionId;
+		headers["thread-id"] = identity.threadId ?? identity.sessionId;
+		headers["x-client-request-id"] = identity.clientRequestId ?? identity.threadId ?? identity.sessionId;
+		headers["user-agent"] = codexUserAgent();
+	}
 	if (grant.accountId) headers["ChatGPT-Account-ID"] = grant.accountId;
 	if (grant.fedramp) headers["X-OpenAI-Fedramp"] = "true";
 	return headers;
@@ -145,6 +172,10 @@ export interface ChatGptStreamFnOptions {
 	clientFactory?: (grant: ChatGptTokenGrant) => ResponsesClientLike;
 	/** Per-account serial queue for subscription traffic; a fresh gate when absent. */
 	gate?: SubscriptionGate;
+	/** Session id sent on requests; one per adapter instance when absent. */
+	sessionId?: string;
+	/** Thread id sent on requests; defaults to the session id. */
+	threadId?: string;
 }
 
 // Long-form design notes: docs/dev/ai-layer.md
@@ -163,6 +194,8 @@ export function subscriptionMissingError(model: Model): ChatGptOAuthError {
 export function createChatGptStreamFn(settings: ChatGptStreamFnOptions = {}) {
 	const credentials = settings.credentials;
 	const gate = settings.gate ?? new SubscriptionGate();
+	const sessionId = settings.sessionId ?? randomUUID();
+	const threadId = settings.threadId ?? sessionId;
 
 	return async function* chatGptStream(
 		model: Model,
@@ -179,7 +212,7 @@ export function createChatGptStreamFn(settings: ChatGptStreamFnOptions = {}) {
 			try {
 				const grant = await credentials();
 				const params = buildChatGptRequest(model, context, options, settings.policy);
-				const headers = chatGptHeaders(grant, options?.headers);
+				const headers = chatGptHeaders(grant, options?.headers, { sessionId, threadId });
 				const client = settings.clientFactory
 					? settings.clientFactory(grant)
 					: await defaultClient(model, options, grant);

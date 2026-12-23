@@ -147,10 +147,10 @@ describe("buildCodeAssistRequest", () => {
 		expect(params.user_prompt_id.length).toBeGreaterThan(0);
 		expect(params.request.systemInstruction).toEqual({ role: "user", parts: [{ text: "sys" }] });
 		expect(params.request.contents).toEqual([{ role: "user", parts: [{ text: "hi" }] }]);
-		// No session identity and no cache field exist on this wire, so neither may
-		// appear: a `session_id` invented here would be a value the backend never
-		// gave this process.
+		// No session id is invented when the caller has none; a supplied one rides
+		// inside the request beside the contents, as the reference client sends it.
 		expect("session_id" in params.request).toBe(false);
+		expect(buildCodeAssistRequest(MODEL, ctx(), undefined, "proj-1", "sess-1").request.session_id).toBe("sess-1");
 		// A fresh id per request, not a reused one.
 		expect(buildCodeAssistRequest(MODEL, ctx()).user_prompt_id).not.toBe(params.user_prompt_id);
 		// And the project is omitted, not sent empty, when nothing onboarded one.
@@ -565,7 +565,11 @@ describe("createCodeAssistStreamFn", () => {
 					headers: { "content-type": "text/event-stream" },
 				}),
 		]);
-		const streamFn = createCodeAssistStreamFn({ credentials: grantProvider([GRANT]), fetch: fauxFetch });
+		const streamFn = createCodeAssistStreamFn({
+			sessionId: "sess-1",
+			credentials: grantProvider([GRANT]),
+			fetch: fauxFetch,
+		});
 		const events = await collect(streamFn(MODEL, ctx({ tools: TOOLS }), { headers: { "x-gateway": "route-a" } }));
 		expect(events.at(-1)?.type).toBe("done");
 		expect(seen).toHaveLength(1);
@@ -581,6 +585,7 @@ describe("createCodeAssistStreamFn", () => {
 		const body = JSON.parse(String(seen[0]?.init?.body));
 		expect(body.model).toBe(MODEL.id);
 		expect(body.project).toBe("proj-1");
+		expect(body.request.session_id).toBe("sess-1");
 		expect(body.request.contents).toEqual([{ role: "user", parts: [{ text: "hi" }] }]);
 		expect(body.request.tools).toEqual([
 			{

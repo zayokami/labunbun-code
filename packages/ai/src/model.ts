@@ -1215,6 +1215,11 @@ const BUILT_IN_MODELS: Model[] = [
 	// (two daybreak variants, the auto-review model) are not registered, and the
 	// max context ceiling its rows publish beyond 272k is for its own compaction
 	// to spend, not a window this client may fill.
+	chatGptModel("gpt-6.3-astra", "GPT-6.3 Astra", {
+		contextWindow: 272_000,
+		maxOutputTokens: 272_000,
+		responsesLite: true,
+	}),
 	chatGptModel("gpt-6-astra", "GPT-6 Astra", { contextWindow: 272_000, maxOutputTokens: 272_000, responsesLite: true }),
 	chatGptModel("gpt-6.1-sol", "GPT-6.1 Sol", { contextWindow: 272_000, maxOutputTokens: 272_000, responsesLite: true }),
 	chatGptModel("gpt-6-sol", "GPT-6 Sol", { contextWindow: 272_000, maxOutputTokens: 272_000, responsesLite: true }),
