@@ -506,7 +506,7 @@ describe("what the key list says about vim", () => {
 		await delay(40);
 		await submit(h.stdin, "/help");
 		await delay(60);
-		expect(h.frame()).not.toContain("vim: i a insert");
+		expect(h.frame()).not.toContain("i a insert");
 
 		// Exactly what /vim does to the store.
 		h.store.set((s) => ({ ...s, vim: true }));
@@ -515,7 +515,7 @@ describe("what the key list says about vim", () => {
 		await delay(30);
 		await submit(h.stdin, "/help");
 		await delay(60);
-		expect(h.frame()).toContain("vim: i a insert");
+		expect(h.frame().replace(/\s+/g, " ")).toContain("vim i a insert");
 		h.unmount();
 	}, 20_000);
 

@@ -9,6 +9,7 @@ import { type EditorKind, resolveEditingMode } from "../editing-mode.ts";
 import { advanceTimer, IDLE_TIMER, type TimerState } from "../elapsed.ts";
 import { formatDoneLine } from "../flavor.ts";
 import { footerStatusText } from "../footer-status.ts";
+import { helpPanelData, helpText, suggestionTable } from "../help-panel.ts";
 import { useTurnTimer } from "../hooks/useTurnTimer.ts";
 import { type LastNotification, type NotifyKind, notificationSequence, shouldNotify } from "../notify.ts";
 import { type PadPromptHandle, type PadPromptRef, usePadAction, usePadStatus } from "../pad.ts";
@@ -53,6 +54,8 @@ import { TerminalTitle } from "./TerminalTitle.tsx";
 import { TextPromptDialog } from "./TextPromptDialog.tsx";
 import { jumpWatchSelection, nextWatchSelection, WatchPanel, type WatchSelection } from "./WatchPanel.tsx";
 import { WelcomeBanner } from "./WelcomeBanner.tsx";
+
+export { helpText, suggestionTable };
 
 /**
  * Whether Ink's stdout is a terminal.
@@ -162,27 +165,6 @@ export interface ReplProps {
 	 */
 	pad?: PadBridge;
 }
-
-const KEYS_HELP = `Keys:
-  Enter send · Shift+Enter newline · ↑/↓ history · Esc interrupt · Ctrl+O transcript · Ctrl+E thinking · Ctrl+C exit (twice when idle)`;
-
-/**
- * Appended to the key list when modal editing is on. Without it `/help` promised
- * the one thing vim mode changes: the editor claims Escape first, so the press
- * that leaves insert (or drops a half-typed command) never reaches the session.
- */
-const VIM_KEYS_HELP = `  vim: i a insert · Esc leave insert · v/V Esc cancel selection · Esc interrupt when idle`;
-
-/**
- * The same promise for modeless editing. Unlike vim this one does not change what
- * Escape does: `EmacsEngine` declines the key, because there is no mode to leave,
- * so the interrupt stands — and the list says so rather than implying otherwise.
- *
- * Only keys the engine actually handles are listed. The overlay test walks every
- * advertised key against the engine, so a row here for a command that has not
- * landed is a failing test rather than a lie that ships.
- */
-const EMACS_KEYS_HELP = `  emacs: Ctrl-A/E line ends · Ctrl-F/B char · Alt-F/B word · Ctrl-K kill line · Ctrl-W kill region · Ctrl-X U undo`;
 
 /** Clear screen, clear scrollback, home cursor — the full terminal wipe. */
 export const CLEAR_SCREEN = "\x1b[2J\x1b[3J\x1b[H";
@@ -305,52 +287,6 @@ export const CTRL_C_EXIT_WINDOW_MS = 2000;
  */
 export function ctrlCShouldExit(lastAt: number, now: number, windowMs = CTRL_C_EXIT_WINDOW_MS): boolean {
 	return lastAt > 0 && now - lastAt <= windowMs;
-}
-
-/**
- * Commands this component dispatches itself, which no caller-supplied registry
- * knows about. They are merged into one table that the prompt's completion,
- * the `?` overlay, the pad's wheel and `/help` all read, so a command that
- * works is also a command a user can find: typing `/he` offers `/help`, not
- * `/help-uganda` alone. `/quit` is listed with `/exit` because the switch
- * accepts both, and an alias that completes is an alias nobody has to know.
- */
-const BUILT_IN_COMMANDS: Array<[string, string]> = [
-	["/clear", "Clear the conversation display"],
-	["/exit", "Exit"],
-	["/quit", "Exit (same as /exit)"],
-	["/help", "Show this help"],
-];
-
-/**
- * The one suggestion table. The REPL's own commands come first as a base and
- * the caller's registry wins on a name collision, so a host that learns a
- * better description for `/help` is not overruled by this file.
- */
-export function suggestionTable(commands?: Array<[string, string]>): Array<[string, string]> {
-	const byName = new Map<string, string>(BUILT_IN_COMMANDS);
-	for (const [name, description] of commands ?? []) byName.set(name, description);
-	return [...byName].sort(([a], [b]) => a.localeCompare(b));
-}
-
-/**
- * Help text built from the command table the REPL was given, so a command added
- * to the registry cannot go missing from `/help`.
- */
-export function helpText(commandSuggestions?: Array<[string, string]>, editor: EditorKind = "none"): string {
-	const rows = suggestionTable(commandSuggestions);
-	const width = Math.max(...rows.map(([name]) => name.length));
-	const lines = rows.map(([name, description]) => `  ${name.padEnd(width)}  ${description}`);
-	// One line per editor, never both, and none at all when there is no editor:
-	// the plain list stays byte-identical for everyone not in one, which is what
-	// the test pins.
-	const keys =
-		editor === "vim"
-			? `${KEYS_HELP}\n${VIM_KEYS_HELP}`
-			: editor === "emacs"
-				? `${KEYS_HELP}\n${EMACS_KEYS_HELP}`
-				: KEYS_HELP;
-	return `Commands:\n${lines.join("\n")}\n\n${keys}`;
 }
 
 /** The width a transcript row is measured at, kept above the point where a
@@ -1539,7 +1475,7 @@ export function REPL({
 	// received, or a failure, ends the greeting. The ambient notices — no
 	// controller, a skill that failed validation, a catalog refresh — are not
 	// rows at all; they are the folded summary drawn below the panel.
-	const conversationStarted = entries.some((entry) => entry.kind !== "info");
+	const conversationStarted = entries.some((entry) => entry.kind !== "info" || entry.help !== undefined);
 	const showWelcome =
 		!conversationStarted &&
 		!streaming &&
@@ -1899,7 +1835,7 @@ export function handleCommand(
 		// request they did not make.
 		case "/":
 		case "/help":
-			pushInfo(store, helpText(commandSuggestions, context.editor));
+			pushInfo(store, helpText(commandSuggestions, context.editor), helpPanelData(commandSuggestions, context.editor));
 			break;
 		case "/clear":
 			// Display-only: the persisted session and the model context survive.
@@ -1926,8 +1862,8 @@ export function handleCommand(
 	}
 }
 
-function pushInfo(store: Store<UiState>, text: string): void {
-	store.set((s) => ({ ...s, entries: [...s.entries, { kind: "info", text }] }));
+function pushInfo(store: Store<UiState>, text: string, help?: ReturnType<typeof helpPanelData>): void {
+	store.set((s) => ({ ...s, entries: [...s.entries, help ? { kind: "info", text, help } : { kind: "info", text }] }));
 }
 
 /**

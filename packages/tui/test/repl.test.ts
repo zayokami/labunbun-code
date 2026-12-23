@@ -179,6 +179,14 @@ describe("a bare slash", () => {
 		// The app's own commands are in it too, not only the built-in handful.
 		expect(infoText(store)).toContain("/model");
 		expect(infoText(store)).not.toContain("Unknown command");
+		// The entry carries the structured panel data as well as the plain-text
+		// fallback, so the REPL can draw the grouped card without reparsing.
+		const entry = store.get().entries.at(-1);
+		expect(entry?.kind).toBe("info");
+		if (entry?.kind === "info") {
+			expect(entry.help?.groups.flatMap((group) => group.commands.map((command) => command.name))).toContain("/model");
+			expect(entry.help?.groups.flatMap((group) => group.commands.map((command) => command.name))).toContain("/help");
+		}
 	});
 
 	test("a misspelled command still says so", () => {

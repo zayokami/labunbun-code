@@ -112,7 +112,7 @@ export function TextPromptDialog({
 		: typed;
 
 	return (
-		<Box flexDirection="column" borderStyle="single" borderColor={theme.accent} paddingX={1} marginBottom={1}>
+		<Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={1} marginBottom={1}>
 			<Text color={theme.accent} bold>
 				{title}
 			</Text>

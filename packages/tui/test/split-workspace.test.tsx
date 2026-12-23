@@ -397,7 +397,7 @@ describe("the split frame", () => {
 		for (const row of rows) expect(displayWidth(row)).toBeLessThanOrEqual(100);
 		// Side by side, not stacked: the transcript's right border and the panel's
 		// left border share the first row, one blank column apart.
-		expect(rows[0]).toContain("╮ ┌");
+		expect(rows[0]).toContain("╮ ╭");
 		expect(frame).toContain("Conversation");
 		expect(frame).toContain("PgUp/PgDn scroll");
 		expect(frame).toContain("Ctrl+V switches");

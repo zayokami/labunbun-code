@@ -31,6 +31,8 @@ commands, and SHA-256 checksums.
 
 ### Changed
 
+- **`/help` is a grouped, rounded reference card, and every panel has rounded corners.** `/help` no longer prints a dim wall of plain text: commands are grouped into sections (Session, Model & permissions, Context & tasks, Workspace & tools, Interface, Skills & plugins), each row puts the command name in the accent colour, its description in body colour and its argument form on a quieter line under the description, and the key bindings get a labelled column. The card keeps wrapped text inside its own column at narrow widths. Dialogs, status and activity cards, the command wheel, the watch panel, the shortcut overlay and the on-screen keyboard now use rounded borders like the prompt and split panes.
+
 - **`/model` is a two-level picker grouped by provider.** The first dialog lists vendors with their readable labels (from the config hub), model counts and a current-model marker, ordered Anthropic and OpenAI first; choosing one opens that provider's models, still type-to-filter, with the current model highlighted. Esc in the model list and the trailing `← Back to providers` row go back one level; the flat list of all 400+ offered models is gone.
 
 - **The workspace runs on Bun instead of pnpm.** `packageManager` is now

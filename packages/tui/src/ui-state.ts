@@ -12,6 +12,7 @@ import {
 } from "@labunbun/agent";
 import type { AgentMessage, ImageContent, TextContent, ThinkingLevel, Usage } from "@labunbun/ai";
 import type { ListPickerState } from "./components/ListPickerDialog.tsx";
+import type { HelpPanelData } from "./help-panel.ts";
 import { type PermissionDiff, permissionDiff } from "./permission-diff.ts";
 import type { PermissionOption } from "./permission-options.ts";
 import { DEFAULT_THEME } from "./themes/index.ts";
@@ -64,7 +65,13 @@ export type UiEntry =
 			resultTruncated?: boolean;
 	  }
 	| { kind: "error"; text: string }
-	| { kind: "info"; text: string };
+	/**
+	 * A notice line, or the structured `/help` panel when `help` is present.
+	 * `text` stays the plain-text fallback (the split pane and transcript-height
+	 * estimates read it), while `help` carries the grouped rows the main view
+	 * draws as a card.
+	 */
+	| { kind: "info"; text: string; help?: HelpPanelData };
 
 /**
  * A startup fact the first screen folds into one line.

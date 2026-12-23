@@ -240,7 +240,7 @@ export function WatchPanel({
 			// right edge. Inline, it keeps sizing to its content as the band always
 			// has.
 			width={fixedColumns}
-			borderStyle="single"
+			borderStyle="round"
 			borderColor={theme.border}
 			paddingX={1}
 			// Only the split view fixes a height; the inline band keeps growing to

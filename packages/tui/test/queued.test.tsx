@@ -414,7 +414,7 @@ describe("the three verbs in the REPL", () => {
 
 		expect(h.calls.filter((c) => c.kind !== "prompt")).toEqual([]);
 		expect(h.queuedNow()).toEqual([]);
-		expect(h.frame()).toContain("Commands:");
+		expect(h.frame()).toContain("Commands");
 		h.unmount();
 	});
 });

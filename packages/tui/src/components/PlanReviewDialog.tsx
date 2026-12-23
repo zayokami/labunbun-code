@@ -186,7 +186,7 @@ export function PlanReviewDialog({ plan, resolve, pad }: PlanReviewDialogState &
 	const options = ["Implement plan", "Keep planning", "Send feedback"];
 
 	return (
-		<Box flexDirection="column" borderStyle="single" borderColor={theme.accent} paddingX={1} marginBottom={1}>
+		<Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={1} marginBottom={1}>
 			<Text color={theme.accent} bold>
 				Review plan
 			</Text>

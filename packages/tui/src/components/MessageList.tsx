@@ -3,6 +3,7 @@ import { memo, type ReactNode, useMemo, useRef } from "react";
 import { formatElapsed } from "../elapsed.ts";
 import { ASSISTANT_DOT, RESULT_INDENT, RESULT_LEAD, TOOL_DOT } from "../figures.ts";
 import { formatTokens } from "../format.ts";
+import type { HelpPanelData } from "../help-panel.ts";
 import { type CodeToken, highlightCode } from "../highlight.ts";
 import { LIVE_OUTPUT_LINES, LIVE_PREVIEW_MAX, liveOutputLines, livePreviewTargets } from "../live-output.ts";
 import { type Block, type ColumnAlign, type InlineSpan, parseBlocks } from "../markdown.ts";
@@ -10,6 +11,7 @@ import type { DiffLineKind, PermissionDiff } from "../permission-diff.ts";
 import { displayWidth } from "../render/width.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import { type CacheChannels, RESULT_TEXT_CAP, type UiEntry } from "../ui-state.ts";
+import { HelpView } from "./HelpView.tsx";
 
 // biome-ignore format: keep the regex on one line so the ignore comment below stays attached
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching raw C0/C1 control bytes is the point
@@ -718,8 +720,9 @@ function ErrorView({ text }: { text: string }) {
 	);
 }
 
-function InfoView({ text, spaced = true }: { text: string; spaced?: boolean }) {
+function InfoView({ text, spaced = true, help }: { text: string; spaced?: boolean; help?: HelpPanelData }) {
 	const theme = useTheme();
+	if (help) return <HelpView data={help} />;
 	return (
 		<Box marginBottom={spaced ? 1 : 0}>
 			<Text color={theme.textMuted}>{text}</Text>
@@ -737,7 +740,10 @@ function InfoView({ text, spaced = true }: { text: string; spaced?: boolean }) {
  * still separates from whatever comes next.
  */
 function infoRunEnds(entries: UiEntry[], index: number): boolean {
-	return entries[index]?.kind === "info" && entries[index + 1]?.kind !== "info";
+	const entry = entries[index];
+	if (entry?.kind !== "info" || entry.help !== undefined) return false;
+	const next = entries[index + 1];
+	return next?.kind !== "info" || next.help !== undefined;
 }
 
 /**
@@ -776,7 +782,7 @@ export const EntryView = memo(function EntryView({
 		case "error":
 			return <ErrorView text={entry.text} />;
 		case "info":
-			return <InfoView text={entry.text} spaced={spaced} />;
+			return <InfoView text={entry.text} spaced={spaced} help={entry.help} />;
 	}
 });
 
