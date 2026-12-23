@@ -231,7 +231,7 @@ function openAIModel(
 		 * rejects, and substituting the nearest one it does accept would be a guess
 		 * about what the session wanted made on the user's behalf.
 		 */
-		reasoningEfforts?: readonly ("minimal" | "low" | "medium" | "high")[];
+		reasoningEfforts?: readonly Exclude<ThinkingLevel, "off">[];
 		/**
 		 * The lite wire shape, off the subscription catalog's own flag. See
 		 * {@link Model.responsesLite}.
@@ -601,6 +601,8 @@ const OPENCODE_ZEN_MODELS: GatewayModel[] = [
 		undefined,
 		false,
 	],
+	["gpt-6.2-astra", "GPT-6.2 Astra", 1_050_000, 128_000, { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }],
+	["gpt-6.2-sol", "GPT-6.2 Sol", 1_050_000, 128_000, { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }],
 	["gpt-6.3-astra", "GPT-6.3 Astra", 1_050_000, 128_000, { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }],
 	["grok-4.5", "Grok 4.5", 500_000, 500_000, { input: 2, output: 6, cacheRead: 0.3, cacheWrite: 0 }],
 	["grok-4.6", "Grok 4.6", 500_000, 500_000, { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 0 }],
@@ -1138,6 +1140,25 @@ const BUILT_IN_MODELS: Model[] = [
 		reasoning: true,
 		reasoningEfforts: ["low", "medium", "high"],
 		pricing: openAIPricing(1, 5, 0.05),
+	}),
+	// GPT-6.2 Astra and Sol, released 2026-11-17. Both publish Chat Completions
+	// and Responses, but tool calling is documented on Responses only, so both
+	// rows use the Responses wire. Base bands 8/40/0.4 and 2/10/0.1; above a
+	// 272k-token prompt input and cache double and output is 1.5x. The API
+	// accepts low through max and rejects `none`.
+	openAIResponsesModel("openai", OPENAI_BASE, "OPENAI_API_KEY", "gpt-6.2-astra", "GPT-6.2 Astra", {
+		contextWindow: 1_050_000,
+		maxOutputTokens: 128_000,
+		reasoning: true,
+		reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+		pricing: openAIPricing(8, 40, 0.4),
+	}),
+	openAIResponsesModel("openai", OPENAI_BASE, "OPENAI_API_KEY", "gpt-6.2-sol", "GPT-6.2 Sol", {
+		contextWindow: 1_050_000,
+		maxOutputTokens: 128_000,
+		reasoning: true,
+		reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+		pricing: openAIPricing(2, 10, 0.1),
 	}),
 	// GPT-6.3 Astra, released 2026-12-11: both Responses and Chat Completions are
 	// published, and this row keeps the compat wire of its gpt-6-astra sibling.
@@ -1981,6 +2002,21 @@ const BUILT_IN_MODELS: Model[] = [
 		maxOutputTokens: 128_000,
 		reasoning: false,
 		pricing: { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
+	}),
+	// GPT-6.2 Astra and Sol, released 2026-11-17: the host's base bands
+	// 8/40/0.4/10 and 2/10/0.1/2.5, with the same 272k long-context step as the
+	// first-party rows.
+	openAICompatModel("openrouter", OPENROUTER_BASE, "OPENROUTER_API_KEY", "openai/gpt-6.2-astra", "GPT-6.2 Astra", {
+		contextWindow: 1_050_000,
+		maxOutputTokens: 128_000,
+		reasoning: false,
+		pricing: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+	}),
+	openAICompatModel("openrouter", OPENROUTER_BASE, "OPENROUTER_API_KEY", "openai/gpt-6.2-sol", "GPT-6.2 Sol", {
+		contextWindow: 1_050_000,
+		maxOutputTokens: 128_000,
+		reasoning: false,
+		pricing: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	}),
 	// GPT-6.3 Astra, released 2026-12-11: the host's base band 8/40/0.4/10, with
 	// the same 272k long-context step as the first-party row.

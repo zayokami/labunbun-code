@@ -128,6 +128,8 @@ const BUILT_IN_REFS = [
 	"glm/glm-4.6",
 	"openai/gpt-6.1-sol",
 	"openai/gpt-6.1-terra",
+	"openai/gpt-6.2-astra",
+	"openai/gpt-6.2-sol",
 	"openai/gpt-6.3-astra",
 	"openai/gpt-6-astra",
 	"openai/gpt-6-sol",
@@ -232,7 +234,7 @@ const BUILT_IN_REFS = [
 	"ollama-cloud/mistral-large-3:675b",
 	"ollama-cloud/nemotron-3-ultra",
 	"ollama-cloud/gpt-oss:20b",
-	// The gateway: 85 Zen rows and 35 Go rows, each on both wires — 240 references,
+	// The gateway: 95 Zen rows and 41 Go rows, each on both wires — 272 references,
 	// in the order `BUILT_IN_MODELS` materializes them. The two plans are separate
 	// transcriptions and neither was ever filled in from the other, which the
 	// pairs below show: `deepseek-v4-pro` is 1.74/3.84 on Zen and 0.66/1.98 on Go,
@@ -314,6 +316,8 @@ const BUILT_IN_REFS = [
 	"opencode-zen/gpt-6-luna",
 	"opencode-zen/gpt-6-sol",
 	"opencode-zen/gpt-6.1-sol",
+	"opencode-zen/gpt-6.2-astra",
+	"opencode-zen/gpt-6.2-sol",
 	"opencode-zen/gpt-6.3-astra",
 	"opencode-zen/grok-4.5",
 	"opencode-zen/grok-4.6",
@@ -448,6 +452,8 @@ const BUILT_IN_REFS = [
 	"opencode-zen-oai/gpt-6-luna",
 	"opencode-zen-oai/gpt-6-sol",
 	"opencode-zen-oai/gpt-6.1-sol",
+	"opencode-zen-oai/gpt-6.2-astra",
+	"opencode-zen-oai/gpt-6.2-sol",
 	"opencode-zen-oai/gpt-6.3-astra",
 	"opencode-zen-oai/grok-4.5",
 	"opencode-zen-oai/grok-4.6",
@@ -519,7 +525,7 @@ const BUILT_IN_REFS = [
 	"opencode-go-oai/qwen3.8-flash",
 	"opencode-go-oai/qwen3.8-max",
 	"opencode-go-oai/space-bunny",
-	// OpenRouter's eighteen, in the table's own order: the sweep described beside
+	// OpenRouter's twenty, in the table's own order: the sweep described beside
 	// the rows in `model.ts`.
 	"openrouter/anthropic/claude-fable-5.1",
 	"openrouter/anthropic/claude-fable-5.2",
@@ -536,6 +542,8 @@ const BUILT_IN_REFS = [
 	"openrouter/moonshotai/kimi-k3.1-pro",
 	"openrouter/openai/gpt-6.1-sol",
 	"openrouter/openai/gpt-6.1-terra",
+	"openrouter/openai/gpt-6.2-astra",
+	"openrouter/openai/gpt-6.2-sol",
 	"openrouter/openai/gpt-6.3-astra",
 	"openrouter/x-ai/grok-4.7",
 	"openrouter/z-ai/glm-5.4",
@@ -745,11 +753,11 @@ describe("the built-in catalog", () => {
 
 	test("only the rows whose page names the rungs above high declare them", () => {
 		// The adapter's gate sends xhigh and max only to a row whose
-		// `reasoningEfforts` names the rung. The 5.2 pages are the first vendor
-		// pages read for this catalog that name all five levels, so those two
-		// rows declare the full ladder and every other row stays silent. A row
-		// that starts naming a top rung has to show up here, because the
-		// adapter's fallback keeps the rest of the wire silent either way.
+		// `reasoningEfforts` names the rung. The Anthropic pages name all five
+		// levels and the GPT-6.2 pages publish low through max, so those rows
+		// declare the full ladder and every other row stays silent. A row that
+		// starts naming a top rung has to show up here, because the adapter's
+		// fallback keeps the rest of the wire silent either way.
 		const declared = BUILT_IN_REFS.filter((ref) => {
 			const efforts = resolveModel(ref)?.reasoningEfforts;
 			return efforts?.includes("xhigh") || efforts?.includes("max");
@@ -759,6 +767,8 @@ describe("the built-in catalog", () => {
 			"anthropic/claude-sonnet-5-6",
 			"anthropic/claude-fable-5-2",
 			"anthropic/claude-mythos-5-2",
+			"openai/gpt-6.2-astra",
+			"openai/gpt-6.2-sol",
 		]);
 		expect(resolveModel("anthropic/claude-fable-5-2")?.reasoningEfforts).toEqual([
 			"low",
@@ -942,6 +952,8 @@ describe("the built-in catalog", () => {
 			// row's figures are its ≤200k tier.
 			["openai/gpt-6.1-sol", 2, 10, 0.1, 2.5],
 			["openai/gpt-6.1-terra", 1, 5, 0.05, 1.25],
+			["openai/gpt-6.2-astra", 8, 40, 0.4, 10],
+			["openai/gpt-6.2-sol", 2, 10, 0.1, 2.5],
 			["openai/gpt-6.3-astra", 8, 40, 0.4, 10],
 			["openai/gpt-6-astra", 10, 50, 1, 12.5],
 			// Sol is half of 5.6 Sol on all three channels. Luna is not: its output
@@ -1149,6 +1161,8 @@ describe("the built-in catalog", () => {
 			["opencode-zen/gpt-6-luna", 0.1, 0.5, 0.01, 0.125],
 			["opencode-zen/gpt-6-sol", 2, 10, 0.2, 2.5],
 			["opencode-zen/gpt-6.1-sol", 2, 10, 0.1, 2.5],
+			["opencode-zen/gpt-6.2-astra", 8, 40, 0.4, 10],
+			["opencode-zen/gpt-6.2-sol", 2, 10, 0.1, 2.5],
 			["opencode-zen/gpt-6.3-astra", 8, 40, 0.4, 10],
 			["opencode-zen/grok-4.5", 2, 6, 0.3, 0],
 			["opencode-zen/grok-4.6", 2, 6, 0.5, 0],
@@ -1283,6 +1297,8 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/gpt-6-luna", 0.1, 0.5, 0.01, 0.125],
 			["opencode-zen-oai/gpt-6-sol", 2, 10, 0.2, 2.5],
 			["opencode-zen-oai/gpt-6.1-sol", 2, 10, 0.1, 2.5],
+			["opencode-zen-oai/gpt-6.2-astra", 8, 40, 0.4, 10],
+			["opencode-zen-oai/gpt-6.2-sol", 2, 10, 0.1, 2.5],
 			["opencode-zen-oai/gpt-6.3-astra", 8, 40, 0.4, 10],
 			["opencode-zen-oai/grok-4.5", 2, 6, 0.3, 0],
 			["opencode-zen-oai/grok-4.6", 2, 6, 0.5, 0],
@@ -1369,6 +1385,8 @@ describe("the built-in catalog", () => {
 			["openrouter/moonshotai/kimi-k3.1-pro", 2, 10, 0.2, 0],
 			["openrouter/openai/gpt-6.1-sol", 2, 10, 0.1, 2.5],
 			["openrouter/openai/gpt-6.1-terra", 1, 5, 0.05, 1.25],
+			["openrouter/openai/gpt-6.2-astra", 8, 40, 0.4, 10],
+			["openrouter/openai/gpt-6.2-sol", 2, 10, 0.1, 2.5],
 			["openrouter/openai/gpt-6.3-astra", 8, 40, 0.4, 10],
 			["openrouter/x-ai/grok-4.7", 2, 6, 0.5, 0],
 			["openrouter/z-ai/glm-5.4", 1.4, 4.4, 0.26, 0],
@@ -1421,6 +1439,8 @@ describe("the built-in catalog", () => {
 			["glm/glm-4.6", 200_000, 131_072],
 			["openai/gpt-6.1-sol", 1_050_000, 128_000],
 			["openai/gpt-6.1-terra", 1_050_000, 128_000],
+			["openai/gpt-6.2-astra", 1_050_000, 128_000],
+			["openai/gpt-6.2-sol", 1_050_000, 128_000],
 			["openai/gpt-6.3-astra", 1_050_000, 128_000],
 			["openai/gpt-6-astra", 1_050_000, 128_000],
 			["openai/gpt-6-sol", 1_050_000, 128_000],
@@ -1612,6 +1632,8 @@ describe("the built-in catalog", () => {
 			["opencode-zen/gpt-6-luna", 1_050_000, 128_000],
 			["opencode-zen/gpt-6-sol", 1_050_000, 128_000],
 			["opencode-zen/gpt-6.1-sol", 1_050_000, 128_000],
+			["opencode-zen/gpt-6.2-astra", 1_050_000, 128_000],
+			["opencode-zen/gpt-6.2-sol", 1_050_000, 128_000],
 			["opencode-zen/gpt-6.3-astra", 1_050_000, 128_000],
 			["opencode-zen/grok-4.5", 500_000, 500_000],
 			["opencode-zen/grok-4.6", 500_000, 500_000],
@@ -1746,6 +1768,8 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/gpt-6-luna", 1_050_000, 128_000],
 			["opencode-zen-oai/gpt-6-sol", 1_050_000, 128_000],
 			["opencode-zen-oai/gpt-6.1-sol", 1_050_000, 128_000],
+			["opencode-zen-oai/gpt-6.2-astra", 1_050_000, 128_000],
+			["opencode-zen-oai/gpt-6.2-sol", 1_050_000, 128_000],
 			["opencode-zen-oai/gpt-6.3-astra", 1_050_000, 128_000],
 			["opencode-zen-oai/grok-4.5", 500_000, 500_000],
 			["opencode-zen-oai/grok-4.6", 500_000, 500_000],
@@ -1832,6 +1856,8 @@ describe("the built-in catalog", () => {
 			["openrouter/moonshotai/kimi-k3.1-pro", 1_048_576, 943_718],
 			["openrouter/openai/gpt-6.1-sol", 1_050_000, 128_000],
 			["openrouter/openai/gpt-6.1-terra", 1_050_000, 128_000],
+			["openrouter/openai/gpt-6.2-astra", 1_050_000, 128_000],
+			["openrouter/openai/gpt-6.2-sol", 1_050_000, 128_000],
 			["openrouter/openai/gpt-6.3-astra", 1_050_000, 128_000],
 			["openrouter/x-ai/grok-4.7", 500_000, 450_000],
 			["openrouter/z-ai/glm-5.4", 1_048_576, 131_072],
@@ -1971,6 +1997,8 @@ describe("the built-in catalog", () => {
 			"openrouter/moonshotai/kimi-k3.1-pro",
 			"openrouter/openai/gpt-6.1-sol",
 			"openrouter/openai/gpt-6.1-terra",
+			"openrouter/openai/gpt-6.2-astra",
+			"openrouter/openai/gpt-6.2-sol",
 			"openrouter/openai/gpt-6.3-astra",
 			"openrouter/x-ai/grok-4.7",
 			"openrouter/z-ai/glm-5.4",
@@ -1990,7 +2018,7 @@ describe("the built-in catalog", () => {
 		// without the flag set is a 400 on its first request, and nothing else in
 		// the suite would notice.
 		const gateway = BUILT_IN_REFS.filter(isReseller);
-		expect(gateway).toHaveLength(268);
+		expect(gateway).toHaveLength(272);
 		expect(gateway.filter((ref) => resolveModel(ref)?.reasoning)).toEqual([]);
 		// And none of them claims a thinking shape either, for the same reason:
 		// the shape is what the 400 is about.
