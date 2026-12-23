@@ -109,12 +109,15 @@ describe("watchRepoMap", () => {
 		const batches: string[][] = [];
 		// Generous enough that all three synchronous writes land inside one window
 		// even on a loaded runner; the property under test is the coalescing, not
-		// how quickly the platform delivers an event.
-		const handle = watchRepoMap({ root, debounceMs: 120, onChange: (paths) => batches.push(paths) });
+		// how quickly the platform delivers an event. The macOS runner once
+		// delivered the FSEvents for this burst more than 120 ms apart (CI run
+		// 51281290577 failed with the batch undefined at the 2 s deadline), so the
+		// window and the wait are both sized for a scheduling stall.
+		const handle = watchRepoMap({ root, debounceMs: 600, onChange: (paths) => batches.push(paths) });
 		try {
 			const files = ["a.ts", "b.ts", "c.ts"].map((name) => join(root, name));
 			for (const file of files) writeFileSync(file, "export const n = 1;\n");
-			await waitFor(() => batches.some((paths) => files.every((file) => paths.includes(file))));
+			await waitFor(() => batches.some((paths) => files.every((file) => paths.includes(file))), 6_000);
 			const batch = batches.find((paths) => files.every((file) => paths.includes(file)));
 			expect(batch).toBeDefined();
 			expect(batches).toHaveLength(1);
