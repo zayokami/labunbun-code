@@ -420,6 +420,7 @@ const OPENCODE_ZEN_MODELS: GatewayModel[] = [
 	],
 	["claude-opus-5", "Claude Opus 5", 1_000_000, 128_000, { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }],
 	["claude-opus-5-5", "Claude Opus 5.5", 1_000_000, 128_000, { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 }],
+	["claude-opus-5-6", "Claude Opus 5.6", 1_000_000, 128_000, { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 }],
 	["claude-sonnet-4", "Claude Sonnet 4", 1_000_000, 64_000, { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }],
 	[
 		"claude-sonnet-4-5",
@@ -447,6 +448,13 @@ const OPENCODE_ZEN_MODELS: GatewayModel[] = [
 		1_000_000,
 		128_000,
 		{ input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+	],
+	[
+		"claude-sonnet-5-6",
+		"Claude Sonnet 5.6",
+		1_000_000,
+		128_000,
+		{ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 	],
 	[
 		"deepseek-v4-flash",
@@ -521,10 +529,12 @@ const OPENCODE_ZEN_MODELS: GatewayModel[] = [
 		65_536,
 		{ input: 1.5, output: 7.5, cacheRead: 0.15, cacheWrite: 0 },
 	],
+	["gemini-helium", "Gemini Helium", 1_048_576, 65_536, { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 }],
 	["glm-5", "GLM-5", 204_800, 131_072, { input: 1, output: 3.2, cacheRead: 0.2, cacheWrite: 0 }],
 	["glm-5.1", "GLM-5.1", 204_800, 131_072, { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 0 }],
 	["glm-5.2", "GLM-5.2", 1_000_000, 131_072, { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 0 }],
 	["glm-5.3", "GLM-5.3", 1_000_000, 131_072, { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 0 }],
+	["glm-5.3-fast", "GLM-5.3-Fast", 1_000_000, 131_072, { input: 2.8, output: 8.8, cacheRead: 0.52, cacheWrite: 0 }],
 	["glm-5.3-flash", "GLM-5.3-Flash", 1_000_000, 131_072, { input: 0.15, output: 0.5, cacheRead: 0.03, cacheWrite: 0 }],
 	["gpt-5", "GPT-5", 400_000, 128_000, { input: 1.07, output: 8.5, cacheRead: 0.107, cacheWrite: 0 }],
 	["gpt-5-codex", "GPT-5 Codex", 400_000, 128_000, { input: 1.07, output: 8.5, cacheRead: 0.107, cacheWrite: 0 }],
@@ -591,6 +601,7 @@ const OPENCODE_ZEN_MODELS: GatewayModel[] = [
 		undefined,
 		false,
 	],
+	["gpt-6.3-astra", "GPT-6.3 Astra", 1_050_000, 128_000, { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }],
 	["grok-4.5", "Grok 4.5", 500_000, 500_000, { input: 2, output: 6, cacheRead: 0.3, cacheWrite: 0 }],
 	["grok-4.6", "Grok 4.6", 500_000, 500_000, { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 0 }],
 	["grok-4.7", "Grok 4.7", 500_000, 500_000, { input: 1.4, output: 4.2, cacheRead: 0.35, cacheWrite: 0 }],
@@ -599,6 +610,13 @@ const OPENCODE_ZEN_MODELS: GatewayModel[] = [
 	["kimi-k2.6", "Kimi K2.6", 262_144, 65_536, { input: 0.95, output: 4, cacheRead: 0.16, cacheWrite: 0 }],
 	["kimi-k2.7-code", "Kimi K2.7 Code", 262_144, 262_144, { input: 0.95, output: 4, cacheRead: 0.19, cacheWrite: 0 }],
 	["kimi-k3", "Kimi K3", 1_048_576, 131_072, { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 }],
+	[
+		"kimi-k3.1-pro-fast",
+		"Kimi K3.1 Pro Fast",
+		1_048_576,
+		131_072,
+		{ input: 4, output: 20, cacheRead: 0.4, cacheWrite: 4 },
+	],
 	[
 		"ling-3.0-flash-fin-free",
 		"Ling 3.0 Flash Fin Free",
@@ -630,6 +648,13 @@ const OPENCODE_ZEN_MODELS: GatewayModel[] = [
 		524_288,
 		262_144,
 		{ input: 0.68, output: 2.09, cacheRead: 0.07, cacheWrite: 0 },
+	],
+	[
+		"muse-ember-1.1",
+		"Muse Ember 1.1",
+		1_048_576,
+		270_000,
+		{ input: 0.07, output: 0.35, cacheRead: 0.002, cacheWrite: 0 },
 	],
 	[
 		"muse-spark-1.2",
@@ -716,7 +741,9 @@ const OPENCODE_GO_MODELS: GatewayModel[] = [
 	],
 	["glm-5.2", "GLM-5.2", 1_000_000, 131_072, { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 0 }],
 	["glm-5.3", "GLM-5.3", 1_000_000, 131_072, { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 0 }],
+	["glm-5.3-fast", "GLM-5.3-Fast", 1_000_000, 131_072, { input: 2.8, output: 8.8, cacheRead: 0.52, cacheWrite: 0 }],
 	["glm-5.3-flash", "GLM-5.3-Flash", 1_000_000, 131_072, { input: 0.15, output: 0.5, cacheRead: 0.03, cacheWrite: 0 }],
+	["glm-5.4", "GLM-5.4", 1_000_000, 131_072, { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 0 }],
 	["gpt-5.6-luna", "GPT-5.6 Luna", 1_050_000, 128_000, { input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.25 }],
 	[
 		"gpt-6-luna",
@@ -740,6 +767,20 @@ const OPENCODE_GO_MODELS: GatewayModel[] = [
 	["kimi-k3", "Kimi K3", 1_048_576, 131_072, { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 }],
 	// Added 2026-10-24, the day it shipped: Go's listing serves it and models.dev prices it at the vendor's figures ($2/$10 with a $0.20 read and a $2 write), on the same 1M window and 131k default output as the first-party row.
 	["kimi-k3.1-pro", "Kimi K3.1 Pro", 1_048_576, 131_072, { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 }],
+	[
+		"kimi-k3.1-pro-fast",
+		"Kimi K3.1 Pro Fast",
+		1_048_576,
+		131_072,
+		{ input: 4, output: 20, cacheRead: 0.4, cacheWrite: 4 },
+	],
+	[
+		"kimi-k3.2-flash",
+		"Kimi K3.2 Flash",
+		1_048_576,
+		131_072,
+		{ input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3 },
+	],
 	["longcat-2.0", "LongCat-2.0", 1_000_000, 131_072, { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 }],
 	[
 		"longcat-2.5-preview-free",
@@ -772,6 +813,14 @@ const OPENCODE_GO_MODELS: GatewayModel[] = [
 	],
 	["minimax-m2.7", "MiniMax-M2.7", 204_800, 131_072, { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0.375 }],
 	["minimax-m3", "MiniMax-M3", 1_000_000, 131_072, { input: 0.3, output: 1.2, cacheRead: 0.06, cacheWrite: 0 }],
+	["minimax-m4", "MiniMax-M4", 1_000_000, 262_144, { input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0 }],
+	[
+		"muse-ember-1.1",
+		"Muse Ember 1.1",
+		1_048_576,
+		270_000,
+		{ input: 0.07, output: 0.35, cacheRead: 0.002, cacheWrite: 0 },
+	],
 	[
 		"muse-spark-1.2-contributor",
 		"Muse Spark 1.2 Contributor",
@@ -812,6 +861,25 @@ const OPENCODE_GO_MODELS: GatewayModel[] = [
 const BUILT_IN_MODELS: Model[] = [
 	// Anthropic. 1M window from 4.6 on; adaptive thinking from 4.7 on (Haiku 4.5 stays on `extended`); every row states `thinkingMode`.
 	// Long-form design notes: docs/dev/ai-layer.md
+	// The 5.6 pair, released 2026-12-21: $4/$20 and $2/$10 with the 0.05x cache-read
+	// regime, adaptive thinking always on, the full five-level effort ladder and the
+	// same thinking-block conversation check as the 5.2 rows. Checked on release day.
+	anthropicModel("claude-opus-5-6", "Claude Opus 5.6", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 128_000,
+		thinkingMode: "adaptive",
+		thinkingBlockBinding: true,
+		reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+		pricing: anthropicPricing(4, 20, 0.05),
+	}),
+	anthropicModel("claude-sonnet-5-6", "Claude Sonnet 5.6", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 128_000,
+		thinkingMode: "adaptive",
+		thinkingBlockBinding: true,
+		reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+		pricing: anthropicPricing(2, 10, 0.05),
+	}),
 	anthropicModel("claude-opus-5-5", "Claude Opus 5.5", {
 		contextWindow: 1_000_000,
 		maxOutputTokens: 128_000,
@@ -947,9 +1015,11 @@ const BUILT_IN_MODELS: Model[] = [
 	}),
 	// The OpenAI-compatible half: `reasoning` is true only where "medium" is a documented value; DeepSeek carries peak rates.
 	// Long-form design notes: docs/dev/ai-layer.md
-	openAICompatModel("deepseek", DEEPSEEK_BASE, "DEEPSEEK_API_KEY", "deepseek-flash", "DeepSeek Flash", {
-		contextWindow: 1_000_000,
-		maxOutputTokens: 384_000,
+	// DeepSeek's 2026-12-14 update of the flash row; window and output cap from the
+	// updated listing, with the same peak rates the table pins.
+	openAICompatModel("deepseek", DEEPSEEK_BASE, "DEEPSEEK_API_KEY", "deepseek-flash", "DeepSeek V4.1 Flash", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 393_216,
 		reasoning: true,
 		pricing: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
 	}),
@@ -1000,8 +1070,14 @@ const BUILT_IN_MODELS: Model[] = [
 		apiKeyEnvFallbacks: ["MOONSHOT_API_KEY"],
 		pricing: { input: 0.95, output: 4, cacheRead: 0.16, cacheWrite: 0 },
 	}),
-	// GLM (Z.AI). 5.3 leads the family on a 1M window; 4.7 is the same price as
-	// 4.6 with a thinking mode that cannot be turned off.
+	// GLM (Z.AI). 5.4 leads the family on a 1M window and 131k output at the same
+	// price as 5.3; 4.7 is the same price as 4.6 with a thinking mode that cannot
+	// be turned off.
+	openAICompatModel("glm", GLM_BASE, "GLM_API_KEY", "glm-5.4", "GLM-5.4", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 131_072,
+		pricing: { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 0 },
+	}),
 	openAICompatModel("glm", GLM_BASE, "GLM_API_KEY", "glm-5.3", "GLM-5.3", {
 		contextWindow: 1_000_000,
 		maxOutputTokens: 131_072,
@@ -1062,6 +1138,15 @@ const BUILT_IN_MODELS: Model[] = [
 		reasoning: true,
 		reasoningEfforts: ["low", "medium", "high"],
 		pricing: openAIPricing(1, 5, 0.05),
+	}),
+	// GPT-6.3 Astra, released 2026-12-11: both Responses and Chat Completions are
+	// published, and this row keeps the compat wire of its gpt-6-astra sibling.
+	// Base band 8/40/0.4; above a 272k-token prompt the vendor charges 16/60/0.8.
+	openAICompatModel("openai", OPENAI_BASE, "OPENAI_API_KEY", "gpt-6.3-astra", "GPT-6.3 Astra", {
+		contextWindow: 1_050_000,
+		maxOutputTokens: 128_000,
+		reasoning: true,
+		pricing: openAIPricing(8, 40, 0.4),
 	}),
 	openAICompatModel("openai", OPENAI_BASE, "OPENAI_API_KEY", "gpt-6-astra", "GPT-6 Astra", {
 		contextWindow: 1_050_000,
@@ -1132,31 +1217,41 @@ const BUILT_IN_MODELS: Model[] = [
 	// both are set — the order the rows below declare. 4 Carbon is the strongest
 	// reasoning Gemini 4 — its page names complex software engineering, scientific
 	// reasoning and cyber defense — 4 Argon its efficient frontier sibling, and 4
-	// Hydrogen the fast execution model beside them. Carbon and Argon state
-	// thinking at low/medium/high, Hydrogen adds xhigh, and all three carry the
-	// rates in force today; every priced channel of Carbon's and Argon's promo
-	// doubles on 2026-12-01, while Hydrogen's rate card states no such date. All
-	// three meter implicit caching only, so the write channel is a structural
-	// zero; the output cap is the 65,536-token synchronous segment, since the
-	// longer decode belongs to the background API these rows do not speak. 3.8
-	// Flash is the Flash Hydrogen succeeds and 3.1 Pro the only published
-	// Pro-tier Gemini 3; the Flash row carries the price in force today, which
-	// its page says roughly doubles on 2027-01-01.
+	// Hydrogen the fast execution model beside them, and Helium the high-volume
+	// everyday row. Carbon and Argon state thinking at low/medium/high, Hydrogen
+	// adds xhigh, Helium adds minimal. Carbon and Argon's promotional rates
+	// doubled on 2026-12-01 to 4/20/0.2; Hydrogen and Helium carry flat
+	// 1.50/7.50/0.075 cards. All four meter implicit caching only, so the write
+	// channel is a structural zero; the output cap is the 65,536-token
+	// synchronous segment, since the longer decode belongs to the background API
+	// these rows do not speak. 3.8 Flash is the Flash Hydrogen succeeds and 3.1
+	// Pro the only published Pro-tier Gemini 3; the Flash row carries the price
+	// in force today, which its page says roughly doubles on 2027-01-01.
 	openAICompatModel("google", GOOGLE_OPENAI_BASE, "GOOGLE_API_KEY", "gemini-4-carbon", "Gemini 4 Carbon", {
 		contextWindow: 1_048_576,
 		maxOutputTokens: 65_536,
 		reasoning: true,
 		apiKeyEnvFallbacks: ["GEMINI_API_KEY"],
-		pricing: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+		pricing: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
 	}),
 	openAICompatModel("google", GOOGLE_OPENAI_BASE, "GOOGLE_API_KEY", "gemini-4-argon", "Gemini 4 Argon", {
 		contextWindow: 1_048_576,
 		maxOutputTokens: 65_536,
 		reasoning: true,
 		apiKeyEnvFallbacks: ["GEMINI_API_KEY"],
-		pricing: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+		pricing: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
 	}),
 	openAICompatModel("google", GOOGLE_OPENAI_BASE, "GOOGLE_API_KEY", "gemini-4-hydrogen", "Gemini 4 Hydrogen", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 65_536,
+		reasoning: true,
+		apiKeyEnvFallbacks: ["GEMINI_API_KEY"],
+		pricing: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+	}),
+	// Gemini Helium, released 2026-12-18: the fast, efficient model for high-volume
+	// workloads and parallel subagents, at the same 1M/64k limits and flat
+	// 1.50/7.50/0.075 rates as Hydrogen, with five thinking levels.
+	openAICompatModel("google", GOOGLE_OPENAI_BASE, "GOOGLE_API_KEY", "gemini-helium", "Gemini Helium", {
 		contextWindow: 1_048_576,
 		maxOutputTokens: 65_536,
 		reasoning: true,
@@ -1223,8 +1318,25 @@ const BUILT_IN_MODELS: Model[] = [
 		contextWindow: 256_000,
 		maxOutputTokens: 256_000,
 	}),
-	// MiniMax: five rows; `maxOutputTokens` carries the window and both consumers clamp it; M3 has no cache-write rate, and 512k/tier premiums apply.
+	// MiniMax: seven rows; `maxOutputTokens` carries the window and both consumers clamp it; M4 and M3 have no cache-write rate, and 512k/tier premiums apply.
 	// Long-form design notes: docs/dev/ai-layer.md
+	// MiniMax M4 (2026-12-03) and M4-Highspeed (2026-12-14), on the existing
+	// OpenAI-compatible host. The models are natively multimodal, always think,
+	// and accept low/medium/high/xhigh/max effort; models.dev prices the pair at
+	// 0.80/3.10/0.05 and 1.60/6.20/0.10 with a zero write channel. MiniMax states
+	// no output cap, so the window fills the output column as it does below.
+	openAICompatModel("minimax", MINIMAX_BASE, "MINIMAX_API_KEY", "minimax-m4", "minimax-M4", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 1_000_000,
+		reasoning: true,
+		pricing: { input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0 },
+	}),
+	openAICompatModel("minimax", MINIMAX_BASE, "MINIMAX_API_KEY", "minimax-m4-highspeed", "minimax-M4-Highspeed", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 1_000_000,
+		reasoning: true,
+		pricing: { input: 1.6, output: 6.2, cacheRead: 0.1, cacheWrite: 0 },
+	}),
 	openAICompatModel("minimax", MINIMAX_BASE, "MINIMAX_API_KEY", "minimax-m3", "minimax-M3", {
 		contextWindow: 1_000_000,
 		maxOutputTokens: 1_000_000,
@@ -1250,8 +1362,20 @@ const BUILT_IN_MODELS: Model[] = [
 		maxOutputTokens: 204_800,
 		pricing: { input: 0.6, output: 2.4, cacheRead: 0.03, cacheWrite: 0.375 },
 	}),
-	// M2.1 and M2 are absent on purpose (two generations behind); Mistral rows carry the window in the output column and the Large 4 card price.
+	// M2.1 and M2 are absent on purpose (two generations behind); Mistral rows without a
+	// published output cap carry the window in the output column, while the 5-series
+	// rows state their own 256k cap and the Large 4 card price.
 	// Long-form design notes: docs/dev/ai-layer.md
+	openAICompatModel("mistral", MISTRAL_BASE, "MISTRAL_API_KEY", "mistral-5-flash", "Mistral 5 Flash", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 256_000,
+		pricing: { input: 0.21, output: 0.6, cacheRead: 0.025, cacheWrite: 0 },
+	}),
+	openAICompatModel("mistral", MISTRAL_BASE, "MISTRAL_API_KEY", "mistral-5-nano", "Mistral 5 Nano", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 256_000,
+		pricing: { input: 0.105, output: 0.3, cacheRead: 0.0125, cacheWrite: 0 },
+	}),
 	openAICompatModel("mistral", MISTRAL_BASE, "MISTRAL_API_KEY", "mistral-large-4", "Mistral Large 4", {
 		contextWindow: 1_048_576,
 		maxOutputTokens: 1_048_576,
@@ -1411,6 +1535,11 @@ const BUILT_IN_MODELS: Model[] = [
 		maxOutputTokens: 131_072,
 		pricing: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 	}),
+	openAICompatModel("kimi-code", KIMI_CODE_BASE, "KIMI_CODE_API_KEY", "k3.2-flash", "Kimi K3.2 Flash", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 131_072,
+		pricing: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	}),
 	openAICompatModel("kimi-code-cn", KIMI_CODE_CN_BASE, "KIMI_CODE_CN_API_KEY", "kimi-for-coding", "Kimi for Coding", {
 		contextWindow: 1_048_576,
 		maxOutputTokens: 32_768,
@@ -1455,6 +1584,11 @@ const BUILT_IN_MODELS: Model[] = [
 			pricing: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		},
 	),
+	openAICompatModel("kimi-code-cn", KIMI_CODE_CN_BASE, "KIMI_CODE_CN_API_KEY", "k3.2-flash", "Kimi K3.2 Flash", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 131_072,
+		pricing: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	}),
 	// Meta's Model API, the official home of the Muse family since `api.llama.com`
 	// retired on 2026-07-06. The vendor's own sample reads `MODEL_API_KEY`; the
 	// shorter `META_API_KEY` leads because it names the vendor the way every other
@@ -1464,6 +1598,15 @@ const BUILT_IN_MODELS: Model[] = [
 	// rate is published, so that channel is a real zero. `reasoning: true`: the
 	// model page states an effort vocabulary that includes `medium`, which is the
 	// condition every other row in this table is held to.
+	// Muse Ember 1.1, released 2026-12-08: the efficient reasoning row of the
+	// family, with a 524k output cap and the contributor tiers' lower rate.
+	openAICompatModel("meta", META_BASE, "META_API_KEY", "muse-ember-1.1", "Muse Ember 1.1", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 524_288,
+		reasoning: true,
+		apiKeyEnvFallbacks: ["MODEL_API_KEY"],
+		pricing: { input: 0.07, output: 0.35, cacheRead: 0.002, cacheWrite: 0 },
+	}),
 	openAICompatModel("meta", META_BASE, "META_API_KEY", "muse-spark-1.1", "Muse Spark 1.1", {
 		contextWindow: 1_048_576,
 		maxOutputTokens: 131_072,
@@ -1662,12 +1805,12 @@ const BUILT_IN_MODELS: Model[] = [
 		}),
 	),
 	// OpenRouter, last: one host on OpenAI's wire, selling other vendors' models
-	// under ids that spell the vendor first. Nine flagships, not a catalog — the
+	// under ids that spell the vendor first. Eighteen flagships, not a catalog — the
 	// host lists hundreds, and the startup probe reads the rest out of its own
 	// listing, which answers without a key while the calls these rows carry do
 	// not. Swept 2026-10-12 from `https://openrouter.ai/api/v1/models`; the K3.1
-	// Pro row joined on 2026-10-24, and the Fable 5.2 row on 2026-11-09, each the
-	// day it shipped. Cache columns are the host's own numbers, and where a row
+	// Pro row joined on 2026-10-24, the Fable 5.2 row on 2026-11-09, and the
+	// December releases on their ship dates. Cache columns are the host's own numbers, and where a row
 	// differs from the vendor's own card the comment on the row says so. `reasoning: false`
 	// everywhere: the listing names `reasoning_effort` among each id's accepted
 	// parameters, but nothing there states what an effort maps to behind the
@@ -1702,6 +1845,34 @@ const BUILT_IN_MODELS: Model[] = [
 			pricing: { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 },
 		},
 	),
+	// The 5.6 pair, released 2026-12-21, at the vendor's $4/$20 and $2/$10 with
+	// the host's own 0.05x cache-read columns.
+	openAICompatModel(
+		"openrouter",
+		OPENROUTER_BASE,
+		"OPENROUTER_API_KEY",
+		"anthropic/claude-opus-5.6",
+		"Claude Opus 5.6",
+		{
+			contextWindow: 1_000_000,
+			maxOutputTokens: 128_000,
+			reasoning: false,
+			pricing: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+		},
+	),
+	openAICompatModel(
+		"openrouter",
+		OPENROUTER_BASE,
+		"OPENROUTER_API_KEY",
+		"anthropic/claude-sonnet-5.6",
+		"Claude Sonnet 5.6",
+		{
+			contextWindow: 1_000_000,
+			maxOutputTokens: 128_000,
+			reasoning: false,
+			pricing: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+		},
+	),
 	// The host's base is 0.15/0.6/0.003, doubled on DeepSeek's weekday peak
 	// windows (01:00-04:00, 06:00-10:00 UTC); the peak band is pinned here, as
 	// the first-party rows and the Zen row for this model do.
@@ -1734,6 +1905,50 @@ const BUILT_IN_MODELS: Model[] = [
 			pricing: { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0.0417 },
 		},
 	),
+	// Gemini Helium, released 2026-12-18, at the vendor's flat 1.50/7.50/0.075
+	// rates with the host's zero write channel.
+	openAICompatModel("openrouter", OPENROUTER_BASE, "OPENROUTER_API_KEY", "google/gemini-helium", "Gemini Helium", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 65_536,
+		reasoning: false,
+		pricing: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+	}),
+	// Muse Ember 1.1, released 2026-12-08, at the host's own 524k output cap.
+	openAICompatModel("openrouter", OPENROUTER_BASE, "OPENROUTER_API_KEY", "meta/muse-ember-1.1", "Muse Ember 1.1", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 524_288,
+		reasoning: false,
+		pricing: { input: 0.07, output: 0.35, cacheRead: 0.002, cacheWrite: 0 },
+	}),
+	// MiniMax M4, released 2026-12-03, at the host's 1,048,576 window and its own
+	// 262,144 output cap, matching the first-party 0.80/3.10/0.05 rates.
+	openAICompatModel("openrouter", OPENROUTER_BASE, "OPENROUTER_API_KEY", "minimax/minimax-m4", "MiniMax-M4", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 262_144,
+		reasoning: false,
+		pricing: { input: 0.8, output: 3.1, cacheRead: 0.05, cacheWrite: 0 },
+	}),
+	// Mistral 5, released 2026-12-17, at the host's discounted rates and its own
+	// 262k output cap.
+	openAICompatModel(
+		"openrouter",
+		OPENROUTER_BASE,
+		"OPENROUTER_API_KEY",
+		"mistralai/mistral-5-flash",
+		"Mistral 5 Flash",
+		{
+			contextWindow: 1_048_576,
+			maxOutputTokens: 262_144,
+			reasoning: false,
+			pricing: { input: 0.084, output: 0.24, cacheRead: 0.01, cacheWrite: 0 },
+		},
+	),
+	openAICompatModel("openrouter", OPENROUTER_BASE, "OPENROUTER_API_KEY", "mistralai/mistral-5-nano", "Mistral 5 Nano", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 262_144,
+		reasoning: false,
+		pricing: { input: 0.042, output: 0.12, cacheRead: 0.005, cacheWrite: 0 },
+	}),
 	// The host's rate, not the vendor's: 0.73/10 against the Kimi row's 3/15, and
 	// no write rate in the listing at all.
 	openAICompatModel("openrouter", OPENROUTER_BASE, "OPENROUTER_API_KEY", "moonshotai/kimi-k3", "Kimi K3", {
@@ -1767,6 +1982,14 @@ const BUILT_IN_MODELS: Model[] = [
 		reasoning: false,
 		pricing: { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 },
 	}),
+	// GPT-6.3 Astra, released 2026-12-11: the host's base band 8/40/0.4/10, with
+	// the same 272k long-context step as the first-party row.
+	openAICompatModel("openrouter", OPENROUTER_BASE, "OPENROUTER_API_KEY", "openai/gpt-6.3-astra", "GPT-6.3 Astra", {
+		contextWindow: 1_050_000,
+		maxOutputTokens: 128_000,
+		reasoning: false,
+		pricing: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
+	}),
 	// The base band; above a 200k-token prompt the host charges 4/12/1. These
 	// numbers are the Go plan's, not the Zen plan's — same model, two plans, two
 	// rates — while the output cap is the host's own, 450k against the plans' 500k.
@@ -1775,6 +1998,14 @@ const BUILT_IN_MODELS: Model[] = [
 		maxOutputTokens: 450_000,
 		reasoning: false,
 		pricing: { input: 2, output: 6, cacheRead: 0.5, cacheWrite: 0 },
+	}),
+	// GLM-5.4 at the host's 1M window and 0.26 cached read beside the same
+	// 1.40/4.40/0 output as the first-party row.
+	openAICompatModel("openrouter", OPENROUTER_BASE, "OPENROUTER_API_KEY", "z-ai/glm-5.4", "GLM-5.4", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 131_072,
+		reasoning: false,
+		pricing: { input: 1.4, output: 4.4, cacheRead: 0.26, cacheWrite: 0 },
 	}),
 ];
 

@@ -154,6 +154,8 @@ describe("cacheCapability", () => {
 		expect(anthropicMinPrefixTokens("gpt-6-sol")).toBe(anthropicMinPrefixTokens("claude-something-new"));
 		expect(anthropicMinPrefixTokens("gpt-6-astra")).toBe(anthropicMinPrefixTokens("claude-something-new"));
 		expect(anthropicMinPrefixTokens("claude-sonnet-5-5")).toBe(512);
+		expect(anthropicMinPrefixTokens("claude-opus-5-6")).toBe(512);
+		expect(anthropicMinPrefixTokens("claude-sonnet-5-6")).toBe(512);
 		// The 5.2 pair shares the 5.1 pair's floor, and the specific rows keep
 		// the ordering honest even though the broad family patterns agree today.
 		expect(anthropicMinPrefixTokens("claude-fable-5-2")).toBe(512);

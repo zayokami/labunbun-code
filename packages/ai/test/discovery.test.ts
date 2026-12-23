@@ -85,6 +85,8 @@ const KEY_VARS = [
 /** Every Anthropic id in the built-in table, in table order. A complete listing
  * that omits one drops it from the picker, so these are the ids at stake. */
 const ANTHROPIC_TABLE = [
+	"claude-opus-5-6",
+	"claude-sonnet-5-6",
 	"claude-opus-5-5",
 	"claude-fable-5-2",
 	"claude-mythos-5-2",

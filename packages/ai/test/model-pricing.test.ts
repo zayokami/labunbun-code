@@ -93,6 +93,8 @@ function withoutBaseUrlOverrides<T>(body: () => T): T {
 /** The catalog as shipped. Named rather than read off `listModels()`, which also
  * carries whatever custom providers other test files registered. */
 const BUILT_IN_REFS = [
+	"anthropic/claude-opus-5-6",
+	"anthropic/claude-sonnet-5-6",
 	"anthropic/claude-opus-5-5",
 	"anthropic/claude-fable-5-2",
 	"anthropic/claude-mythos-5-2",
@@ -117,6 +119,7 @@ const BUILT_IN_REFS = [
 	"kimi/kimi-k2.7-code",
 	"kimi/kimi-k2.7-code-highspeed",
 	"kimi/kimi-k2.6",
+	"glm/glm-5.4",
 	"glm/glm-5.3",
 	"glm/glm-5.3-flash",
 	"glm/glm-5.3-flashx",
@@ -125,6 +128,7 @@ const BUILT_IN_REFS = [
 	"glm/glm-4.6",
 	"openai/gpt-6.1-sol",
 	"openai/gpt-6.1-terra",
+	"openai/gpt-6.3-astra",
 	"openai/gpt-6-astra",
 	"openai/gpt-6-sol",
 	"openai/gpt-6-luna",
@@ -142,6 +146,7 @@ const BUILT_IN_REFS = [
 	"google/gemini-4-carbon",
 	"google/gemini-4-argon",
 	"google/gemini-4-hydrogen",
+	"google/gemini-helium",
 	"google/gemini-3.8-flash",
 	"google/gemini-3.1-pro-preview",
 	"gemini/gemini-3.1-pro-preview",
@@ -156,11 +161,15 @@ const BUILT_IN_REFS = [
 	"gemini/gemini-3.5-flash-lite",
 	"gemini/gemma-4-31b-it",
 	"gemini/gemma-4-26b-a4b-it",
+	"minimax/minimax-m4",
+	"minimax/minimax-m4-highspeed",
 	"minimax/minimax-m3",
 	"minimax/minimax-m2.7",
 	"minimax/minimax-m2.7-highspeed",
 	"minimax/minimax-m2.5",
 	"minimax/minimax-m2.5-highspeed",
+	"mistral/mistral-5-flash",
+	"mistral/mistral-5-nano",
 	"mistral/mistral-large-4",
 	"mistral/mistral-large-2512",
 	"mistral/mistral-medium-3-5",
@@ -186,12 +195,15 @@ const BUILT_IN_REFS = [
 	"kimi-code/k3-256k",
 	"kimi-code/k3.1-pro",
 	"kimi-code/k3.1-pro-highspeed",
+	"kimi-code/k3.2-flash",
 	"kimi-code-cn/kimi-for-coding",
 	"kimi-code-cn/kimi-for-coding-highspeed",
 	"kimi-code-cn/k3",
 	"kimi-code-cn/k3-256k",
 	"kimi-code-cn/k3.1-pro",
 	"kimi-code-cn/k3.1-pro-highspeed",
+	"kimi-code-cn/k3.2-flash",
+	"meta/muse-ember-1.1",
 	"meta/muse-spark-1.1",
 	"meta/muse-spark-1.2",
 	"meta/muse-spark-1.2-contributor",
@@ -251,11 +263,13 @@ const BUILT_IN_REFS = [
 	"opencode-zen/claude-opus-4-8",
 	"opencode-zen/claude-opus-5",
 	"opencode-zen/claude-opus-5-5",
+	"opencode-zen/claude-opus-5-6",
 	"opencode-zen/claude-sonnet-4",
 	"opencode-zen/claude-sonnet-4-5",
 	"opencode-zen/claude-sonnet-4-6",
 	"opencode-zen/claude-sonnet-5",
 	"opencode-zen/claude-sonnet-5-5",
+	"opencode-zen/claude-sonnet-5-6",
 	"opencode-zen/deepseek-v4-flash",
 	"opencode-zen/deepseek-v4-flash-vision-exp",
 	"opencode-zen/deepseek-v4-pro",
@@ -269,10 +283,12 @@ const BUILT_IN_REFS = [
 	"opencode-zen/gemini-3.6-flash",
 	"opencode-zen/gemini-3.7-flash",
 	"opencode-zen/gemini-3.8-flash",
+	"opencode-zen/gemini-helium",
 	"opencode-zen/glm-5",
 	"opencode-zen/glm-5.1",
 	"opencode-zen/glm-5.2",
 	"opencode-zen/glm-5.3",
+	"opencode-zen/glm-5.3-fast",
 	"opencode-zen/glm-5.3-flash",
 	"opencode-zen/gpt-5",
 	"opencode-zen/gpt-5-codex",
@@ -298,6 +314,7 @@ const BUILT_IN_REFS = [
 	"opencode-zen/gpt-6-luna",
 	"opencode-zen/gpt-6-sol",
 	"opencode-zen/gpt-6.1-sol",
+	"opencode-zen/gpt-6.3-astra",
 	"opencode-zen/grok-4.5",
 	"opencode-zen/grok-4.6",
 	"opencode-zen/grok-4.7",
@@ -306,6 +323,7 @@ const BUILT_IN_REFS = [
 	"opencode-zen/kimi-k2.6",
 	"opencode-zen/kimi-k2.7-code",
 	"opencode-zen/kimi-k3",
+	"opencode-zen/kimi-k3.1-pro-fast",
 	"opencode-zen/ling-3.0-flash-fin-free",
 	"opencode-zen/ling-3.1-flash-free",
 	"opencode-zen/longcat-2.5-preview-free",
@@ -314,6 +332,7 @@ const BUILT_IN_REFS = [
 	"opencode-zen/minimax-m2.7",
 	"opencode-zen/minimax-m3",
 	"opencode-zen/mistral-large-4",
+	"opencode-zen/muse-ember-1.1",
 	"opencode-zen/muse-spark-1.2",
 	"opencode-zen/muse-spark-1.2-contributor-free",
 	"opencode-zen/muse-spark-1.3",
@@ -331,7 +350,9 @@ const BUILT_IN_REFS = [
 	"opencode-go/deepseek-v4.1-flash",
 	"opencode-go/glm-5.2",
 	"opencode-go/glm-5.3",
+	"opencode-go/glm-5.3-fast",
 	"opencode-go/glm-5.3-flash",
+	"opencode-go/glm-5.4",
 	"opencode-go/gpt-5.6-luna",
 	"opencode-go/gpt-6-luna",
 	"opencode-go/grok-4.5",
@@ -344,6 +365,8 @@ const BUILT_IN_REFS = [
 	"opencode-go/kimi-k2.7-code",
 	"opencode-go/kimi-k3",
 	"opencode-go/kimi-k3.1-pro",
+	"opencode-go/kimi-k3.1-pro-fast",
+	"opencode-go/kimi-k3.2-flash",
 	"opencode-go/longcat-2.0",
 	"opencode-go/longcat-2.5-preview-free",
 	"opencode-go/mimo-v2.5",
@@ -352,6 +375,8 @@ const BUILT_IN_REFS = [
 	"opencode-go/mimo-v2.6-pro",
 	"opencode-go/minimax-m2.7",
 	"opencode-go/minimax-m3",
+	"opencode-go/minimax-m4",
+	"opencode-go/muse-ember-1.1",
 	"opencode-go/muse-spark-1.2-contributor",
 	"opencode-go/muse-spark-1.3-contributor",
 	"opencode-go/qwen3.6-plus",
@@ -372,11 +397,13 @@ const BUILT_IN_REFS = [
 	"opencode-zen-oai/claude-opus-4-8",
 	"opencode-zen-oai/claude-opus-5",
 	"opencode-zen-oai/claude-opus-5-5",
+	"opencode-zen-oai/claude-opus-5-6",
 	"opencode-zen-oai/claude-sonnet-4",
 	"opencode-zen-oai/claude-sonnet-4-5",
 	"opencode-zen-oai/claude-sonnet-4-6",
 	"opencode-zen-oai/claude-sonnet-5",
 	"opencode-zen-oai/claude-sonnet-5-5",
+	"opencode-zen-oai/claude-sonnet-5-6",
 	"opencode-zen-oai/deepseek-v4-flash",
 	"opencode-zen-oai/deepseek-v4-flash-vision-exp",
 	"opencode-zen-oai/deepseek-v4-pro",
@@ -390,10 +417,12 @@ const BUILT_IN_REFS = [
 	"opencode-zen-oai/gemini-3.6-flash",
 	"opencode-zen-oai/gemini-3.7-flash",
 	"opencode-zen-oai/gemini-3.8-flash",
+	"opencode-zen-oai/gemini-helium",
 	"opencode-zen-oai/glm-5",
 	"opencode-zen-oai/glm-5.1",
 	"opencode-zen-oai/glm-5.2",
 	"opencode-zen-oai/glm-5.3",
+	"opencode-zen-oai/glm-5.3-fast",
 	"opencode-zen-oai/glm-5.3-flash",
 	"opencode-zen-oai/gpt-5",
 	"opencode-zen-oai/gpt-5-codex",
@@ -419,6 +448,7 @@ const BUILT_IN_REFS = [
 	"opencode-zen-oai/gpt-6-luna",
 	"opencode-zen-oai/gpt-6-sol",
 	"opencode-zen-oai/gpt-6.1-sol",
+	"opencode-zen-oai/gpt-6.3-astra",
 	"opencode-zen-oai/grok-4.5",
 	"opencode-zen-oai/grok-4.6",
 	"opencode-zen-oai/grok-4.7",
@@ -427,6 +457,7 @@ const BUILT_IN_REFS = [
 	"opencode-zen-oai/kimi-k2.6",
 	"opencode-zen-oai/kimi-k2.7-code",
 	"opencode-zen-oai/kimi-k3",
+	"opencode-zen-oai/kimi-k3.1-pro-fast",
 	"opencode-zen-oai/ling-3.0-flash-fin-free",
 	"opencode-zen-oai/ling-3.1-flash-free",
 	"opencode-zen-oai/longcat-2.5-preview-free",
@@ -435,6 +466,7 @@ const BUILT_IN_REFS = [
 	"opencode-zen-oai/minimax-m2.7",
 	"opencode-zen-oai/minimax-m3",
 	"opencode-zen-oai/mistral-large-4",
+	"opencode-zen-oai/muse-ember-1.1",
 	"opencode-zen-oai/muse-spark-1.2",
 	"opencode-zen-oai/muse-spark-1.2-contributor-free",
 	"opencode-zen-oai/muse-spark-1.3",
@@ -452,7 +484,9 @@ const BUILT_IN_REFS = [
 	"opencode-go-oai/deepseek-v4.1-flash",
 	"opencode-go-oai/glm-5.2",
 	"opencode-go-oai/glm-5.3",
+	"opencode-go-oai/glm-5.3-fast",
 	"opencode-go-oai/glm-5.3-flash",
+	"opencode-go-oai/glm-5.4",
 	"opencode-go-oai/gpt-5.6-luna",
 	"opencode-go-oai/gpt-6-luna",
 	"opencode-go-oai/grok-4.5",
@@ -465,6 +499,8 @@ const BUILT_IN_REFS = [
 	"opencode-go-oai/kimi-k2.7-code",
 	"opencode-go-oai/kimi-k3",
 	"opencode-go-oai/kimi-k3.1-pro",
+	"opencode-go-oai/kimi-k3.1-pro-fast",
+	"opencode-go-oai/kimi-k3.2-flash",
 	"opencode-go-oai/longcat-2.0",
 	"opencode-go-oai/longcat-2.5-preview-free",
 	"opencode-go-oai/mimo-v2.5",
@@ -473,6 +509,8 @@ const BUILT_IN_REFS = [
 	"opencode-go-oai/mimo-v2.6-pro",
 	"opencode-go-oai/minimax-m2.7",
 	"opencode-go-oai/minimax-m3",
+	"opencode-go-oai/minimax-m4",
+	"opencode-go-oai/muse-ember-1.1",
 	"opencode-go-oai/muse-spark-1.2-contributor",
 	"opencode-go-oai/muse-spark-1.3-contributor",
 	"opencode-go-oai/qwen3.6-plus",
@@ -481,17 +519,26 @@ const BUILT_IN_REFS = [
 	"opencode-go-oai/qwen3.8-flash",
 	"opencode-go-oai/qwen3.8-max",
 	"opencode-go-oai/space-bunny",
-	// OpenRouter's nine, in the table's own order: the sweep described beside the
-	// rows in `model.ts`.
+	// OpenRouter's eighteen, in the table's own order: the sweep described beside
+	// the rows in `model.ts`.
 	"openrouter/anthropic/claude-fable-5.1",
 	"openrouter/anthropic/claude-fable-5.2",
+	"openrouter/anthropic/claude-opus-5.6",
+	"openrouter/anthropic/claude-sonnet-5.6",
 	"openrouter/deepseek/deepseek-v4.1-flash",
 	"openrouter/google/gemini-3.8-flash",
+	"openrouter/google/gemini-helium",
+	"openrouter/meta/muse-ember-1.1",
+	"openrouter/minimax/minimax-m4",
+	"openrouter/mistralai/mistral-5-flash",
+	"openrouter/mistralai/mistral-5-nano",
 	"openrouter/moonshotai/kimi-k3",
 	"openrouter/moonshotai/kimi-k3.1-pro",
 	"openrouter/openai/gpt-6.1-sol",
 	"openrouter/openai/gpt-6.1-terra",
+	"openrouter/openai/gpt-6.3-astra",
 	"openrouter/x-ai/grok-4.7",
+	"openrouter/z-ai/glm-5.4",
 ];
 
 /**
@@ -675,6 +722,8 @@ describe("the built-in catalog", () => {
 			resolveModel(ref)?.thinkingMode,
 		]);
 		expect(regimes).toEqual([
+			["anthropic/claude-opus-5-6", "adaptive"],
+			["anthropic/claude-sonnet-5-6", "adaptive"],
 			["anthropic/claude-opus-5-5", "adaptive"],
 			["anthropic/claude-fable-5-2", "adaptive"],
 			["anthropic/claude-mythos-5-2", "adaptive"],
@@ -705,7 +754,12 @@ describe("the built-in catalog", () => {
 			const efforts = resolveModel(ref)?.reasoningEfforts;
 			return efforts?.includes("xhigh") || efforts?.includes("max");
 		});
-		expect(declared).toEqual(["anthropic/claude-fable-5-2", "anthropic/claude-mythos-5-2"]);
+		expect(declared).toEqual([
+			"anthropic/claude-opus-5-6",
+			"anthropic/claude-sonnet-5-6",
+			"anthropic/claude-fable-5-2",
+			"anthropic/claude-mythos-5-2",
+		]);
 		expect(resolveModel("anthropic/claude-fable-5-2")?.reasoningEfforts).toEqual([
 			"low",
 			"medium",
@@ -731,6 +785,8 @@ describe("the built-in catalog", () => {
 		// does not run the check — so the boundary falls inside the family.
 		const flagged = BUILT_IN_REFS.filter((ref) => resolveModel(ref)?.thinkingBlockBinding);
 		expect(flagged).toEqual([
+			"anthropic/claude-opus-5-6",
+			"anthropic/claude-sonnet-5-6",
 			"anthropic/claude-opus-5-5",
 			"anthropic/claude-fable-5-2",
 			"anthropic/claude-mythos-5-2",
@@ -799,6 +855,8 @@ describe("the built-in catalog", () => {
 		// The multiplier is the rule; if a rate changes the read rate has to move
 		// with it, and a hand-typed table is exactly where that goes wrong.
 		const offTheRule = new Map([
+			["anthropic/claude-opus-5-6", 0.05],
+			["anthropic/claude-sonnet-5-6", 0.05],
 			["anthropic/claude-opus-5-5", 0.05],
 			["anthropic/claude-fable-5-2", 0.025],
 			["anthropic/claude-mythos-5-2", 0.025],
@@ -869,6 +927,7 @@ describe("the built-in catalog", () => {
 			["kimi/kimi-k2.7-code", 0.95, 4, 0.19, 0],
 			["kimi/kimi-k2.7-code-highspeed", 1.9, 8, 0.38, 0],
 			["kimi/kimi-k2.6", 0.95, 4, 0.16, 0],
+			["glm/glm-5.4", 1.4, 4.4, 0.26, 0],
 			["glm/glm-5.3", 1.4, 4.4, 0.26, 0],
 			["glm/glm-5.3-flash", 0.15, 0.5, 0.03, 0],
 			// FlashX's cached rate is its own published figure, not a fifth of input
@@ -883,6 +942,7 @@ describe("the built-in catalog", () => {
 			// row's figures are its ≤200k tier.
 			["openai/gpt-6.1-sol", 2, 10, 0.1, 2.5],
 			["openai/gpt-6.1-terra", 1, 5, 0.05, 1.25],
+			["openai/gpt-6.3-astra", 8, 40, 0.4, 10],
 			["openai/gpt-6-astra", 10, 50, 1, 12.5],
 			// Sol is half of 5.6 Sol on all three channels. Luna is not: its output
 			// comes down harder than its input ($1.20 → $0.50 against $0.20 → $0.10),
@@ -904,12 +964,12 @@ describe("the built-in catalog", () => {
 			["chatgpt/gpt-5.6-terra", 0, 0, 0, 0],
 			["chatgpt/gpt-5.6-luna", 0, 0, 0, 0],
 			["chatgpt/gpt-5.5", 0, 0, 0, 0],
-			// Carbon and Argon share a rate card; every priced channel doubles on
-			// 2026-12-01. Hydrogen's card is flat and cheaper, with the vendor's
-			// published 0.075 cached read.
-			["google/gemini-4-carbon", 2, 10, 0.1, 0],
-			["google/gemini-4-argon", 2, 10, 0.1, 0],
+			// Carbon and Argon's promotional card doubled on 2026-12-01 to 4/20/0.2.
+			// Hydrogen and Helium carry flat 1.50/7.50/0.075 cards.
+			["google/gemini-4-carbon", 4, 20, 0.2, 0],
+			["google/gemini-4-argon", 4, 20, 0.2, 0],
 			["google/gemini-4-hydrogen", 1.5, 7.5, 0.075, 0],
+			["google/gemini-helium", 1.5, 7.5, 0.075, 0],
 			["google/gemini-3.8-flash", 0.75, 3.75, 0.075, 0],
 			["google/gemini-3.1-pro-preview", 2, 12, 0.2, 0],
 			// The Gemini subscription's twelve, at the same structural zero the
@@ -931,6 +991,8 @@ describe("the built-in catalog", () => {
 			// write: M3's row is a real zero because its table lists no write rate,
 			// while every M2.x row states $0.375. M3's own figures are the standard
 			// tier at 512k input or under, promoted to half the struck-through list.
+			["minimax/minimax-m4", 0.8, 3.1, 0.05, 0],
+			["minimax/minimax-m4-highspeed", 1.6, 6.2, 0.1, 0],
 			["minimax/minimax-m3", 0.3, 1.2, 0.06, 0],
 			["minimax/minimax-m2.7", 0.3, 1.2, 0.06, 0.375],
 			// The highspeed twins are not a like-for-like swap: input and output
@@ -945,6 +1007,8 @@ describe("the built-in catalog", () => {
 			// running at half its struck-through list ($1.36/$2.09) while that
 			// runs. Large 4 is also the one card that prints its cached rate —
 			// $0.07 against a tenth of $0.68 being $0.068 — and the card wins.
+			["mistral/mistral-5-flash", 0.21, 0.6, 0.025, 0],
+			["mistral/mistral-5-nano", 0.105, 0.3, 0.0125, 0],
 			["mistral/mistral-large-4", 0.68, 2.09, 0.07, 0],
 			["mistral/mistral-large-2512", 0.5, 1.5, 0.05, 0],
 			["mistral/mistral-medium-3-5", 1.5, 7.5, 0.15, 0],
@@ -973,6 +1037,7 @@ describe("the built-in catalog", () => {
 			["kimi-code/k3-256k", 0, 0, 0, 0],
 			["kimi-code/k3.1-pro", 0, 0, 0, 0],
 			["kimi-code/k3.1-pro-highspeed", 0, 0, 0, 0],
+			["kimi-code/k3.2-flash", 0, 0, 0, 0],
 			["kimi-code-cn/kimi-for-coding", 0, 0, 0, 0],
 			["kimi-code-cn/kimi-for-coding-highspeed", 0, 0, 0, 0],
 			["kimi-code-cn/k3", 0, 0, 0, 0],
@@ -981,6 +1046,8 @@ describe("the built-in catalog", () => {
 			["kimi-code-cn/k3.1-pro-highspeed", 0, 0, 0, 0],
 			// Meta publishes no cache-write rate; the contributor tiers are the
 			// discounted rows and exist only for 1.2 and 1.3.
+			["kimi-code-cn/k3.2-flash", 0, 0, 0, 0],
+			["meta/muse-ember-1.1", 0.07, 0.35, 0.002, 0],
 			["meta/muse-spark-1.1", 1.25, 4.25, 0.15, 0],
 			["meta/muse-spark-1.2", 1.25, 4.25, 0.15, 0],
 			["meta/muse-spark-1.2-contributor", 0.1, 0.2, 0.002, 0],
@@ -1031,11 +1098,13 @@ describe("the built-in catalog", () => {
 			["opencode-zen/claude-opus-4-8", 5, 25, 0.5, 6.25],
 			["opencode-zen/claude-opus-5", 5, 25, 0.5, 6.25],
 			["opencode-zen/claude-opus-5-5", 4, 20, 0.2, 5],
+			["opencode-zen/claude-opus-5-6", 4, 20, 0.2, 5],
 			["opencode-zen/claude-sonnet-4", 3, 15, 0.3, 3.75],
 			["opencode-zen/claude-sonnet-4-5", 3, 15, 0.3, 3.75],
 			["opencode-zen/claude-sonnet-4-6", 3, 15, 0.3, 3.75],
 			["opencode-zen/claude-sonnet-5", 2, 10, 0.2, 2.5],
 			["opencode-zen/claude-sonnet-5-5", 2, 10, 0.2, 2.5],
+			["opencode-zen/claude-sonnet-5-6", 2, 10, 0.1, 2.5],
 			["opencode-zen/deepseek-v4-flash", 0.14, 0.28, 0.028, 0],
 			["opencode-zen/deepseek-v4-flash-vision-exp", 0.14, 0.28, 0.028, 0],
 			["opencode-zen/deepseek-v4-pro", 1.74, 3.84, 0.145, 0],
@@ -1049,10 +1118,12 @@ describe("the built-in catalog", () => {
 			["opencode-zen/gemini-3.6-flash", 1.5, 7.5, 0.15, 0],
 			["opencode-zen/gemini-3.7-flash", 1.5, 7.5, 0.15, 0],
 			["opencode-zen/gemini-3.8-flash", 1.5, 7.5, 0.15, 0],
+			["opencode-zen/gemini-helium", 1.5, 7.5, 0.075, 0],
 			["opencode-zen/glm-5", 1, 3.2, 0.2, 0],
 			["opencode-zen/glm-5.1", 1.4, 4.4, 0.26, 0],
 			["opencode-zen/glm-5.2", 1.4, 4.4, 0.26, 0],
 			["opencode-zen/glm-5.3", 1.4, 4.4, 0.26, 0],
+			["opencode-zen/glm-5.3-fast", 2.8, 8.8, 0.52, 0],
 			["opencode-zen/glm-5.3-flash", 0.15, 0.5, 0.03, 0],
 			["opencode-zen/gpt-5", 1.07, 8.5, 0.107, 0],
 			["opencode-zen/gpt-5-codex", 1.07, 8.5, 0.107, 0],
@@ -1078,6 +1149,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen/gpt-6-luna", 0.1, 0.5, 0.01, 0.125],
 			["opencode-zen/gpt-6-sol", 2, 10, 0.2, 2.5],
 			["opencode-zen/gpt-6.1-sol", 2, 10, 0.1, 2.5],
+			["opencode-zen/gpt-6.3-astra", 8, 40, 0.4, 10],
 			["opencode-zen/grok-4.5", 2, 6, 0.3, 0],
 			["opencode-zen/grok-4.6", 2, 6, 0.5, 0],
 			["opencode-zen/grok-4.7", 1.4, 4.2, 0.35, 0],
@@ -1086,6 +1158,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen/kimi-k2.6", 0.95, 4, 0.16, 0],
 			["opencode-zen/kimi-k2.7-code", 0.95, 4, 0.19, 0],
 			["opencode-zen/kimi-k3", 3, 15, 0.3, 0],
+			["opencode-zen/kimi-k3.1-pro-fast", 4, 20, 0.4, 4],
 			["opencode-zen/ling-3.0-flash-fin-free", 0, 0, 0, 0],
 			["opencode-zen/ling-3.1-flash-free", 0, 0, 0, 0],
 			["opencode-zen/longcat-2.5-preview-free", 0, 0, 0, 0],
@@ -1094,6 +1167,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen/minimax-m2.7", 0.3, 1.2, 0.06, 0],
 			["opencode-zen/minimax-m3", 0.3, 1.2, 0.06, 0],
 			["opencode-zen/mistral-large-4", 0.68, 2.09, 0.07, 0],
+			["opencode-zen/muse-ember-1.1", 0.07, 0.35, 0.002, 0],
 			["opencode-zen/muse-spark-1.2", 1.25, 4.25, 0.15, 0],
 			["opencode-zen/muse-spark-1.2-contributor-free", 0, 0, 0, 0],
 			["opencode-zen/muse-spark-1.3", 1.25, 4.25, 0.15, 0],
@@ -1111,7 +1185,9 @@ describe("the built-in catalog", () => {
 			["opencode-go/deepseek-v4.1-flash", 0.15, 0.6, 0.003, 0],
 			["opencode-go/glm-5.2", 1.4, 4.4, 0.26, 0],
 			["opencode-go/glm-5.3", 1.4, 4.4, 0.26, 0],
+			["opencode-go/glm-5.3-fast", 2.8, 8.8, 0.52, 0],
 			["opencode-go/glm-5.3-flash", 0.15, 0.5, 0.03, 0],
+			["opencode-go/glm-5.4", 1.4, 4.4, 0.26, 0],
 			["opencode-go/gpt-5.6-luna", 0.2, 1.2, 0.02, 0.25],
 			["opencode-go/gpt-6-luna", 0.1, 0.5, 0.01, 0.125],
 			["opencode-go/grok-4.5", 2, 6, 0.3, 0],
@@ -1124,6 +1200,8 @@ describe("the built-in catalog", () => {
 			["opencode-go/kimi-k2.7-code", 0.95, 4, 0.19, 0],
 			["opencode-go/kimi-k3", 3, 15, 0.3, 0],
 			["opencode-go/kimi-k3.1-pro", 2, 10, 0.2, 2],
+			["opencode-go/kimi-k3.1-pro-fast", 4, 20, 0.4, 4],
+			["opencode-go/kimi-k3.2-flash", 0.3, 1.2, 0.006, 0.3],
 			["opencode-go/longcat-2.0", 0.3, 1.2, 0.006, 0],
 			["opencode-go/longcat-2.5-preview-free", 0, 0, 0, 0],
 			["opencode-go/mimo-v2.5", 0.14, 0.28, 0.0028, 0],
@@ -1132,6 +1210,8 @@ describe("the built-in catalog", () => {
 			["opencode-go/mimo-v2.6-pro", 0.435, 0.87, 0.003625, 0],
 			["opencode-go/minimax-m2.7", 0.3, 1.2, 0.06, 0.375],
 			["opencode-go/minimax-m3", 0.3, 1.2, 0.06, 0],
+			["opencode-go/minimax-m4", 0.8, 3.1, 0.05, 0],
+			["opencode-go/muse-ember-1.1", 0.07, 0.35, 0.002, 0],
 			["opencode-go/muse-spark-1.2-contributor", 0.1, 0.2, 0.002, 0],
 			["opencode-go/muse-spark-1.3-contributor", 0.1, 0.2, 0.002, 0],
 			["opencode-go/qwen3.6-plus", 0.5, 3, 0.05, 0.625],
@@ -1152,11 +1232,13 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/claude-opus-4-8", 5, 25, 0.5, 6.25],
 			["opencode-zen-oai/claude-opus-5", 5, 25, 0.5, 6.25],
 			["opencode-zen-oai/claude-opus-5-5", 4, 20, 0.2, 5],
+			["opencode-zen-oai/claude-opus-5-6", 4, 20, 0.2, 5],
 			["opencode-zen-oai/claude-sonnet-4", 3, 15, 0.3, 3.75],
 			["opencode-zen-oai/claude-sonnet-4-5", 3, 15, 0.3, 3.75],
 			["opencode-zen-oai/claude-sonnet-4-6", 3, 15, 0.3, 3.75],
 			["opencode-zen-oai/claude-sonnet-5", 2, 10, 0.2, 2.5],
 			["opencode-zen-oai/claude-sonnet-5-5", 2, 10, 0.2, 2.5],
+			["opencode-zen-oai/claude-sonnet-5-6", 2, 10, 0.1, 2.5],
 			["opencode-zen-oai/deepseek-v4-flash", 0.14, 0.28, 0.028, 0],
 			["opencode-zen-oai/deepseek-v4-flash-vision-exp", 0.14, 0.28, 0.028, 0],
 			["opencode-zen-oai/deepseek-v4-pro", 1.74, 3.84, 0.145, 0],
@@ -1170,10 +1252,12 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/gemini-3.6-flash", 1.5, 7.5, 0.15, 0],
 			["opencode-zen-oai/gemini-3.7-flash", 1.5, 7.5, 0.15, 0],
 			["opencode-zen-oai/gemini-3.8-flash", 1.5, 7.5, 0.15, 0],
+			["opencode-zen-oai/gemini-helium", 1.5, 7.5, 0.075, 0],
 			["opencode-zen-oai/glm-5", 1, 3.2, 0.2, 0],
 			["opencode-zen-oai/glm-5.1", 1.4, 4.4, 0.26, 0],
 			["opencode-zen-oai/glm-5.2", 1.4, 4.4, 0.26, 0],
 			["opencode-zen-oai/glm-5.3", 1.4, 4.4, 0.26, 0],
+			["opencode-zen-oai/glm-5.3-fast", 2.8, 8.8, 0.52, 0],
 			["opencode-zen-oai/glm-5.3-flash", 0.15, 0.5, 0.03, 0],
 			["opencode-zen-oai/gpt-5", 1.07, 8.5, 0.107, 0],
 			["opencode-zen-oai/gpt-5-codex", 1.07, 8.5, 0.107, 0],
@@ -1199,6 +1283,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/gpt-6-luna", 0.1, 0.5, 0.01, 0.125],
 			["opencode-zen-oai/gpt-6-sol", 2, 10, 0.2, 2.5],
 			["opencode-zen-oai/gpt-6.1-sol", 2, 10, 0.1, 2.5],
+			["opencode-zen-oai/gpt-6.3-astra", 8, 40, 0.4, 10],
 			["opencode-zen-oai/grok-4.5", 2, 6, 0.3, 0],
 			["opencode-zen-oai/grok-4.6", 2, 6, 0.5, 0],
 			["opencode-zen-oai/grok-4.7", 1.4, 4.2, 0.35, 0],
@@ -1207,6 +1292,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/kimi-k2.6", 0.95, 4, 0.16, 0],
 			["opencode-zen-oai/kimi-k2.7-code", 0.95, 4, 0.19, 0],
 			["opencode-zen-oai/kimi-k3", 3, 15, 0.3, 0],
+			["opencode-zen-oai/kimi-k3.1-pro-fast", 4, 20, 0.4, 4],
 			["opencode-zen-oai/ling-3.0-flash-fin-free", 0, 0, 0, 0],
 			["opencode-zen-oai/ling-3.1-flash-free", 0, 0, 0, 0],
 			["opencode-zen-oai/longcat-2.5-preview-free", 0, 0, 0, 0],
@@ -1215,6 +1301,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/minimax-m2.7", 0.3, 1.2, 0.06, 0],
 			["opencode-zen-oai/minimax-m3", 0.3, 1.2, 0.06, 0],
 			["opencode-zen-oai/mistral-large-4", 0.68, 2.09, 0.07, 0],
+			["opencode-zen-oai/muse-ember-1.1", 0.07, 0.35, 0.002, 0],
 			["opencode-zen-oai/muse-spark-1.2", 1.25, 4.25, 0.15, 0],
 			["opencode-zen-oai/muse-spark-1.2-contributor-free", 0, 0, 0, 0],
 			["opencode-zen-oai/muse-spark-1.3", 1.25, 4.25, 0.15, 0],
@@ -1232,7 +1319,9 @@ describe("the built-in catalog", () => {
 			["opencode-go-oai/deepseek-v4.1-flash", 0.15, 0.6, 0.003, 0],
 			["opencode-go-oai/glm-5.2", 1.4, 4.4, 0.26, 0],
 			["opencode-go-oai/glm-5.3", 1.4, 4.4, 0.26, 0],
+			["opencode-go-oai/glm-5.3-fast", 2.8, 8.8, 0.52, 0],
 			["opencode-go-oai/glm-5.3-flash", 0.15, 0.5, 0.03, 0],
+			["opencode-go-oai/glm-5.4", 1.4, 4.4, 0.26, 0],
 			["opencode-go-oai/gpt-5.6-luna", 0.2, 1.2, 0.02, 0.25],
 			["opencode-go-oai/gpt-6-luna", 0.1, 0.5, 0.01, 0.125],
 			["opencode-go-oai/grok-4.5", 2, 6, 0.3, 0],
@@ -1245,6 +1334,8 @@ describe("the built-in catalog", () => {
 			["opencode-go-oai/kimi-k2.7-code", 0.95, 4, 0.19, 0],
 			["opencode-go-oai/kimi-k3", 3, 15, 0.3, 0],
 			["opencode-go-oai/kimi-k3.1-pro", 2, 10, 0.2, 2],
+			["opencode-go-oai/kimi-k3.1-pro-fast", 4, 20, 0.4, 4],
+			["opencode-go-oai/kimi-k3.2-flash", 0.3, 1.2, 0.006, 0.3],
 			["opencode-go-oai/longcat-2.0", 0.3, 1.2, 0.006, 0],
 			["opencode-go-oai/longcat-2.5-preview-free", 0, 0, 0, 0],
 			["opencode-go-oai/mimo-v2.5", 0.14, 0.28, 0.0028, 0],
@@ -1253,6 +1344,8 @@ describe("the built-in catalog", () => {
 			["opencode-go-oai/mimo-v2.6-pro", 0.435, 0.87, 0.003625, 0],
 			["opencode-go-oai/minimax-m2.7", 0.3, 1.2, 0.06, 0.375],
 			["opencode-go-oai/minimax-m3", 0.3, 1.2, 0.06, 0],
+			["opencode-go-oai/minimax-m4", 0.8, 3.1, 0.05, 0],
+			["opencode-go-oai/muse-ember-1.1", 0.07, 0.35, 0.002, 0],
 			["opencode-go-oai/muse-spark-1.2-contributor", 0.1, 0.2, 0.002, 0],
 			["opencode-go-oai/muse-spark-1.3-contributor", 0.1, 0.2, 0.002, 0],
 			["opencode-go-oai/qwen3.6-plus", 0.5, 3, 0.05, 0.625],
@@ -1263,13 +1356,22 @@ describe("the built-in catalog", () => {
 			["opencode-go-oai/space-bunny", 0.15, 0.6, 0.03, 0],
 			["openrouter/anthropic/claude-fable-5.1", 10, 50, 0.25, 12.5],
 			["openrouter/anthropic/claude-fable-5.2", 8, 40, 0.2, 10],
+			["openrouter/anthropic/claude-opus-5.6", 4, 20, 0.2, 5],
+			["openrouter/anthropic/claude-sonnet-5.6", 2, 10, 0.1, 2.5],
 			["openrouter/deepseek/deepseek-v4.1-flash", 0.3, 1.2, 0.006, 0],
 			["openrouter/google/gemini-3.8-flash", 0.75, 3.75, 0.075, 0.0417],
+			["openrouter/google/gemini-helium", 1.5, 7.5, 0.075, 0],
+			["openrouter/meta/muse-ember-1.1", 0.07, 0.35, 0.002, 0],
+			["openrouter/minimax/minimax-m4", 0.8, 3.1, 0.05, 0],
+			["openrouter/mistralai/mistral-5-flash", 0.084, 0.24, 0.01, 0],
+			["openrouter/mistralai/mistral-5-nano", 0.042, 0.12, 0.005, 0],
 			["openrouter/moonshotai/kimi-k3", 0.73, 10, 0.55, 0],
 			["openrouter/moonshotai/kimi-k3.1-pro", 2, 10, 0.2, 0],
 			["openrouter/openai/gpt-6.1-sol", 2, 10, 0.1, 2.5],
 			["openrouter/openai/gpt-6.1-terra", 1, 5, 0.05, 1.25],
+			["openrouter/openai/gpt-6.3-astra", 8, 40, 0.4, 10],
 			["openrouter/x-ai/grok-4.7", 2, 6, 0.5, 0],
+			["openrouter/z-ai/glm-5.4", 1.4, 4.4, 0.26, 0],
 		]);
 	});
 
@@ -1283,6 +1385,8 @@ describe("the built-in catalog", () => {
 				return [ref, model?.contextWindow, model?.maxOutputTokens];
 			}),
 		).toEqual([
+			["anthropic/claude-opus-5-6", 1_000_000, 128_000],
+			["anthropic/claude-sonnet-5-6", 1_000_000, 128_000],
 			["anthropic/claude-opus-5-5", 1_000_000, 128_000],
 			["anthropic/claude-fable-5-2", 1_000_000, 128_000],
 			["anthropic/claude-mythos-5-2", 1_000_000, 128_000],
@@ -1299,7 +1403,7 @@ describe("the built-in catalog", () => {
 			["anthropic/claude-sonnet-4-6", 1_000_000, 128_000],
 			["anthropic/claude-haiku-5-5", 1_000_000, 128_000],
 			["anthropic/claude-haiku-4-5", 200_000, 64_000],
-			["deepseek/deepseek-flash", 1_000_000, 384_000],
+			["deepseek/deepseek-flash", 1_048_576, 393_216],
 			["deepseek/deepseek-v4-pro", 1_000_000, 384_000],
 			// K3.1's and K3's published default, not their 1M settable maximum.
 			["kimi/kimi-k3.1-pro", 1_048_576, 131_072],
@@ -1308,6 +1412,7 @@ describe("the built-in catalog", () => {
 			["kimi/kimi-k2.7-code", 262_144, 32_768],
 			["kimi/kimi-k2.7-code-highspeed", 262_144, 32_768],
 			["kimi/kimi-k2.6", 262_144, 32_768],
+			["glm/glm-5.4", 1_000_000, 131_072],
 			["glm/glm-5.3", 1_000_000, 131_072],
 			["glm/glm-5.3-flash", 1_000_000, 131_072],
 			["glm/glm-5.3-flashx", 1_000_000, 131_072],
@@ -1316,6 +1421,7 @@ describe("the built-in catalog", () => {
 			["glm/glm-4.6", 200_000, 131_072],
 			["openai/gpt-6.1-sol", 1_050_000, 128_000],
 			["openai/gpt-6.1-terra", 1_050_000, 128_000],
+			["openai/gpt-6.3-astra", 1_050_000, 128_000],
 			["openai/gpt-6-astra", 1_050_000, 128_000],
 			["openai/gpt-6-sol", 1_050_000, 128_000],
 			["openai/gpt-6-luna", 1_050_000, 128_000],
@@ -1337,6 +1443,7 @@ describe("the built-in catalog", () => {
 			["google/gemini-4-carbon", 1_048_576, 65_536],
 			["google/gemini-4-argon", 1_048_576, 65_536],
 			["google/gemini-4-hydrogen", 1_048_576, 65_536],
+			["google/gemini-helium", 1_048_576, 65_536],
 			["google/gemini-3.8-flash", 1_048_576, 65_536],
 			["google/gemini-3.1-pro-preview", 1_048_576, 65_536],
 			// The Gemini subscription states a window per row and no output cap
@@ -1360,6 +1467,8 @@ describe("the built-in catalog", () => {
 			// published limit. Both consumers clamp it (20k for the compaction
 			// reserve, 64k for escalation), which is what makes a row that says
 			// "not an output cap" safe to carry at all.
+			["minimax/minimax-m4", 1_000_000, 1_000_000],
+			["minimax/minimax-m4-highspeed", 1_000_000, 1_000_000],
 			["minimax/minimax-m3", 1_000_000, 1_000_000],
 			["minimax/minimax-m2.7", 204_800, 204_800],
 			["minimax/minimax-m2.7-highspeed", 204_800, 204_800],
@@ -1372,6 +1481,8 @@ describe("the built-in catalog", () => {
 			// only bound in writing is the one MiniMax's note quotes — the prompt
 			// plus `max_tokens` cannot exceed the context length. So the third
 			// column is the window for all five.
+			["mistral/mistral-5-flash", 1_048_576, 256_000],
+			["mistral/mistral-5-nano", 1_048_576, 256_000],
 			["mistral/mistral-large-4", 1_048_576, 1_048_576],
 			["mistral/mistral-large-2512", 262_144, 262_144],
 			["mistral/mistral-medium-3-5", 262_144, 262_144],
@@ -1394,12 +1505,15 @@ describe("the built-in catalog", () => {
 			["kimi-code/k3-256k", 262_144, 131_072],
 			["kimi-code/k3.1-pro", 1_048_576, 131_072],
 			["kimi-code/k3.1-pro-highspeed", 1_048_576, 131_072],
+			["kimi-code/k3.2-flash", 1_048_576, 131_072],
 			["kimi-code-cn/kimi-for-coding", 1_048_576, 32_768],
 			["kimi-code-cn/kimi-for-coding-highspeed", 262_144, 32_768],
 			["kimi-code-cn/k3", 1_048_576, 131_072],
 			["kimi-code-cn/k3-256k", 262_144, 131_072],
 			["kimi-code-cn/k3.1-pro", 1_048_576, 131_072],
 			["kimi-code-cn/k3.1-pro-highspeed", 1_048_576, 131_072],
+			["kimi-code-cn/k3.2-flash", 1_048_576, 131_072],
+			["meta/muse-ember-1.1", 1_048_576, 524_288],
 			["meta/muse-spark-1.1", 1_048_576, 131_072],
 			["meta/muse-spark-1.2", 1_048_576, 131_072],
 			["meta/muse-spark-1.2-contributor", 1_048_576, 131_072],
@@ -1447,11 +1561,13 @@ describe("the built-in catalog", () => {
 			["opencode-zen/claude-opus-4-8", 1_000_000, 128_000],
 			["opencode-zen/claude-opus-5", 1_000_000, 128_000],
 			["opencode-zen/claude-opus-5-5", 1_000_000, 128_000],
+			["opencode-zen/claude-opus-5-6", 1_000_000, 128_000],
 			["opencode-zen/claude-sonnet-4", 1_000_000, 64_000],
 			["opencode-zen/claude-sonnet-4-5", 1_000_000, 64_000],
 			["opencode-zen/claude-sonnet-4-6", 1_000_000, 64_000],
 			["opencode-zen/claude-sonnet-5", 1_000_000, 128_000],
 			["opencode-zen/claude-sonnet-5-5", 1_000_000, 128_000],
+			["opencode-zen/claude-sonnet-5-6", 1_000_000, 128_000],
 			["opencode-zen/deepseek-v4-flash", 1_000_000, 384_000],
 			["opencode-zen/deepseek-v4-flash-vision-exp", 1_000_000, 384_000],
 			["opencode-zen/deepseek-v4-pro", 1_000_000, 384_000],
@@ -1465,10 +1581,12 @@ describe("the built-in catalog", () => {
 			["opencode-zen/gemini-3.6-flash", 1_048_576, 65_536],
 			["opencode-zen/gemini-3.7-flash", 1_048_576, 65_536],
 			["opencode-zen/gemini-3.8-flash", 1_048_576, 65_536],
+			["opencode-zen/gemini-helium", 1_048_576, 65_536],
 			["opencode-zen/glm-5", 204_800, 131_072],
 			["opencode-zen/glm-5.1", 204_800, 131_072],
 			["opencode-zen/glm-5.2", 1_000_000, 131_072],
 			["opencode-zen/glm-5.3", 1_000_000, 131_072],
+			["opencode-zen/glm-5.3-fast", 1_000_000, 131_072],
 			["opencode-zen/glm-5.3-flash", 1_000_000, 131_072],
 			["opencode-zen/gpt-5", 400_000, 128_000],
 			["opencode-zen/gpt-5-codex", 400_000, 128_000],
@@ -1494,6 +1612,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen/gpt-6-luna", 1_050_000, 128_000],
 			["opencode-zen/gpt-6-sol", 1_050_000, 128_000],
 			["opencode-zen/gpt-6.1-sol", 1_050_000, 128_000],
+			["opencode-zen/gpt-6.3-astra", 1_050_000, 128_000],
 			["opencode-zen/grok-4.5", 500_000, 500_000],
 			["opencode-zen/grok-4.6", 500_000, 500_000],
 			["opencode-zen/grok-4.7", 500_000, 500_000],
@@ -1502,6 +1621,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen/kimi-k2.6", 262_144, 65_536],
 			["opencode-zen/kimi-k2.7-code", 262_144, 262_144],
 			["opencode-zen/kimi-k3", 1_048_576, 131_072],
+			["opencode-zen/kimi-k3.1-pro-fast", 1_048_576, 131_072],
 			["opencode-zen/ling-3.0-flash-fin-free", 262_144, 32_768],
 			["opencode-zen/ling-3.1-flash-free", 262_144, 32_768],
 			["opencode-zen/longcat-2.5-preview-free", 1_000_000, 131_072],
@@ -1510,6 +1630,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen/minimax-m2.7", 204_800, 131_072],
 			["opencode-zen/minimax-m3", 512_000, 128_000],
 			["opencode-zen/mistral-large-4", 524_288, 262_144],
+			["opencode-zen/muse-ember-1.1", 1_048_576, 270_000],
 			["opencode-zen/muse-spark-1.2", 1_048_576, 131_072],
 			["opencode-zen/muse-spark-1.2-contributor-free", 1_048_576, 131_072],
 			["opencode-zen/muse-spark-1.3", 1_048_576, 131_072],
@@ -1527,7 +1648,9 @@ describe("the built-in catalog", () => {
 			["opencode-go/deepseek-v4.1-flash", 1_000_000, 384_000],
 			["opencode-go/glm-5.2", 1_000_000, 131_072],
 			["opencode-go/glm-5.3", 1_000_000, 131_072],
+			["opencode-go/glm-5.3-fast", 1_000_000, 131_072],
 			["opencode-go/glm-5.3-flash", 1_000_000, 131_072],
+			["opencode-go/glm-5.4", 1_000_000, 131_072],
 			["opencode-go/gpt-5.6-luna", 1_050_000, 128_000],
 			["opencode-go/gpt-6-luna", 1_050_000, 128_000],
 			["opencode-go/grok-4.5", 500_000, 500_000],
@@ -1540,6 +1663,8 @@ describe("the built-in catalog", () => {
 			["opencode-go/kimi-k2.7-code", 262_144, 262_144],
 			["opencode-go/kimi-k3", 1_048_576, 131_072],
 			["opencode-go/kimi-k3.1-pro", 1_048_576, 131_072],
+			["opencode-go/kimi-k3.1-pro-fast", 1_048_576, 131_072],
+			["opencode-go/kimi-k3.2-flash", 1_048_576, 131_072],
 			["opencode-go/longcat-2.0", 1_000_000, 131_072],
 			["opencode-go/longcat-2.5-preview-free", 1_000_000, 131_072],
 			["opencode-go/mimo-v2.5", 1_000_000, 128_000],
@@ -1548,6 +1673,8 @@ describe("the built-in catalog", () => {
 			["opencode-go/mimo-v2.6-pro", 1_048_576, 131_072],
 			["opencode-go/minimax-m2.7", 204_800, 131_072],
 			["opencode-go/minimax-m3", 1_000_000, 131_072],
+			["opencode-go/minimax-m4", 1_000_000, 262_144],
+			["opencode-go/muse-ember-1.1", 1_048_576, 270_000],
 			["opencode-go/muse-spark-1.2-contributor", 1_048_576, 131_072],
 			["opencode-go/muse-spark-1.3-contributor", 1_048_576, 131_072],
 			["opencode-go/qwen3.6-plus", 1_000_000, 65_536],
@@ -1568,11 +1695,13 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/claude-opus-4-8", 1_000_000, 128_000],
 			["opencode-zen-oai/claude-opus-5", 1_000_000, 128_000],
 			["opencode-zen-oai/claude-opus-5-5", 1_000_000, 128_000],
+			["opencode-zen-oai/claude-opus-5-6", 1_000_000, 128_000],
 			["opencode-zen-oai/claude-sonnet-4", 1_000_000, 64_000],
 			["opencode-zen-oai/claude-sonnet-4-5", 1_000_000, 64_000],
 			["opencode-zen-oai/claude-sonnet-4-6", 1_000_000, 64_000],
 			["opencode-zen-oai/claude-sonnet-5", 1_000_000, 128_000],
 			["opencode-zen-oai/claude-sonnet-5-5", 1_000_000, 128_000],
+			["opencode-zen-oai/claude-sonnet-5-6", 1_000_000, 128_000],
 			["opencode-zen-oai/deepseek-v4-flash", 1_000_000, 384_000],
 			["opencode-zen-oai/deepseek-v4-flash-vision-exp", 1_000_000, 384_000],
 			["opencode-zen-oai/deepseek-v4-pro", 1_000_000, 384_000],
@@ -1586,10 +1715,12 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/gemini-3.6-flash", 1_048_576, 65_536],
 			["opencode-zen-oai/gemini-3.7-flash", 1_048_576, 65_536],
 			["opencode-zen-oai/gemini-3.8-flash", 1_048_576, 65_536],
+			["opencode-zen-oai/gemini-helium", 1_048_576, 65_536],
 			["opencode-zen-oai/glm-5", 204_800, 131_072],
 			["opencode-zen-oai/glm-5.1", 204_800, 131_072],
 			["opencode-zen-oai/glm-5.2", 1_000_000, 131_072],
 			["opencode-zen-oai/glm-5.3", 1_000_000, 131_072],
+			["opencode-zen-oai/glm-5.3-fast", 1_000_000, 131_072],
 			["opencode-zen-oai/glm-5.3-flash", 1_000_000, 131_072],
 			["opencode-zen-oai/gpt-5", 400_000, 128_000],
 			["opencode-zen-oai/gpt-5-codex", 400_000, 128_000],
@@ -1615,6 +1746,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/gpt-6-luna", 1_050_000, 128_000],
 			["opencode-zen-oai/gpt-6-sol", 1_050_000, 128_000],
 			["opencode-zen-oai/gpt-6.1-sol", 1_050_000, 128_000],
+			["opencode-zen-oai/gpt-6.3-astra", 1_050_000, 128_000],
 			["opencode-zen-oai/grok-4.5", 500_000, 500_000],
 			["opencode-zen-oai/grok-4.6", 500_000, 500_000],
 			["opencode-zen-oai/grok-4.7", 500_000, 500_000],
@@ -1623,6 +1755,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/kimi-k2.6", 262_144, 65_536],
 			["opencode-zen-oai/kimi-k2.7-code", 262_144, 262_144],
 			["opencode-zen-oai/kimi-k3", 1_048_576, 131_072],
+			["opencode-zen-oai/kimi-k3.1-pro-fast", 1_048_576, 131_072],
 			["opencode-zen-oai/ling-3.0-flash-fin-free", 262_144, 32_768],
 			["opencode-zen-oai/ling-3.1-flash-free", 262_144, 32_768],
 			["opencode-zen-oai/longcat-2.5-preview-free", 1_000_000, 131_072],
@@ -1631,6 +1764,7 @@ describe("the built-in catalog", () => {
 			["opencode-zen-oai/minimax-m2.7", 204_800, 131_072],
 			["opencode-zen-oai/minimax-m3", 512_000, 128_000],
 			["opencode-zen-oai/mistral-large-4", 524_288, 262_144],
+			["opencode-zen-oai/muse-ember-1.1", 1_048_576, 270_000],
 			["opencode-zen-oai/muse-spark-1.2", 1_048_576, 131_072],
 			["opencode-zen-oai/muse-spark-1.2-contributor-free", 1_048_576, 131_072],
 			["opencode-zen-oai/muse-spark-1.3", 1_048_576, 131_072],
@@ -1648,7 +1782,9 @@ describe("the built-in catalog", () => {
 			["opencode-go-oai/deepseek-v4.1-flash", 1_000_000, 384_000],
 			["opencode-go-oai/glm-5.2", 1_000_000, 131_072],
 			["opencode-go-oai/glm-5.3", 1_000_000, 131_072],
+			["opencode-go-oai/glm-5.3-fast", 1_000_000, 131_072],
 			["opencode-go-oai/glm-5.3-flash", 1_000_000, 131_072],
+			["opencode-go-oai/glm-5.4", 1_000_000, 131_072],
 			["opencode-go-oai/gpt-5.6-luna", 1_050_000, 128_000],
 			["opencode-go-oai/gpt-6-luna", 1_050_000, 128_000],
 			["opencode-go-oai/grok-4.5", 500_000, 500_000],
@@ -1661,6 +1797,8 @@ describe("the built-in catalog", () => {
 			["opencode-go-oai/kimi-k2.7-code", 262_144, 262_144],
 			["opencode-go-oai/kimi-k3", 1_048_576, 131_072],
 			["opencode-go-oai/kimi-k3.1-pro", 1_048_576, 131_072],
+			["opencode-go-oai/kimi-k3.1-pro-fast", 1_048_576, 131_072],
+			["opencode-go-oai/kimi-k3.2-flash", 1_048_576, 131_072],
 			["opencode-go-oai/longcat-2.0", 1_000_000, 131_072],
 			["opencode-go-oai/longcat-2.5-preview-free", 1_000_000, 131_072],
 			["opencode-go-oai/mimo-v2.5", 1_000_000, 128_000],
@@ -1669,6 +1807,8 @@ describe("the built-in catalog", () => {
 			["opencode-go-oai/mimo-v2.6-pro", 1_048_576, 131_072],
 			["opencode-go-oai/minimax-m2.7", 204_800, 131_072],
 			["opencode-go-oai/minimax-m3", 1_000_000, 131_072],
+			["opencode-go-oai/minimax-m4", 1_000_000, 262_144],
+			["opencode-go-oai/muse-ember-1.1", 1_048_576, 270_000],
 			["opencode-go-oai/muse-spark-1.2-contributor", 1_048_576, 131_072],
 			["opencode-go-oai/muse-spark-1.3-contributor", 1_048_576, 131_072],
 			["opencode-go-oai/qwen3.6-plus", 1_000_000, 65_536],
@@ -1679,13 +1819,22 @@ describe("the built-in catalog", () => {
 			["opencode-go-oai/space-bunny", 1_048_576, 524_288],
 			["openrouter/anthropic/claude-fable-5.1", 1_000_000, 128_000],
 			["openrouter/anthropic/claude-fable-5.2", 1_000_000, 128_000],
+			["openrouter/anthropic/claude-opus-5.6", 1_000_000, 128_000],
+			["openrouter/anthropic/claude-sonnet-5.6", 1_000_000, 128_000],
 			["openrouter/deepseek/deepseek-v4.1-flash", 1_048_576, 393_216],
 			["openrouter/google/gemini-3.8-flash", 1_048_576, 65_536],
+			["openrouter/google/gemini-helium", 1_048_576, 65_536],
+			["openrouter/meta/muse-ember-1.1", 1_048_576, 524_288],
+			["openrouter/minimax/minimax-m4", 1_048_576, 262_144],
+			["openrouter/mistralai/mistral-5-flash", 1_048_576, 262_144],
+			["openrouter/mistralai/mistral-5-nano", 1_048_576, 262_144],
 			["openrouter/moonshotai/kimi-k3", 1_048_576, 943_718],
 			["openrouter/moonshotai/kimi-k3.1-pro", 1_048_576, 943_718],
 			["openrouter/openai/gpt-6.1-sol", 1_050_000, 128_000],
 			["openrouter/openai/gpt-6.1-terra", 1_050_000, 128_000],
+			["openrouter/openai/gpt-6.3-astra", 1_050_000, 128_000],
 			["openrouter/x-ai/grok-4.7", 500_000, 450_000],
+			["openrouter/z-ai/glm-5.4", 1_048_576, 131_072],
 		]);
 	});
 
@@ -1710,7 +1859,7 @@ describe("the built-in catalog", () => {
 		// all (MiniMax), or six depths with only the ends described (Mistral) —
 		// and the resellers are the ones whose vendor published nothing about
 		// thinking at all. Both are right to say "not medium", for reasons that
-		// have nothing to do with each other, and the second group is 242 rows
+		// have nothing to do with each other, and the second group is 268 rows
 		// long — a third of the catalog — which would bury the first. The gateway
 		// rows are held by the assertion directly below, which is exhaustive over
 		// the same set.
@@ -1722,6 +1871,7 @@ describe("the built-in catalog", () => {
 			"kimi/kimi-k2.7-code",
 			"kimi/kimi-k2.7-code-highspeed",
 			"kimi/kimi-k2.6",
+			"glm/glm-5.4",
 			"glm/glm-5.3",
 			"glm/glm-5.3-flash",
 			"glm/glm-5.3-flashx",
@@ -1744,6 +1894,8 @@ describe("the built-in catalog", () => {
 			// written nowhere — the default sends nothing and /think can ask for
 			// the documented value. Large 3 and Codestral state text output only;
 			// they have no depth to ask for at all.
+			"mistral/mistral-5-flash",
+			"mistral/mistral-5-nano",
 			"mistral/mistral-large-4",
 			"mistral/mistral-large-2512",
 			"mistral/mistral-medium-3-5",
@@ -1771,6 +1923,7 @@ describe("the built-in catalog", () => {
 			"kimi-code/k3-256k",
 			"kimi-code/k3.1-pro",
 			"kimi-code/k3.1-pro-highspeed",
+			"kimi-code/k3.2-flash",
 			"kimi-code-cn/kimi-for-coding",
 			"kimi-code-cn/kimi-for-coding-highspeed",
 			"kimi-code-cn/k3",
@@ -1788,6 +1941,7 @@ describe("the built-in catalog", () => {
 			// exists to prevent. The eight rows above them in the cloud block
 			// claim `reasoning: true` and are absent here for the same reason:
 			// their default IS what asking "medium" lands on.
+			"kimi-code-cn/k3.2-flash",
 			"ollama-cloud/kimi-k3",
 			"ollama-cloud/minimax-m3",
 			"ollama-cloud/mistral-large-4",
@@ -1798,19 +1952,28 @@ describe("the built-in catalog", () => {
 			"ollama-cloud/gemma4:31b",
 			"ollama-cloud/glm-5.3",
 			"ollama-cloud/mistral-large-3:675b",
-			// OpenRouter's nine, and the reason is one layer up from the plans': the
+			// OpenRouter's eighteen, and the reason is one layer up from the plans': the
 			// host's listing names `reasoning_effort` among every one of these ids'
 			// accepted parameters, but nothing states what an effort maps to behind
 			// the route, so no row claims "medium" and the default sends nothing.
 			"openrouter/anthropic/claude-fable-5.1",
 			"openrouter/anthropic/claude-fable-5.2",
+			"openrouter/anthropic/claude-opus-5.6",
+			"openrouter/anthropic/claude-sonnet-5.6",
 			"openrouter/deepseek/deepseek-v4.1-flash",
 			"openrouter/google/gemini-3.8-flash",
+			"openrouter/google/gemini-helium",
+			"openrouter/meta/muse-ember-1.1",
+			"openrouter/minimax/minimax-m4",
+			"openrouter/mistralai/mistral-5-flash",
+			"openrouter/mistralai/mistral-5-nano",
 			"openrouter/moonshotai/kimi-k3",
 			"openrouter/moonshotai/kimi-k3.1-pro",
 			"openrouter/openai/gpt-6.1-sol",
 			"openrouter/openai/gpt-6.1-terra",
+			"openrouter/openai/gpt-6.3-astra",
 			"openrouter/x-ai/grok-4.7",
+			"openrouter/z-ai/glm-5.4",
 		]);
 		// The other half of the partition, exhaustive over the same rows. Every
 		// gateway row claims no thinking at all, and the reason is a model in the
@@ -1827,7 +1990,7 @@ describe("the built-in catalog", () => {
 		// without the flag set is a 400 on its first request, and nothing else in
 		// the suite would notice.
 		const gateway = BUILT_IN_REFS.filter(isReseller);
-		expect(gateway).toHaveLength(242);
+		expect(gateway).toHaveLength(268);
 		expect(gateway.filter((ref) => resolveModel(ref)?.reasoning)).toEqual([]);
 		// And none of them claims a thinking shape either, for the same reason:
 		// the shape is what the 400 is about.
@@ -1944,11 +2107,19 @@ describe("the built-in catalog", () => {
 		// The second vendor in that situation, for the same shape of reason: the
 		// cards state a `contextLength` and no `outputTokenLimit`, and the only
 		// bound in writing is the one the comment above quotes.
-		const mistral = BUILT_IN_REFS.filter((ref) => ref.startsWith("mistral/"));
+		const mistral = BUILT_IN_REFS.filter(
+			(ref) => ref.startsWith("mistral/") && ref !== "mistral/mistral-5-flash" && ref !== "mistral/mistral-5-nano",
+		);
 		expect(mistral.length).toBeGreaterThan(0);
 		for (const ref of mistral) {
 			const model = resolveModel(ref);
 			expect(model?.maxOutputTokens).toBe(model?.contextWindow);
+		}
+		// The 5-series rows publish their own 256k output cap beside the 1M window.
+		for (const ref of ["mistral/mistral-5-flash", "mistral/mistral-5-nano"]) {
+			const model = resolveModel(ref);
+			expect(model?.contextWindow).toBe(1_048_576);
+			expect(model?.maxOutputTokens).toBe(256_000);
 		}
 		// The third family in that situation, and the widest instance of it: the
 		// cloud host states a window per model and its `show` page has no field for
