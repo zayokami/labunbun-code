@@ -11,6 +11,8 @@ commands, and SHA-256 checksums.
 
 ### Fixed
 
+- **Resizing the terminal no longer duplicates transcript rows into the scrollback.** The resize repaint now accounts for the live frame's measured height and clips a tall entry to its visible tail rows, so the rows it reprints after erasing the viewport always fit on screen; the old frame is forgotten before the erase instead of being restored briefly, which could scroll a line of a full-height frame into history. A long answer or tool result on screen at resize time no longer prints its whole body again.
+
 - **Numpad `/` (and the other numeric keypad keys) work under the kitty keyboard protocol, including with Num Lock on.** Ink 8 parses keypad keys as non-printable kitty names and its input hook drops them before any prompt handler sees them, so the numpad `/` looked dead while the main keyboard `/` worked. Stdin is now wrapped to rewrite kitty keypad sequences (and legacy application-keypad sequences) into the typed characters or legacy key sequences; Shift, Caps Lock and Num Lock bits in the modifier field still type the keypad character, while Ctrl/Alt/Meta combinations pass through.
 
 - **`/` reaches the command list from Chinese IME punctuation in vim mode too.** Vim's normal and visual modes swallowed `／` / `、` and the other slash lookalikes as unmapped keys before the host could convert them to `/`; an empty prompt now opens the command door as it does for the half-width key. Other slash variants, non-ASCII punctuation an IME may emit for the key, and lookalikes committed in one chunk with following keys are recognized as well; `prompt.input` lines in the `LBB_INPUT_TRACE` log record every key the prompt received.

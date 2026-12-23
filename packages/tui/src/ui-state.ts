@@ -396,6 +396,15 @@ export interface UiState {
 	 * the two can never describe different repaints.
 	 */
 	paintFrom: number;
+	/**
+	 * When the oldest entry a bounded repaint prints is taller than the room it
+	 * has (a long answer or tool result on screen when the window is resized),
+	 * the rows it is clipped to and its full height, tagged with the `paint` it
+	 * belongs to. The reprint shows the entry's tail within the viewport instead
+	 * of printing the whole entry and scrolling the excess into history, where
+	 * the same lines already sit.
+	 */
+	paintClip?: { paint: number; rows: number; fullRows: number };
 }
 
 export interface PermissionDialogState {

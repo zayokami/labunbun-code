@@ -403,7 +403,7 @@ export function applyTheme(
 	if (stream.isTTY && sealCount(store.get().entries) > 0) stream.write(clearScreenSequence());
 	// The wipe takes the whole screen, so the reprint the remount does is the
 	// whole transcript — including any rows a resize repaint had bounded away.
-	store.set((s) => ({ ...s, theme, themeCommit: theme, paintFrom: 0 }));
+	store.set((s) => ({ ...s, theme, themeCommit: theme, paintFrom: 0, paintClip: undefined }));
 }
 
 /**
@@ -538,6 +538,9 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 	// that answers at once (iTerm2) would have the answer echoed as `^[[?0u`.
 	enterRawModeEarly(process.stdin);
 	const keypadInput = normalizeKeypadInput(process.stdin);
+	// Filled in right after render() returns; a resize repaint asks it to forget
+	// Ink's recorded frame before writing ED 0 directly (see `clearInkFrame`).
+	const inkClear: { clear?: () => void } = {};
 	const instance = render(
 		<ThemedTree store={store}>
 			<REPL
@@ -545,6 +548,7 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 				store={store}
 				modelName={options.modelName}
 				onExit={createExitHandler(options.onExitRequest, () => instance.unmount())}
+				clearInkFrame={() => inkClear.clear?.()}
 				onCommand={options.onCommand}
 				onSubmitText={options.onSubmitText}
 				onMidRunText={options.onMidRunText}
@@ -571,6 +575,7 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 			incrementalRendering: true,
 		},
 	);
+	inkClear.clear = () => instance.clear();
 
 	const permissionQueue = createPermissionQueue({
 		show: (dialog) => store.set((state) => ({ ...state, dialog })),

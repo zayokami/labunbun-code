@@ -825,12 +825,15 @@ export function VirtualMessageList({
 	liveOutputs,
 	paint = 0,
 	paintFrom = 0,
+	paintClip,
 	paintedTheme,
 	showThinking,
 }: {
 	entries: UiEntry[];
 	/** Output streamed by tools that are still running, keyed by call id. */
 	liveOutputs?: Record<string, string>;
+	/** The tail clip for the first reprinted entry, when this paint is a bounded resize repaint. */
+	paintClip?: { paint: number; rows: number; fullRows: number };
 	/** Show the full text of thinking entries instead of the collapsed summary. */
 	showThinking?: boolean;
 	/**
@@ -876,14 +879,32 @@ export function VirtualMessageList({
 	return (
 		<Box flexDirection="column">
 			<Static key={`${transcriptPaintKey(printedTheme)}:${paint}`} items={printed}>
-				{(entry, i) => (
-					<EntryView
-						key={keyFor(entry)}
-						entry={entry}
-						spaced={entry.kind === "info" ? infoRunEnds(entries, skipped + i) : true}
-						showThinking={showThinking}
-					/>
-				)}
+				{(entry, i) => {
+					const view = (
+						<EntryView
+							key={keyFor(entry)}
+							entry={entry}
+							spaced={entry.kind === "info" ? infoRunEnds(entries, skipped + i) : true}
+							showThinking={showThinking}
+						/>
+					);
+					const clip = paintClip?.paint === paint && i === 0 ? paintClip : undefined;
+					if (clip === undefined) return view;
+					const offset = Math.max(0, clip.fullRows - clip.rows);
+					return (
+						<Box
+							key={`clip-${keyFor(entry)}`}
+							height={clip.rows}
+							flexShrink={0}
+							flexDirection="column"
+							overflow="hidden"
+						>
+							<Box marginTop={-offset} flexShrink={0} flexDirection="column">
+								{view}
+							</Box>
+						</Box>
+					);
+				}}
 			</Static>
 			{tail.map((entry, i) => (
 				<EntryView

@@ -1,7 +1,7 @@
 import type { AgentEvent, AgentSession, PermissionMode, SandboxMode } from "@labunbun/agent";
 import { cycleModeChoice, describeModeChoice, type ModeChoice } from "@labunbun/agent";
 import { type PadBridge, padPalette } from "@labunbun/gamepad";
-import { Box, Text, useInput, useStdout, useWindowSize } from "ink";
+import { Box, type DOMElement, measureElement, renderToString, Text, useInput, useStdout, useWindowSize } from "ink";
 import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WHEEL_ROWS, wheelEntries, wheelMove } from "../command-wheel.ts";
 import { isConPTYHost } from "../conpty.ts";
@@ -15,7 +15,7 @@ import { type PadPromptHandle, type PadPromptRef, usePadAction, usePadStatus } f
 import { shortcutGroups } from "../shortcuts.ts";
 import type { Store } from "../store.ts";
 import { useStore } from "../store.ts";
-import { useTheme } from "../theme.ts";
+import { type Theme, ThemeContext, useTheme } from "../theme.ts";
 import {
 	entriesFromMessages,
 	type QueuedMessage,
@@ -27,7 +27,7 @@ import {
 import { ActivityPanel } from "./ActivityPanel.tsx";
 import { CommandWheel } from "./CommandWheel.tsx";
 import { ListPickerDialog } from "./ListPickerDialog.tsx";
-import { MessageList, StreamingPreview, stripAnsi, VirtualMessageList } from "./MessageList.tsx";
+import { EntryView, MessageList, StreamingPreview, sealCount, stripAnsi, VirtualMessageList } from "./MessageList.tsx";
 import { PermissionDialog } from "./PermissionDialog.tsx";
 import { PhraseConfirmDialog } from "./PhraseConfirmDialog.tsx";
 import { PlanReviewDialog } from "./PlanReviewDialog.tsx";
@@ -38,7 +38,6 @@ import { ShortcutOverlay } from "./ShortcutOverlay.tsx";
 import {
 	buildConversation,
 	displayWidth,
-	firstVisibleEntry,
 	SplitWorkspace,
 	scrollWorkspace,
 	splitBodySize,
@@ -94,6 +93,14 @@ export interface ReplProps {
 	store: Store<UiState>;
 	modelName: string;
 	onExit: () => void;
+	/**
+	 * Forget Ink's recorded frame before a repaint clears the viewport directly.
+	 * The mounted app supplies `instance.clear()`: together with a raw ED 0 at
+	 * home it removes the old frame from Ink's log without reprinting it, so a
+	 * full-height frame cannot scroll a copy of itself into history between the
+	 * erase and the bounded reprint. Absent in tests, which keep the writer path.
+	 */
+	clearInkFrame?: () => void;
 	/**
 	 * App-level command handler (settings/cost/resume...). Return true when
 	 * the command was consumed; false falls through to the built-ins.
@@ -213,6 +220,81 @@ export const ERASE_VIEWPORT = "\x1b[1;1H\x1b[J";
  * on the layout the user stopped at.
  */
 export const RESIZE_SETTLE_MS = 120;
+
+export interface ResizeRepaintPlan {
+	/** Index into `entries` the sealed reprint starts at (or `entries.length` for none). */
+	from: number;
+	/** The oldest reprinted entry is taller than its room and is clipped to the tail rows. */
+	clip?: { rows: number; fullRows: number };
+}
+
+const entryRowCache = new WeakMap<UiEntry, { key: string; rows: number }>();
+
+/**
+ * Rows one sealed entry occupies when Ink prints it as a Static item at
+ * `columns` wide. Measured with the same renderer the Static list uses, then
+ * cached per immutable entry: a wrapped estimate was off by the frame's
+ * height and by trailing gaps, and either error pushes the tail into history.
+ */
+export function entryStaticRows(entry: UiEntry, theme: Theme, columns: number, showThinking?: boolean): number {
+	const key = `${columns}:${theme.name}:${showThinking === true ? 1 : 0}`;
+	const cached = entryRowCache.get(entry);
+	if (cached !== undefined && cached.key === key) return cached.rows;
+	const output = renderToString(
+		<ThemeContext.Provider value={theme}>
+			<EntryView entry={entry} showThinking={showThinking} />
+		</ThemeContext.Provider>,
+		{ columns },
+	);
+	const rows = output.split("\n").length;
+	entryRowCache.set(entry, { key, rows });
+	return rows;
+}
+
+/**
+ * Which tail of the sealed transcript a resize repaint prints back and whether
+ * the oldest entry has to be clipped.
+ *
+ * The reprint may only use the rows the live frame leaves free. From newest to
+ * oldest, whole entries are taken while they fit; the first entry that does not
+ * fit is clipped to the remaining rows and shows its tail (its own bottom
+ * lines), which is the part a screenful ending at the frame would show. Any
+ * more than that would scroll the top of the reprint into the terminal's
+ * scrollback — where the same rows already are — and every resize would leave
+ * another copy. The two reserved rows cover the frame's trailing newline and
+ * the Static separator so the fit is conservative.
+ */
+export function planResizeRepaint(
+	entries: UiEntry[],
+	theme: Theme,
+	columns: number,
+	rows: number,
+	frameHeight: number,
+	showThinking?: boolean,
+): ResizeRepaintPlan {
+	const sealed = sealCount(entries);
+	const available = Math.max(0, Math.floor(rows) - Math.max(0, Math.ceil(frameHeight)) - 2);
+	if (available <= 0 || sealed === 0) return { from: entries.length };
+	let remaining = available;
+	let from = sealed;
+	let clip: { rows: number; fullRows: number } | undefined;
+	for (let index = sealed - 1; index >= 0; index--) {
+		const entry = entries[index];
+		if (entry === undefined) break;
+		const cost = entryStaticRows(entry, theme, columns, showThinking);
+		if (cost <= remaining) {
+			remaining -= cost;
+			from = index;
+			continue;
+		}
+		if (remaining > 0) {
+			from = index;
+			clip = { rows: remaining, fullRows: cost };
+		}
+		break;
+	}
+	return clip === undefined ? { from } : { from, clip };
+}
 
 /** Double-press window for the idle Ctrl+C exit confirmation. */
 export const CTRL_C_EXIT_WINDOW_MS = 2000;
@@ -390,6 +472,7 @@ export function REPL({
 	store,
 	modelName: modelNameProp,
 	onExit,
+	clearInkFrame,
 	onCommand,
 	onSubmitText,
 	onMidRunText,
@@ -458,6 +541,7 @@ export function REPL({
 	// Where that repaint starts. Zero for a deliberate wipe; a resize writes the
 	// first entry a screenful would show, so the reprint stops there.
 	const paintFrom = useStore(store, (s) => s.paintFrom);
+	const paintClip = useStore(store, (s) => s.paintClip);
 	// The palette the sealed rows were printed with. Equal to the context theme
 	// except while the picker is previewing, when the transcript above still
 	// carries this one — and that is what the list's key reads, so reviewing
@@ -512,6 +596,22 @@ export function REPL({
 	// Ink's own writer, not `process.stdout`: it knows where the frame it drew is,
 	// so it can take it down and put it back around whatever we write.
 	const { stdout, write: writeStdout } = useStdout();
+	// A repaint starts from a blank viewport. With Ink's clear hook available,
+	// forget the frame and write the ED 0 sequence directly — the writer's
+	// restore step would reprint the old frame at the top of the erased screen,
+	// and a frame at the cap (rows - 1) scrolls a duplicate line into history on
+	// its trailing newline before the bounded reprint lands.
+	const clearViewportForRepaint = useCallback(
+		(sequence: string): void => {
+			if (clearInkFrame !== undefined) {
+				clearInkFrame();
+				stdout.write(sequence);
+			} else {
+				writeStdout(sequence);
+			}
+		},
+		[clearInkFrame, stdout, writeStdout],
+	);
 	// One row short of the viewport, and not one row more.
 	//
 	// Ink treats a frame that reaches the bottom of the terminal as fullscreen:
@@ -626,6 +726,10 @@ export function REPL({
 	 * re-laid out and erased by a count that still matches — so it is not ours.
 	 */
 	const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	// The live frame's measured height: the resize reprint may fill the viewport
+	// only up to the rows the frame itself leaves free, or the terminal scrolls
+	// the excess into history and the transcript tail appears twice.
+	const rootRef = useRef<DOMElement | null>(null);
 	const lastColumnsRef = useRef(windowColumns);
 	const windowColumnsRef = useRef(windowColumns);
 	const windowRowsRef = useRef(windowRows);
@@ -646,10 +750,11 @@ export function REPL({
 		resizeTimerRef.current = setTimeout(() => {
 			resizeTimerRef.current = null;
 			if (!isTTYStream(stdout)) return;
-			// Through ink's writer: it takes its own frame down first and brings
-			// it back after the clear, so the repaint below starts from a frame
-			// ink knows is gone rather than skipping as unchanged.
-			writeStdout(ERASE_VIEWPORT);
+			// Forget Ink's frame and erase the viewport in place; the store
+			// update below reprints a bounded screenful and the live frame from
+			// the top. No old frame is restored in between, so a full-height
+			// frame cannot push a line into history.
+			clearViewportForRepaint(ERASE_VIEWPORT);
 			const state = store.get();
 			const columns = windowColumnsRef.current;
 			const rows = windowRowsRef.current;
@@ -658,11 +763,20 @@ export function REPL({
 			// store update redraws, and the transcript behind them is a frozen
 			// snapshot whose screenful is not what was erased. Reprinting it would
 			// push history between the scrollback and the panes.
-			const from =
+			const frameHeight = rootRef.current === null ? 0 : Math.max(0, Math.ceil(measureElement(rootRef.current).height));
+			const plan: ResizeRepaintPlan =
 				splitActiveRef.current || columns === undefined || rows === undefined
-					? list.length
-					: firstVisibleEntry(list, state.theme, columns, rows, state.liveOutputs);
-			store.set((s) => ({ ...s, paint: s.paint + 1, paintFrom: from }));
+					? { from: list.length }
+					: planResizeRepaint(list, state.theme, columns, rows, frameHeight, state.thinkingExpanded);
+			store.set((s) => {
+				const nextPaint = s.paint + 1;
+				return {
+					...s,
+					paint: nextPaint,
+					paintFrom: plan.from,
+					paintClip: plan.clip === undefined ? undefined : { paint: nextPaint, ...plan.clip },
+				};
+			});
 		}, RESIZE_SETTLE_MS);
 		return () => {
 			if (resizeTimerRef.current) {
@@ -670,7 +784,7 @@ export function REPL({
 				resizeTimerRef.current = null;
 			}
 		};
-	}, [windowColumns, stdout, store, writeStdout]);
+	}, [windowColumns, stdout, store, clearViewportForRepaint]);
 
 	// Desktop notifications, on the two edges where the user is likely to be
 	// looking at another window: a run ending, and a dialog opening. Coalescing
@@ -1059,12 +1173,23 @@ export function REPL({
 				// repaint a resize settles with and for the same reason.
 				const columns = windowColumnsRef.current;
 				const rows = windowRowsRef.current;
-				if (isTTYStream(stdout)) writeStdout(ERASE_VIEWPORT);
-				const from =
+				if (isTTYStream(stdout)) clearViewportForRepaint(ERASE_VIEWPORT);
+				const frameHeight =
+					rootRef.current === null ? 0 : Math.max(0, Math.ceil(measureElement(rootRef.current).height));
+				const plan =
 					columns === undefined || rows === undefined || state.entries.length === 0
-						? 0
-						: firstVisibleEntry(state.entries, state.theme, columns, rows, state.liveOutputs);
-				store.set((s) => ({ ...s, thinkingExpanded: next, paint: s.paint + 1, paintFrom: from }));
+						? ({ from: 0 } as ResizeRepaintPlan)
+						: planResizeRepaint(state.entries, state.theme, columns, rows, frameHeight, next);
+				store.set((s) => {
+					const nextPaint = s.paint + 1;
+					return {
+						...s,
+						thinkingExpanded: next,
+						paint: nextPaint,
+						paintFrom: plan.from,
+						paintClip: plan.clip === undefined ? undefined : { paint: nextPaint, ...plan.clip },
+					};
+				});
 			} else {
 				store.set((s) => ({ ...s, thinkingExpanded: next }));
 			}
@@ -1181,7 +1306,13 @@ export function REPL({
 			// the paint. At rest it is already this value and the write is a no-op.
 			// The wipe emptied the screen, so the reprint under that key is the whole
 			// transcript — a resize's bounded start no longer applies.
-			store.set((s) => ({ ...s, paint: s.paint + 1, paintFrom: 0, themeCommit: s.theme }));
+			store.set((s) => ({
+				...s,
+				paint: s.paint + 1,
+				paintFrom: 0,
+				paintClip: undefined,
+				themeCommit: s.theme,
+			}));
 			return;
 		}
 		// A dialog owns Esc while one is open: there it means "deny this request"
@@ -1330,7 +1461,7 @@ export function REPL({
 				// □ is Ctrl+L, character for character — including the reason it goes
 				// through ink's writer rather than `process.stdout`.
 				if (isTTYStream(stdout)) writeStdout(clearScreenSequence());
-				store.set((s) => ({ ...s, paint: s.paint + 1, paintFrom: 0 }));
+				store.set((s) => ({ ...s, paint: s.paint + 1, paintFrom: 0, paintClip: undefined }));
 				return true;
 			case "cancel":
 			case "interrupt":
@@ -1448,6 +1579,7 @@ export function REPL({
 
 	return (
 		<Box
+			ref={rootRef}
 			flexDirection="column"
 			maxHeight={frameCap}
 			overflow={frameCap === undefined ? undefined : "hidden"}
@@ -1508,6 +1640,7 @@ export function REPL({
 						entries={liveListEntries}
 						paint={paint}
 						paintFrom={paintFrom}
+						paintClip={paintClip}
 						paintedTheme={themeCommit}
 						showThinking={thinkingExpanded}
 					/>

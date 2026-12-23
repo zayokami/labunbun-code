@@ -16,10 +16,19 @@
  * shares, and the whole path through the REPL against a real ink render.
  */
 import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import { AgentSession } from "@labunbun/agent";
 import { FAUX_MODEL, fauxProvider } from "@labunbun/ai";
+import { render as inkRender } from "ink";
 import { render } from "ink-testing-library";
-import { connectSessionToStore, ERASE_VIEWPORT, REPL, RESIZE_SETTLE_MS } from "../src/components/REPL.tsx";
+import {
+	connectSessionToStore,
+	ERASE_VIEWPORT,
+	entryStaticRows,
+	planResizeRepaint,
+	REPL,
+	RESIZE_SETTLE_MS,
+} from "../src/components/REPL.tsx";
 import { firstVisibleEntry } from "../src/components/SplitWorkspace.tsx";
 import { createStore } from "../src/store.ts";
 import { DARK_THEME } from "../src/theme.ts";
@@ -104,16 +113,19 @@ describe("a resize repaints the screen the terminal reflowed", () => {
 		await delay(RESIZE_SETTLE_MS + 80);
 
 		expect(h.store.get().paint).toBe(1);
-		// The screenful a 40-row, 60-column pane shows: entries 10..29, so the
-		// reprint starts at 10 and stops before the history above it.
-		expect(h.store.get().paintFrom).toBe(10);
+		// The room the 40-row screen has left after the live frame (measured at
+		// 6 rows there) and the two reserved rows: 32 rows, sixteen two-row
+		// entries, so the reprint starts at 14 and stops before the history above.
+		expect(h.store.get().paintFrom).toBe(14);
+		expect(h.store.get().paintClip).toBeUndefined();
 		expect(h.view.frames.some((frame) => frame.includes(ERASE_VIEWPORT))).toBe(true);
 
 		const frame = h.view.lastFrame() ?? "";
 		// What the erase took away is back, once...
-		expect(appearances(frame, "answer 10")).toBe(1);
+		expect(appearances(frame, "answer 14")).toBe(1);
 		// ...and the rows above the old viewport are not printed into the
 		// scrollback a second time.
+		expect(frame).not.toContain("answer 13");
 		expect(frame).not.toContain("answer 0");
 		// The tail is still the live frame's job and is not duplicated either.
 		expect(appearances(frame, `answer ${entries.length - 1}`)).toBe(1);
@@ -156,13 +168,157 @@ describe("a resize repaints the screen the terminal reflowed", () => {
 
 	// The bounded start belongs to the one repaint that wrote it. A deliberate
 	// wipe empties the screen, so the transcript has to come back whole.
+	test("the reprinted entries plus the measured frame fit inside the viewport", () => {
+		// The invariant that keeps a repaint out of the scrollback: rows printed
+		// after ED 0 must not exceed the rows the terminal has. One row too many
+		// scrolls the top of the reprint into history beside its original copy.
+		const entries = settledRows(30);
+		const rows = 40;
+		const frameHeight = 6;
+		const plan = planResizeRepaint(entries, DARK_THEME, 60, rows, frameHeight, false);
+		expect(plan.from).toBe(14);
+		expect(plan.clip).toBeUndefined();
+		const reprinted = entries
+			.slice(plan.from)
+			.reduce((sum, entry) => sum + entryStaticRows(entry, DARK_THEME, 60, false), 0);
+		expect(reprinted).toBeLessThanOrEqual(rows - frameHeight - 2);
+	});
+
+	test("a tall entry at the top of the repaint is clipped to its visible tail", async () => {
+		// A long answer or tool result taller than the room left would otherwise
+		// be reprinted whole, pushing its excess into history — the measured path
+		// behind repeated content after a resize. The repaint keeps the entry's
+		// tail rows (its newest lines) and nothing above the viewport.
+		const entries: UiEntry[] = [
+			...settledRows(3),
+			{ kind: "assistant", text: `START_MARK ${"z".repeat(2000)} TAIL_MARKER` } as UiEntry,
+		];
+		const h = setup(entries);
+		h.resize(60);
+		await delay(RESIZE_SETTLE_MS + 80);
+		expect(h.store.get().paint).toBe(1);
+		const clip = h.store.get().paintClip;
+		expect(clip?.paint).toBe(1);
+		expect(clip?.rows).toBeGreaterThan(0);
+		expect(clip?.fullRows).toBeGreaterThan(clip?.rows ?? 0);
+		const frame = h.view.lastFrame() ?? "";
+		expect(frame).toContain("TAIL_MARKER");
+		expect(frame).not.toContain("START_MARK");
+		h.finish();
+	});
+
+	test("Ctrl+L after a clipped resize clears the clip and prints the whole transcript", async () => {
+		const entries: UiEntry[] = [
+			...settledRows(3),
+			{ kind: "assistant", text: `START_MARK ${"z".repeat(2000)} TAIL_MARKER` } as UiEntry,
+		];
+		const h = setup(entries);
+		h.resize(60);
+		await delay(RESIZE_SETTLE_MS + 80);
+		expect(h.store.get().paintClip).toBeDefined();
+		h.view.stdin.write("\x0c");
+		await delay(40);
+		expect(h.store.get().paintClip).toBeUndefined();
+		expect(h.store.get().paintFrom).toBe(0);
+		expect(h.view.lastFrame() ?? "").toContain("START_MARK");
+		h.finish();
+	});
+
+	test("interactive: a width resize writes one frame and never more rows than the viewport", async () => {
+		// The debug-mode renderer the other rows use bypasses Ink's log-update and
+		// resize paths, so this row drives a real interactive render into a TTY-
+		// shaped stream and reads the emitted chunks. After ED 0 the bounded
+		// reprint plus the frame must fit in rows - 1 newlines (the rows are not
+		// scrolled into history), and the frame must be written once — not
+		// restored and overwritten.
+		class FakeStdout extends EventEmitter {
+			isTTY = true;
+			chunks: string[] = [];
+			columns: number;
+			rows: number;
+			constructor(columns: number, rows: number) {
+				super();
+				this.columns = columns;
+				this.rows = rows;
+			}
+			write(data: string) {
+				this.chunks.push(data);
+				return true;
+			}
+			resume() {}
+			pause() {}
+			setEncoding() {}
+		}
+		class FakeStdin extends EventEmitter {
+			isTTY = true;
+			write() {}
+			setEncoding() {}
+			setRawMode() {}
+			resume() {}
+			pause() {}
+			ref() {}
+			unref() {}
+			read() {
+				return null;
+			}
+		}
+		const entries: UiEntry[] = [
+			...settledRows(3),
+			{ kind: "assistant", text: `START_MARK ${"z".repeat(2000)} TAIL_MARKER` } as UiEntry,
+		];
+		const faux = fauxProvider([{ text: "n/a" }]);
+		const session = new AgentSession({ model: FAUX_MODEL, deps: { streamFn: faux.streamFn } });
+		const store = createStore<UiState>({ ...initialUiState(), entries });
+		const unsubscribe = connectSessionToStore(session, store);
+		const stdout = new FakeStdout(100, 30);
+		const inkClear: { clear?: () => void } = {};
+		const instance = inkRender(
+			<REPL
+				getSession={() => session}
+				store={store}
+				modelName="test"
+				onExit={() => {}}
+				clearInkFrame={() => inkClear.clear?.()}
+			/>,
+			{
+				stdout: stdout as never,
+				stdin: new FakeStdin() as never,
+				stderr: new FakeStdout(100, 30) as never,
+				debug: false,
+				exitOnCtrlC: false,
+				patchConsole: false,
+				interactive: true,
+			},
+		);
+		inkClear.clear = () => instance.clear();
+		try {
+			await delay(80);
+			stdout.chunks = [];
+			stdout.columns = 60;
+			stdout.emit("resize");
+			await delay(RESIZE_SETTLE_MS + 100);
+			const eraseAt = stdout.chunks.findIndex((chunk) => chunk.includes(ERASE_VIEWPORT));
+			expect(eraseAt).toBeGreaterThanOrEqual(0);
+			const after = stdout.chunks.slice(eraseAt + 1).join("");
+			// One frame, not an old-frame restore followed by the new frame.
+			expect(after.split("Type a message").length - 1).toBe(1);
+			// No more newlines than rows - 1: a newline on the last row scrolls.
+			expect(after.split("\n").length - 1).toBeLessThanOrEqual(29);
+			expect(after).toContain("TAIL_MARKER");
+			expect(after).not.toContain("START_MARK");
+		} finally {
+			unsubscribe();
+			instance.unmount();
+		}
+	});
+
 	test("Ctrl+L after a resize prints the whole transcript again", async () => {
 		const entries = settledRows(30);
 		const h = setup(entries);
 
 		h.resize(60);
 		await delay(RESIZE_SETTLE_MS + 80);
-		expect(h.store.get().paintFrom).toBe(10);
+		expect(h.store.get().paintFrom).toBe(14);
 
 		h.view.stdin.write("\x0c");
 		await delay(40);
