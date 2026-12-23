@@ -96,6 +96,10 @@ describe("seccompFilter", () => {
 		expect(runFilter(program, { arch: AUDIT_X64, nr: 41, arg0: 40 })).toBe(ERRNO_ENOSYS);
 		expect(runFilter(program, { arch: AUDIT_X64, nr: 41, arg0: 1 })).toBe(ALLOW); // AF_UNIX
 		expect(runFilter(program, { arch: AUDIT_X64, nr: 41, arg0: 10 })).toBe(ALLOW); // AF_INET6
+		// The base filter (which the bridge runs under) leaves sibling access alone.
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 438 })).toBe(ALLOW); // pidfd_getfd
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 310 })).toBe(ALLOW); // process_vm_readv
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 311 })).toBe(ALLOW); // process_vm_writev
 	});
 
 	test("a filter loaded on the wrong ABI kills before it can answer for the wrong table", () => {
@@ -146,12 +150,25 @@ describe("seccompCommandFilter", () => {
 		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 0 })).toBe(KILL);
 	});
 
-	test("uses the arm64 socketpair number", () => {
+	test("refuses cross-process fd and memory access to a sibling", () => {
+		const program = commandFilter("x64");
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 438 })).toBe(ERRNO_EPERM); // pidfd_getfd
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 310 })).toBe(ERRNO_EPERM); // process_vm_readv
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 311 })).toBe(ERRNO_EPERM); // process_vm_writev
+		expect(runFilter(program, { arch: AUDIT_X64, nr: 434 })).toBe(ALLOW); // pidfd_open alone is harmless
+	});
+
+	test("uses the arm64 socketpair and sibling access numbers", () => {
 		const program = commandFilter("arm64");
 		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 198, arg0: 1 })).toBe(ERRNO_EPERM);
 		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 199, arg0: 1 })).toBe(ERRNO_EPERM);
+		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 438 })).toBe(ERRNO_EPERM); // pidfd_getfd
+		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 270 })).toBe(ERRNO_EPERM); // process_vm_readv
+		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 271 })).toBe(ERRNO_EPERM); // process_vm_writev
 		// 53 is x86-64's socketpair number; on arm64 it is an unrelated syscall.
 		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 53, arg0: 1 })).toBe(ALLOW);
+		// 310 is x86-64's process_vm_readv number; unrelated on arm64.
+		expect(runFilter(program, { arch: AUDIT_ARM64, nr: 310 })).toBe(ALLOW);
 		expect(seccompCommandFilter("ia32")).toBeUndefined();
 	});
 });

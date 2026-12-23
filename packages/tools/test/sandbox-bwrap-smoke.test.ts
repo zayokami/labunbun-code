@@ -603,6 +603,15 @@ smoke(
 			'    print("PAIR_ALLOWED")',
 			"except OSError as error:",
 			'    print("PAIR_ERR", error.errno)',
+			// A sibling-access syscall refused by the strict filter: pidfd_getfd
+			// (438 on both ABIs) and process_vm_readv (ABI-specific number).
+			"import ctypes, platform",
+			"libc = ctypes.CDLL(None, use_errno=True)",
+			"libc.syscall(438, -1, -1, 0)",
+			'print("PIDFD_ERR", ctypes.get_errno())',
+			'vm_read = 270 if platform.machine() in ("aarch64", "arm64") else 310',
+			"libc.syscall(vm_read, 0, 0, 0, 0, 0, 0)",
+			'print("VM_ERR", ctypes.get_errno())',
 			`s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)`,
 			`s.connect(("127.0.0.1", ${port}))`,
 			's.sendall(b"ping")',
@@ -629,14 +638,17 @@ smoke(
 					resolve({ stdout, stderr, status });
 				});
 			});
-			// 1 is EPERM: the command filter refuses AF_UNIX, while AF_INET to the
-			// loopback bridge still reaches the host through the bridge process.
+			// 1 is EPERM: the command filter refuses AF_UNIX and sibling-process
+			// access, while AF_INET to the loopback bridge still reaches the host
+			// through the bridge process.
 			expect(run.stdout, `stderr: ${run.stderr.slice(0, 300)}`).toContain("UNIX_ERR 1");
 			expect(run.stdout).toContain("PAIR_ERR 1");
+			expect(run.stdout).toContain("PIDFD_ERR 1");
+			expect(run.stdout).toContain("VM_ERR 1");
 			expect(run.stdout).toContain("BRIDGE PING");
 
 			// Control: without the bridge wrapper and without a filter descriptor,
-			// the same probe opens AF_UNIX normally.
+			// the same probe opens AF_UNIX normally (the first six lines only).
 			const controlArgv = buildBwrapArgs(
 				bridgedPolicy(workspace, git),
 				["python3", "-c", script.split("\n").slice(0, 6).join("\n")],

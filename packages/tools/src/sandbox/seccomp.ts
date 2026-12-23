@@ -50,6 +50,13 @@ interface FilterArchitecture {
 	readonly socket: number;
 	/** `socketpair`; its first argument is the address family. */
 	readonly socketpair: number;
+	/**
+	 * Cross-process access to a sibling process (the bridge): `pidfd_getfd`,
+	 * `process_vm_readv`, `process_vm_writev`. Refused with `EPERM` by the
+	 * strict command filter so a command cannot steal the bridge's host socket
+	 * descriptor or read its memory through a pidfd.
+	 */
+	readonly siblingAccess: readonly [number, number, number];
 	/** Whether the ABI shares this architecture's number space with a high-bit variant. */
 	readonly hasX32: boolean;
 }
@@ -61,8 +68,22 @@ interface FilterArchitecture {
  * 32-bit target, and the x32 variant is refused below rather than mapped.
  */
 const ARCHITECTURES: Record<string, FilterArchitecture> = {
-	x64: { audit: 0xc000003e, ioUring: [425, 426, 427], socket: 41, socketpair: 53, hasX32: true },
-	arm64: { audit: 0xc00000b7, ioUring: [425, 426, 427], socket: 198, socketpair: 199, hasX32: false },
+	x64: {
+		audit: 0xc000003e,
+		ioUring: [425, 426, 427],
+		socket: 41,
+		socketpair: 53,
+		siblingAccess: [438, 310, 311],
+		hasX32: true,
+	},
+	arm64: {
+		audit: 0xc00000b7,
+		ioUring: [425, 426, 427],
+		socket: 198,
+		socketpair: 199,
+		siblingAccess: [438, 270, 271],
+		hasX32: false,
+	},
 };
 
 interface Instruction {
@@ -132,6 +153,11 @@ export function seccompFilter(arch: string): Uint8Array | undefined {
  * which runs under the base filter and needs its Unix socket, is a sibling
  * process that was started before this filter existed.
  *
+ * It also refuses `pidfd_getfd` and `process_vm_readv`/`process_vm_writev` with
+ * `EPERM`: a command that cannot call `socket(AF_UNIX)` could otherwise open
+ * the bridge's `/proc/<pid>` and duplicate its host socket descriptor, or read
+ * a sibling's memory. The bridge does not need any of the three.
+ *
  * The refusal is `EPERM` rather than `ENOSYS`: the kernel implements these
  * calls, the sandbox is what refuses them, and a runtime probing for local
  * IPC should see a permission refusal rather than infer a missing feature.
@@ -160,6 +186,12 @@ function buildFilter(arch: string, denyUnix: boolean): Uint8Array | undefined {
 
 	for (const number of table.ioUring) {
 		program.push(jump(BPF_JMP_JEQ_K, number, 0, 1), statement(BPF_RET_K, SECCOMP_RET_ERRNO | ENOSYS));
+	}
+
+	if (denyUnix) {
+		for (const number of table.siblingAccess) {
+			program.push(jump(BPF_JMP_JEQ_K, number, 0, 1), statement(BPF_RET_K, SECCOMP_RET_ERRNO | EPERM));
+		}
 	}
 
 	if (!denyUnix) {
