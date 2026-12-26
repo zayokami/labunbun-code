@@ -14,6 +14,8 @@ commands, and SHA-256 checksums.
 
 ### Changed
 
+- **`/model` now lists only the current API provider's models.** The picker opens directly on the provider the session is already using (type to filter, current model highlighted) instead of showing a provider list first; switching API providers remains explicit with `/model provider/id`. A session with no current model or no offered models for its provider gets a one-line notice with the same command hint.
+
 - **The terminal interface now has a semantic text hierarchy.** A shared `text-hierarchy` module maps title, section, body, secondary metadata, hint, state and focus roles onto Ink's weight/dim/inverse props using the existing theme tokens and terminal capabilities. Titles and group labels are bold, tool/command names and the current choice stand out, metadata is muted without dimming, dim is reserved for legends/placeholders (and falls back to muted text on legacy profiles without SGR 2), and inverse video is reserved for the single focused row, picker option, on-screen key or cursor. Errors, warnings, interrupted results and permission prompts keep their theme weight and marks and are never dimmed; `/help`, dialogs, pickers, the prompt, status line, watch panel, task strip, activity and status cards, queued messages and split transcript all follow the same ladder.
 
 ## 0.1.0.6 (Alpha) — 2026-12-24

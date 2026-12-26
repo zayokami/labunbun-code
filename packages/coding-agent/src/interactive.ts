@@ -134,7 +134,7 @@ import {
 	type UiStartupNote,
 } from "@labunbun/tui";
 import { activitySummaryLine } from "./activity-report.ts";
-import { runApiConfig } from "./api-config.ts";
+import { providerLabel, runApiConfig } from "./api-config.ts";
 import { createAskUserQuestionTool } from "./ask-user.ts";
 import {
 	applyAutocompactAction,
@@ -265,14 +265,7 @@ import {
 } from "./memory.ts";
 import { formatMissionSummary, readMissionRecord, writeMissionRecord } from "./mission-ledger.ts";
 import { noToolCallingNotice, offeredModels } from "./model-offer.ts";
-import {
-	activeProviderIndex,
-	groupModelsByProvider,
-	modelPickerItems,
-	modelPickerTitle,
-	PROVIDER_PICKER_TITLE,
-	providerPickerItems,
-} from "./model-picker.ts";
+import { currentProviderGroup, groupModelsByProvider, modelPickerItems, modelPickerTitle } from "./model-picker.ts";
 import { budgetVerdict, createModelChainResolver, resolveRoles, roleCeilings, roleOrder } from "./model-roles.ts";
 import { loadOutputStylesWithNotes, resolveOutputStyle, withheldProjectOutputStyles } from "./output-styles.ts";
 import { createPlanModeCallbacks, createPlanModeTools, createPlanTasks, type PlanModeCallbacks } from "./plan-mode.ts";
@@ -4708,43 +4701,38 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 					if (notice) pushInfo(handleRef, notice);
 				}
 				// Which models may be offered is a question about what a session can
-				// do, not about how a row looks — see `offeredModels`. They are
-				// grouped by provider so the first dialog stays a short list of
-				// vendors instead of hundreds of models in one place.
+				// do, not about how a row looks — see `offeredModels`. `/model` lists
+				// only the current API provider's models; switching to another
+				// provider stays explicit with `/model provider/id`.
 				const groups = groupModelsByProvider(offeredModels());
+				const group = currentProviderGroup(groups, current);
+				if (group === undefined) {
+					pushInfo(
+						handleRef,
+						current === undefined
+							? "No current model — use /model provider/id to choose one."
+							: `No offered models for ${providerLabel(current.provider)} — use /model provider/id to switch providers.`,
+					);
+					return;
+				}
 				// Read when the picker opens, not cached from startup: `/login` may
 				// have landed since, and the rows must show what that changed.
 				const signIns = await detectSubscriptionSignIns({ home: ctx.home });
-				// Opened on the provider (and then the model) in use, so Enter without
-				// moving anything keeps it rather than switching to the first row.
-				let providerStart = Math.max(activeProviderIndex(groups, current), 0);
-				for (;;) {
-					const providerIndex = await handleRef.pickFromList(
-						PROVIDER_PICKER_TITLE,
-						providerPickerItems(groups, current),
-						{ initialIndex: providerStart },
-					);
-					// Esc in the provider list leaves the command; Esc in a model list
-					// below goes back one level instead (and the Back row does the same).
-					if (providerIndex === null || providerIndex < 0 || providerIndex >= groups.length) return;
-					const group = groups[providerIndex];
-					if (group === undefined) return;
-					providerStart = providerIndex;
-					const activeInGroup =
-						current === undefined
-							? -1
-							: group.models.findIndex((model) => model.provider === current.provider && model.id === current.id);
-					const modelIndex = await handleRef.pickFromList(
-						modelPickerTitle(group),
-						modelPickerItems(group, current, signIns),
-						{ initialIndex: Math.max(activeInGroup, 0) },
-					);
-					if (modelIndex === null || modelIndex === group.models.length) continue;
-					const chosen = group.models[modelIndex];
-					if (chosen === undefined) continue;
-					ctx.switchModel(`${chosen.provider}/${chosen.id}`);
-					return;
-				}
+				// Opened on the model in use, so Enter without moving anything keeps
+				// it rather than switching to the first row.
+				const activeInGroup =
+					current === undefined
+						? -1
+						: group.models.findIndex((model) => model.provider === current.provider && model.id === current.id);
+				const modelIndex = await handleRef.pickFromList(
+					modelPickerTitle(group),
+					modelPickerItems(group, current, signIns),
+					{ initialIndex: Math.max(activeInGroup, 0) },
+				);
+				if (modelIndex === null || modelIndex < 0 || modelIndex >= group.models.length) return;
+				const chosen = group.models[modelIndex];
+				if (chosen === undefined) return;
+				ctx.switchModel(`${chosen.provider}/${chosen.id}`);
 			})();
 			return true;
 		}
