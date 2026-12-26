@@ -121,7 +121,7 @@ Let me analyze the conversation chronologically to capture all essential context
     [The single immediate next action, quoted from the conversation if possible]
 </summary>
 
-Keep sections 1-7 concise and do not duplicate the recent user messages the runtime retains verbatim. Be precise and complete on sections 6, 7, and 9-11: future turns depend on them for continuity.`;
+Keep sections 1-7 concise and do not duplicate the recent user messages the runtime retains verbatim. Be precise and complete on sections 6, 7, and 9-11: future turns depend on them for continuity. Include every section header even when a section has nothing to report; write None rather than omitting it.`;
 
 /**
  * The section headers `SUMMARY_PROMPT` asks for, in order.
@@ -704,26 +704,40 @@ function userText(message: UserMessage): string {
 		.join("\n");
 }
 
-/** Extract recently-touched file paths from tool calls/results, newest first. */
+/** Tools whose call changes the named file, so its current content matters most after a summary. */
+const FILE_MUTATION_TOOLS: ReadonlySet<string> = new Set(["Edit", "Write", "NotebookEdit", "MultiEdit"]);
+
+/**
+ * Extract recently-touched file paths from tool calls, newest first, with files
+ * that were actually modified ahead of files that were only read.
+ *
+ * A Read tells the next context what file existed; an Edit or Write says what
+ * the work changed. Putting the modified set first keeps the re-injection
+ * relevant even when a later probe read five unrelated files, while the
+ * original newest-first order is preserved within each group.
+ */
 export function extractRecentFiles(messages: AgentMessage[], limit = REINJECT_FILE_COUNT): string[] {
-	const seen = new Set<string>();
-	const out: string[] = [];
-	for (let i = messages.length - 1; i >= 0 && out.length < limit; i--) {
+	const order = new Map<string, number>();
+	const mutated = new Set<string>();
+	let next = 0;
+	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i];
-		if (message.role !== "assistant") continue;
+		if (message?.role !== "assistant") continue;
 		for (const block of message.content) {
 			if (block.type !== "toolCall") continue;
 			try {
 				const input = JSON.parse(block.arguments) as Record<string, unknown>;
 				const path = input.file_path ?? input.path ?? input.notebook_path;
-				if (typeof path === "string" && !seen.has(path)) {
-					seen.add(path);
-					out.push(path);
-				}
+				if (typeof path !== "string" || path.length === 0) continue;
+				if (!order.has(path)) order.set(path, next++);
+				if (FILE_MUTATION_TOOLS.has(block.name)) mutated.add(path);
 			} catch {}
 		}
 	}
-	return out;
+	return [...order.entries()]
+		.sort(([a, aOrder], [b, bOrder]) => Number(mutated.has(b)) - Number(mutated.has(a)) || aOrder - bOrder)
+		.slice(0, Math.max(0, limit))
+		.map(([path]) => path);
 }
 
 /**
@@ -1508,7 +1522,13 @@ export class CompactionManager {
 		signal?: AbortSignal,
 		summaryTokenCap = MAX_OUTPUT_TOKENS_RESERVE_CAP,
 	): Promise<{ summary: string; model: string }> {
-		const instruction = focus?.trim() ? `${SUMMARY_PROMPT}\n\nFocus especially on: ${focus.trim()}` : SUMMARY_PROMPT;
+		const rolling = prefix.some(isCompactionBoundary)
+			? "\n\nThis conversation continues from an earlier compaction summary in the transcript. Treat that summary as the current state to update: preserve constraints, decisions, file changes, pending tasks and next step that remain valid, and replace anything the newer messages supersede. Do not restart from scratch or drop a constraint merely because it is not repeated in the newer messages."
+			: "";
+		const focused = focus?.trim()
+			? `${SUMMARY_PROMPT}${rolling}\n\nFocus especially on: ${focus.trim()}`
+			: `${SUMMARY_PROMPT}${rolling}`;
+		const instruction = focused;
 		// The ladder in the order the trade goes — cache first, bytes only under
 		// a refusal. The raw transcript is the rung that reads the cache; each
 		// step below it rewrites bytes and forfeits that, so none is worth
@@ -1641,7 +1661,7 @@ export class CompactionManager {
 	#reinjectFiles(messages: AgentMessage[], budgets: CompactionBudgets): string {
 		const files = extractRecentFiles(messages);
 		if (files.length === 0 || budgets.reinjectChars <= 0 || budgets.reinjectFileChars <= 0) return "";
-		const parts: string[] = ["\n\n---\n\nRecently touched files (re-injected for continuity):"];
+		const parts: string[] = [];
 		let budget = budgets.reinjectChars;
 		for (const path of files) {
 			if (budget <= 0) break;
@@ -1651,7 +1671,8 @@ export class CompactionManager {
 			budget -= slice.length;
 			parts.push(`\n--- ${path} ---\n${slice}`);
 		}
-		return parts.join("\n");
+		if (parts.length === 0) return "";
+		return `\n\n---\n\nRecently touched files (re-injected for continuity):${parts.join("\n")}`;
 	}
 }
 

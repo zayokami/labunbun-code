@@ -332,6 +332,33 @@ describe("extractRecentFiles", () => {
 		];
 		expect(extractRecentFiles(messages)).toEqual(["/new.ts", "/newer.ts", "/old.ts"]);
 	});
+
+	test("modified files move ahead of files that were only read", () => {
+		const messages: AgentMessage[] = [
+			assistantMessage({
+				content: [{ type: "toolCall", id: "1", name: "Edit", arguments: JSON.stringify({ file_path: "/edited.ts" }) }],
+			}),
+			assistantMessage({
+				content: [
+					{ type: "toolCall", id: "2", name: "Read", arguments: JSON.stringify({ file_path: "/read-1.ts" }) },
+					{ type: "toolCall", id: "3", name: "Read", arguments: JSON.stringify({ file_path: "/read-2.ts" }) },
+				],
+			}),
+		];
+		expect(extractRecentFiles(messages)).toEqual(["/edited.ts", "/read-1.ts", "/read-2.ts"]);
+	});
+
+	test("a path that was read and later edited counts as modified once", () => {
+		const messages: AgentMessage[] = [
+			assistantMessage({
+				content: [{ type: "toolCall", id: "1", name: "Edit", arguments: JSON.stringify({ file_path: "/both.ts" }) }],
+			}),
+			assistantMessage({
+				content: [{ type: "toolCall", id: "2", name: "Read", arguments: JSON.stringify({ file_path: "/both.ts" }) }],
+			}),
+		];
+		expect(extractRecentFiles(messages)).toEqual(["/both.ts"]);
+	});
 });
 
 describe("microcompact", () => {
@@ -674,6 +701,16 @@ describe("what a boundary keeps", () => {
 		expect(asked).toContain("the original ask");
 		expect(asked).toContain("the current ask");
 		expect(textOf(second.messages[0] as AgentMessage)).toContain("the current ask");
+
+		// The second pass is told to update the earlier summary as prior state
+		// rather than summarize a fresh conversation; the first pass is not.
+		const firstInstruction = faux.receivedContexts[0]?.messages.at(-1);
+		const secondInstruction = faux.receivedContexts.at(-1)?.messages.at(-1);
+		const textOfMessage = (message: AgentMessage | undefined) =>
+			message?.role === "user" && typeof message.content === "string" ? message.content : "";
+		expect(textOfMessage(firstInstruction)).not.toContain("continues from an earlier compaction summary");
+		expect(textOfMessage(secondInstruction)).toContain("continues from an earlier compaction summary");
+		expect(textOfMessage(secondInstruction)).toContain("Do not restart from scratch");
 	});
 });
 
@@ -704,6 +741,7 @@ describe("SUMMARY_PROMPT", () => {
 		expect(SUMMARY_PROMPT).toContain("previous compaction summaries");
 		expect(SUMMARY_PROMPT).toContain("do not copy every message verbatim");
 		expect(SUMMARY_PROMPT).toContain("Be precise and complete on sections 6, 7, and 9-11");
+		expect(SUMMARY_PROMPT).toContain("write None rather than omitting it");
 	});
 
 	test("the section list and the prompt cannot drift apart", () => {
@@ -919,6 +957,27 @@ describe("CompactionManager", () => {
 					message.content.includes("CURRENT_REQUEST_MARKER"),
 			),
 		).toBe(true);
+	});
+
+	test("a touched file that cannot be read injects no empty section", async () => {
+		const manager = new CompactionManager(CONFIG, {
+			streamFn: fauxProvider([{ text: "<summary>short</summary>", usage: { input: 10, output: 10 } }]).streamFn,
+			summarizerModel: SUMMARIZER,
+			// Every touched path is unreadable, so the boundary must not carry an
+			// empty "Recently touched files" heading.
+			readFile: () => null,
+		});
+		const messages: AgentMessage[] = [
+			userMessage("work"),
+			assistantMessage({
+				content: [{ type: "toolCall", id: "1", name: "Edit", arguments: JSON.stringify({ file_path: "/gone.ts" }) }],
+			}),
+			userMessage("continue"),
+		];
+		const compacted = await manager.compact({ systemPrompt: "sys", messages }, { trigger: "manual" });
+		const boundary = compacted.messages[0];
+		const text = boundary?.role === "user" && typeof boundary.content === "string" ? boundary.content : "";
+		expect(text).not.toContain("Recently touched files");
 	});
 
 	test("a low-yield compaction is not repeated for a context that has barely moved", async () => {
@@ -1318,9 +1377,11 @@ describe("CompactionManager", () => {
 		// part of what a later session loads, so that is the copy under test.
 		const marker = SessionStore.load(store.path).entries.find((e) => e.type === "compaction");
 		if (marker?.type !== "compaction") throw new Error("expected a compaction record");
+		// The modified file is ordered before the later read-only one: the
+		// re-injection preference is also the record's order.
 		expect(marker.preservedFiles).toEqual([
-			{ path: "/gone.ts" },
 			{ path: "/present.ts", hash: createHash("sha256").update("const answer = 42;").digest("hex") },
+			{ path: "/gone.ts" },
 		]);
 	});
 

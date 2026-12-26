@@ -14,6 +14,8 @@ commands, and SHA-256 checksums.
 
 ### Changed
 
+- **Compaction now carries a rolling summary and prioritizes modified files for re-injection.** When the summarized prefix already contains a compaction boundary, the summary instruction tells the model to update that prior state, preserving still-valid decisions and constraints instead of starting over. Re-injected files put files modified by Edit/Write ahead of files that were only read, never emit an empty section when none can be read, and the prompt requires all section headers even when a section is `None`.
+
 - **Compaction budgets now scale with the model window and avoid duplicate summary content.** `compactionBudgets` derives suffix, retained-request, re-injected-file and summary-output budgets from the hard limit (keeping the large-window caps), and a rebuilt boundary over the hard limit now gives up re-injected files, suffix tool results and oldest retained requests in that order. The summary prompt's section 8 became **User Requests and Intent** instead of copying recent messages that the runtime already retains verbatim, and it now treats an earlier compaction summary as prior state rather than a user message.
 
 - **Ink rendering and display pass.** The interactive renderer is explicitly enabled whenever stdin and stdout are TTYs (instead of letting Ink treat any `CI` environment as non-interactive and withhold live frames), while pipes keep the final-frame path. The turn clock moved from the REPL into the status row so its 500 ms tick no longer re-renders the prompt, transcript and overlays; `PromptInput`, the live transcript, streaming preview, split pane and status row are memoized with stable callbacks so unrelated store updates skip their work.
