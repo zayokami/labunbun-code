@@ -81,7 +81,7 @@ A headless run has no dialog. The tool does not load the definitions of an unapp
 | `providers` | An object of providers you define | User |
 | `pricing` | An object of model prices | User |
 | `cache` | An object of cache settings | User |
-| `swarm` | An object with `enabled`, `agents`, `models`, `context`, `maxTurns`, `maxCostUSD`, `stallNoticeMinutes`, `maxFixRounds`, `autoFix`, `taskCardChars`, `errorSummaryChars`, `maxMessagesPerRun`, `maxMessageChars`, `maxNotesPerRun`, `maxNotes`, `maxNoteChars`, `noteTtlMinutes` | User |
+| `swarm` | An object with `enabled`, `agents`, `models`, `modelPolicy`, `context`, `maxTurns`, `maxCostUSD`, `maxConcurrent`, `stallNoticeMinutes`, `maxFixRounds`, `autoFix`, `taskCardChars`, `errorSummaryChars`, `maxMessagesPerRun`, `maxMessageChars`, `maxNotesPerRun`, `maxNotes`, `maxNoteChars`, `noteTtlMinutes` | User |
 | `language` | The language of the answers, as free text. For example `Chinese` or `zh-CN`. | User |
 | `outputStyle` | The name of an output style file, without `.md`. | User |
 | `mcpServers` | An object of MCP servers | User |

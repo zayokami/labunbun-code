@@ -54,9 +54,11 @@ Only the user tier may set `swarm`.
 | `swarm.enabled` | `true` | Enable `/swarm`, the `@tag` routing and the `swarm it` trigger |
 | `swarm.agents` | `4` | Total seats including lead, 2..30 |
 | `swarm.models` | `{}` | Model refs by seat id, role, or `worker`; unset/`"session"` follows the session model |
+| `swarm.modelPolicy` | `"auto"` | `"auto"` routes unconfigured routine worker roles to `roles.light` when that seat resolves; explicit refs always win. `"manual"` leaves every unconfigured seat on the session model |
 | `swarm.context` | `"task"` | `"task"` destroys a worker session at task completion; `"session"` keeps it |
 | `swarm.maxTurns` | unset | Turn cap per seat run |
 | `swarm.maxCostUSD` | unset | Whole-swarm spend ceiling (priced turns; unpriced seats are marked in status) |
+| `swarm.maxConcurrent` | `8` | Maximum seats running at once, 1..30; extra task wakes, messages and urgent notes wait in a priority queue (user work, then board tasks, lead/peer messages, notes) |
 | `swarm.stallNoticeMinutes` | `5` | Quiet-seat notice threshold; `0` disables |
 | `swarm.maxFixRounds` | `3` | Repair rounds before escalation to the lead |
 | `swarm.autoFix` | `true` | Dispatcher repairs failed build/verify runs |
@@ -80,3 +82,6 @@ Pricing comes from the model catalog and `settings.pricing` overrides (`computeC
 - Status snapshots to the TUI/ledger are coalesced to at most four per second; start and stop flush immediately, and the coalescing timer is unref'd so it never holds the process open.
 - `/swarm status` keeps the card bounded: at most 10 detail rows (lead and busy seats first) plus a `/swarm status full` hint, while the full view writes all seat lines to the transcript.
 - Broadcast budget cost is capped at `maxMessagesPerRun`, and the note board capacity scales with the seat count.
+- `swarm.maxConcurrent` (default 8) caps simultaneous seats. Wakes beyond the cap queue instead of rejecting or overloading the provider; when a run ends the next queued work starts in priority order (user work, board tasks, lead/peer messages, notes). A message to an already-running seat joins that run's follow-up queue without consuming a new slot. `/swarm status` shows the queued count.
+- With `swarm.modelPolicy: "auto"` and a configured `roles.light`, routine roles (implementer, builder, researcher, worker) run on the light seat while the lead and verifier stay on the session model; per-seat, per-role and `worker` refs in `swarm.models` always override the policy. A single-model setup (no `roles.light`) changes no models.
+- Each seat's effort scales from the work it was given using `classifyTask`/`taskScaleThinkingLevel`: complex tasks run at `high`, trivial tasks at `low`, and standard tasks or questions keep the provider's own sweet-spot default (`medium` for reasoning models). A level the user pinned with `/think` or `thinkingLevel` wins for every seat. Status lines show the active dynamic effort beside the seat state (for example `live/high`).

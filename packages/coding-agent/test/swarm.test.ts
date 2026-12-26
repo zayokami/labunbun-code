@@ -22,6 +22,7 @@ import {
 	clampSwarmAgents,
 	DEFAULT_SWARM_AGENTS,
 	modelRefForSeat,
+	resolveSwarmModels,
 	SESSION_MODEL_REF,
 	SWARM_MAX_AGENTS,
 	SWARM_MIN_AGENTS,
@@ -630,6 +631,177 @@ describe("SwarmBand", () => {
 		const noted = await noteTool.call({ to: "w1", text: "remember", kind: "idea" }, {} as never);
 		expect(noted.isError).toBe(false);
 		expect((noted.content[0] as { text: string }).text).toBe("w1:idea:remember:false");
+	});
+});
+
+describe("swarm model policy", () => {
+	test("auto routes unconfigured routine roles to the light seat and keeps lead/verifier on the session model", () => {
+		const seats = buildSwarmSeats(6);
+		const models = resolveSwarmModels(undefined, seats, { roleModels: { light: "cheap/light" } });
+		const ref = (id: string) =>
+			modelRefForSeat(
+				models,
+				at(
+					seats,
+					seats.findIndex((seat) => seat.id === id),
+				),
+			);
+		expect(ref("lead")).toBe(SESSION_MODEL_REF);
+		expect(ref("w2")).toBe(SESSION_MODEL_REF); // verifier
+		expect(ref("w1")).toBe("cheap/light"); // implementer
+		expect(ref("w3")).toBe("cheap/light"); // builder
+		expect(ref("w4")).toBe("cheap/light"); // researcher
+		expect(ref("w5")).toBe("cheap/light"); // worker
+	});
+
+	test("explicit seat, role and worker refs win over auto; manual and no light seat leave models unchanged", () => {
+		const seats = buildSwarmSeats(5);
+		const configured = { w1: "seat/custom", builder: "role/builder" };
+		const auto = resolveSwarmModels(configured, seats, { roleModels: { light: "cheap/light" } });
+		expect(modelRefForSeat(auto, at(seats, 1))).toBe("seat/custom");
+		expect(modelRefForSeat(auto, at(seats, 3))).toBe("role/builder");
+		// Verifier has no explicit entry and is never auto-downgraded.
+		expect(modelRefForSeat(auto, at(seats, 2))).toBe(SESSION_MODEL_REF);
+		expect(configured).toEqual({ w1: "seat/custom", builder: "role/builder" });
+		const withWorker = resolveSwarmModels({ worker: "generic/worker" }, seats, {
+			roleModels: { light: "cheap/light" },
+		});
+		expect(modelRefForSeat(withWorker, at(seats, 1))).toBe("generic/worker");
+		expect(auto.w4).toBe("cheap/light");
+		const manual = resolveSwarmModels(undefined, seats, { policy: "manual", roleModels: { light: "cheap/light" } });
+		expect(manual).toEqual({});
+		expect(resolveSwarmModels(undefined, seats, { policy: "auto", roleModels: {} })).toEqual({});
+	});
+});
+
+describe("swarm concurrency and adaptive effort", () => {
+	function messageText(context: Context): string {
+		return context.messages
+			.map((message) =>
+				typeof message.content === "string"
+					? message.content
+					: message.content
+							.filter((block): block is { type: "text"; text: string } => block.type === "text")
+							.map((block) => block.text)
+							.join(" "),
+			)
+			.join(" ");
+	}
+
+	test("maxConcurrent queues extra wakes, drains them on completion and lets user work jump the queue", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-swarm-concurrency-"));
+		try {
+			const started: string[] = [];
+			const releases: Array<() => void> = [];
+			async function* gatedStream(_model: Model, context: Context): AsyncGenerator<AssistantMessageEvent> {
+				const text = messageText(context);
+				started.push(text.includes("marker-w1") ? "w1" : text.includes("marker-w2") ? "w2" : "lead");
+				await new Promise<void>((resolve) => releases.push(resolve));
+				yield doneEvent();
+			}
+			const band = new SwarmBand({
+				seats: buildSwarmSeats(3),
+				models: {},
+				cwd: dir,
+				streamFn: gatedStream,
+				allTools: [],
+				model: () => MODEL,
+				resolveModel: () => MODEL,
+				canRunModel: () => true,
+				maxConcurrent: 1,
+			});
+			const first = band.deliver({ kind: "user" }, "w1", "marker-w1");
+			expect(first.receipts[0]?.status).toBe("woken");
+			const second = band.deliver({ kind: "member", id: "lead" }, "w2", "marker-w2");
+			expect(second.ok).toBe(true);
+			expect(second.receipts[0]?.status).toBe("queued");
+			const urgent = band.deliver({ kind: "user" }, "lead", "user urgent work");
+			expect(urgent.receipts[0]?.status).toBe("queued");
+			expect(band.pendingCount).toBe(2);
+			await settle();
+			expect(started).toEqual(["w1"]);
+			releases[0]?.();
+			await new Promise<void>((resolve) => setTimeout(resolve, 50));
+			expect(started).toEqual(["w1", "lead"]);
+			expect(band.pendingCount).toBe(1);
+			releases[1]?.();
+			await new Promise<void>((resolve) => setTimeout(resolve, 50));
+			expect(started).toEqual(["w1", "lead", "w2"]);
+			expect(band.pendingCount).toBe(0);
+			releases[2]?.();
+			await settle();
+			band.off();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("seats scale effort from the delivered task: complex high, trivial low, answer default, pinned wins", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-swarm-effort-"));
+		try {
+			const seen: Array<{ marker: string; level: string | undefined }> = [];
+			async function* effortStream(
+				_model: Model,
+				context: Context,
+				options?: { thinkingLevel?: string },
+			): AsyncGenerator<AssistantMessageEvent> {
+				const text = messageText(context);
+				const marker = text.includes("marker-w1") ? "w1" : text.includes("marker-w2") ? "w2" : "lead";
+				seen.push({ marker, level: options?.thinkingLevel });
+				yield doneEvent();
+			}
+			const band = new SwarmBand({
+				seats: buildSwarmSeats(3),
+				models: {},
+				cwd: dir,
+				streamFn: effortStream,
+				allTools: [],
+				model: () => MODEL,
+				resolveModel: () => MODEL,
+				canRunModel: () => true,
+			});
+			band.deliver({ kind: "user" }, "w1", "marker-w1 Refactor the entire codebase and migrate every module");
+			await settle();
+			band.deliver({ kind: "user" }, "w2", "marker-w2 fix the typo");
+			await settle();
+			band.deliver({ kind: "user" }, "lead", "explain the parser flow");
+			await settle();
+			expect(seen).toEqual([
+				{ marker: "w1", level: "high" },
+				{ marker: "w2", level: "low" },
+				{ marker: "lead", level: undefined },
+			]);
+			expect(band.status().find((entry) => entry.id === "w1")?.effort).toBe("high");
+			expect(band.status().find((entry) => entry.id === "lead")?.effort).toBeUndefined();
+			band.off();
+
+			const pinned: Array<string | undefined> = [];
+			async function* pinnedStream(
+				_model: Model,
+				_context: Context,
+				options?: { thinkingLevel?: string },
+			): AsyncGenerator<AssistantMessageEvent> {
+				pinned.push(options?.thinkingLevel);
+				yield doneEvent();
+			}
+			const fixed = new SwarmBand({
+				seats: buildSwarmSeats(2),
+				models: {},
+				cwd: dir,
+				streamFn: pinnedStream,
+				allTools: [],
+				model: () => MODEL,
+				resolveModel: () => MODEL,
+				canRunModel: () => true,
+				thinkingLevel: () => "max",
+			});
+			fixed.deliver({ kind: "user" }, "w1", "Refactor the entire codebase and migrate every module");
+			await settle();
+			expect(pinned).toEqual(["max"]);
+			fixed.off();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 

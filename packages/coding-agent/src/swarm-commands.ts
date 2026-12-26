@@ -55,9 +55,12 @@ import {
 	buildSwarmSeats,
 	clampSwarmAgents,
 	DEFAULT_SWARM_AGENTS,
+	resolveSwarmModels,
 	SWARM_MAX_AGENTS,
 	SWARM_MIN_AGENTS,
+	type SwarmModelPolicy,
 	type SwarmModels,
+	type SwarmRoleModelRefs,
 	type SwarmSeat,
 } from "./swarm-config.ts";
 import {
@@ -172,9 +175,13 @@ export interface SwarmSurfaceDeps {
 	context?: SwarmContext;
 	enabled?: boolean;
 	initialModels?: SwarmModels | null;
+	/** Default `auto`: unconfigured worker roles follow `roles.light` when one resolves. */
+	modelPolicy?: SwarmModelPolicy;
+	roleModels?: () => SwarmRoleModelRefs;
 	initialAgents?: number;
 	maxTurns?: number;
 	maxCostUSD?: number;
+	maxConcurrent?: number;
 	stallNoticeMinutes?: number;
 	maxFixRounds?: number;
 	autoFix?: boolean;
@@ -261,7 +268,7 @@ const STATUS_CARD_MAX_ROWS = 10;
 export function seatStatusRow(entry: SwarmSeatStatus): [string, string] {
 	return [
 		`[${entry.tag}] (${entry.role})`,
-		`${entry.model}${entry.pendingRef ? ` — waiting on ${entry.pendingRef}` : ""} · ${entry.state} · ${entry.turns} turns · $${entry.costUSD.toFixed(4)}${entry.unpriced ? " unpriced" : ""}${
+		`${entry.model}${entry.pendingRef ? ` — waiting on ${entry.pendingRef}` : ""} · ${entry.state}${entry.effort ? `/${entry.effort}` : ""} · ${entry.turns} turns · $${entry.costUSD.toFixed(4)}${entry.unpriced ? " unpriced" : ""}${
 			entry.lastActivity ? ` · ${entry.lastActivity}` : ""
 		}`,
 	];
@@ -387,9 +394,14 @@ export function createSwarmSurface(deps: SwarmSurfaceDeps): SwarmSurface {
 		};
 		saveState();
 		const seats = buildSwarmSeats(configuredAgents);
+		const models = resolveSwarmModels(configuredModels, seats, {
+			policy: deps.modelPolicy,
+			roleModels: deps.roleModels?.(),
+		});
 		const next = new SwarmBand({
 			seats,
-			models: configuredModels,
+			models,
+			maxConcurrent: deps.maxConcurrent,
 			cwd: deps.cwd,
 			taskStore: deps.taskStore,
 			context: deps.context,
@@ -640,10 +652,11 @@ export function createSwarmSurface(deps: SwarmSurfaceDeps): SwarmSurface {
 				}
 			}
 			const running = members.filter((entry) => entry.state === "live").length;
+			const queued = current.pendingCount;
 			const turns = members.reduce((sum, entry) => sum + entry.turns, 0);
 			const cost = members.reduce((sum, entry) => sum + entry.costUSD, 0);
 			deps.notify(
-				`Swarm: ${running}/${members.length} running · ${turns} turns · $${cost.toFixed(4)}${current.active ? "" : " · stopped"} · ${current.noteStore.size} note(s)`,
+				`Swarm: ${running}/${members.length} running${queued > 0 ? ` · ${queued} queued` : ""} · ${turns} turns · $${cost.toFixed(4)}${current.active ? "" : " · stopped"} · ${current.noteStore.size} note(s)`,
 			);
 			if (state.lifetime.swarms > 0) {
 				deps.notify(

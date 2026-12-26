@@ -30,6 +30,54 @@ export interface SwarmSeat {
 /** Per-seat / per-role model refs: `provider/id`, or `"session"` for the live session model. */
 export type SwarmModels = Record<string, string>;
 
+/** `auto` routes routine worker roles to the configured light seat; explicit refs always win. */
+export type SwarmModelPolicy = "manual" | "auto";
+
+export interface SwarmRoleModelRefs {
+	/** `roles.light`, the cheap seat for mechanical work, when one resolved. */
+	light?: string;
+}
+
+function hasRef(models: SwarmModels, key: string): boolean {
+	const value = models[key];
+	return typeof value === "string" && value.trim() !== "";
+}
+
+/** Whether the user configured a model for this seat directly, by role, or via `worker`. */
+function seatModelConfigured(models: SwarmModels, seat: SwarmSeat): boolean {
+	if (hasRef(models, seat.id) || hasRef(models, seat.role)) return true;
+	return seat.role !== "lead" && hasRef(models, "worker");
+}
+
+/**
+ * Resolve the model map handed to a band.
+ *
+ * Explicit seat, role and `worker` refs always win. With `modelPolicy: "auto"`
+ * (the default), seats that have no explicit ref and are not the lead or the
+ * verifier follow `roles.light` when one is configured: research, building and
+ * routine edits run on the cheaper seat, while planning and independent
+ * verification stay on the session model. With no light seat configured (a
+ * single-model setup) every seat stays on the session model and depth is
+ * controlled by per-seat effort instead.
+ */
+export function resolveSwarmModels(
+	configured: SwarmModels | undefined,
+	seats: readonly SwarmSeat[],
+	options: { policy?: SwarmModelPolicy; roleModels?: SwarmRoleModelRefs } = {},
+): SwarmModels {
+	const base: SwarmModels = { ...(configured ?? {}) };
+	if ((options.policy ?? "auto") !== "auto") return base;
+	const light = options.roleModels?.light?.trim();
+	if (!light) return base;
+	const resolved: SwarmModels = { ...base };
+	for (const seat of seats) {
+		if (seat.role === "lead" || seat.role === "verifier") continue;
+		if (seatModelConfigured(base, seat)) continue;
+		resolved[seat.id] = light;
+	}
+	return resolved;
+}
+
 /** Clamp a configured agent count to the supported range. */
 export function clampSwarmAgents(value: number | undefined): number {
 	const count = value === undefined || !Number.isFinite(value) ? DEFAULT_SWARM_AGENTS : Math.floor(value);

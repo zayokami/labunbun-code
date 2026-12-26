@@ -444,6 +444,10 @@ export const SettingsSchema = z.object({
 			agents: z.number().int().min(2).max(30).optional(),
 			/** Model refs keyed by seat id, role, or "worker"; default "session". */
 			models: z.record(z.string(), z.string()).optional(),
+			/** "auto" (default) routes unconfigured worker roles to roles.light when set. */
+			modelPolicy: z.enum(["manual", "auto"]).optional(),
+			/** Maximum seats allowed to run at once; extra wakes wait in a priority queue. */
+			maxConcurrent: z.number().int().min(1).max(30).optional(),
 			/** Worker conversation lifetime; "task" creates/destroys around a task. */
 			context: z.enum(["task", "session"]).optional(),
 			maxTurns: z.number().int().positive().optional(),

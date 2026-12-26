@@ -2532,9 +2532,15 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		enabled: settings.swarm?.enabled !== false,
 		context: settings.swarm?.context ?? "task",
 		initialModels: settings.swarm?.models ?? null,
+		modelPolicy: settings.swarm?.modelPolicy,
+		roleModels: () => {
+			const light = resolvedRoles.light.model;
+			return light ? { light: `${light.provider}/${light.id}` } : {};
+		},
 		initialAgents: settings.swarm?.agents,
 		maxTurns: settings.swarm?.maxTurns,
 		maxCostUSD: settings.swarm?.maxCostUSD,
+		maxConcurrent: settings.swarm?.maxConcurrent,
 		stallNoticeMinutes: settings.swarm?.stallNoticeMinutes,
 		maxFixRounds: settings.swarm?.maxFixRounds,
 		autoFix: settings.swarm?.autoFix,

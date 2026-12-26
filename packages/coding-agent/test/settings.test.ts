@@ -246,6 +246,17 @@ describe("SettingsSchema", () => {
 		expect(SettingsSchema.parse({ swarm: {} }).swarm?.agents).toBeUndefined();
 	});
 
+	test("a swarm block accepts model policy and a bounded concurrency cap", () => {
+		expect(SettingsSchema.parse({ swarm: { modelPolicy: "auto" } }).swarm?.modelPolicy).toBe("auto");
+		expect(SettingsSchema.parse({ swarm: { modelPolicy: "manual" } }).swarm?.modelPolicy).toBe("manual");
+		expect(SettingsSchema.safeParse({ swarm: { modelPolicy: "smart" } }).success).toBe(false);
+		expect(SettingsSchema.parse({ swarm: { maxConcurrent: 8 } }).swarm?.maxConcurrent).toBe(8);
+		expect(SettingsSchema.parse({ swarm: { maxConcurrent: 30 } }).swarm?.maxConcurrent).toBe(30);
+		expect(SettingsSchema.safeParse({ swarm: { maxConcurrent: 0 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { maxConcurrent: 31 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { maxConcurrent: 2.5 } }).success).toBe(false);
+	});
+
 	test("autoFix is a switch, not a budget", () => {
 		expect(SettingsSchema.parse({ swarm: { autoFix: false } }).swarm?.autoFix).toBe(false);
 		expect(SettingsSchema.parse({ swarm: { autoFix: true } }).swarm?.autoFix).toBe(true);

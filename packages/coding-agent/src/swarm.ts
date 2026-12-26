@@ -15,6 +15,7 @@ import {
 	AgentSession,
 	type AnyTool,
 	buildTool,
+	classifyTask,
 	collectReadOnlyToolNames,
 	evaluatePermissions,
 	type NetworkAxis,
@@ -22,6 +23,7 @@ import {
 	type PermissionRule,
 	type SandboxMode,
 	type SpillWriter,
+	taskScaleThinkingLevel,
 } from "@labunbun/agent";
 import {
 	type AgentMessage,
@@ -68,6 +70,8 @@ const DEFAULT_MAX_NOTE_CHARS = 500;
 const DEFAULT_MAX_NOTES_PER_RUN = 12;
 const DEFAULT_STALL_NOTICE_MS = 300_000;
 const DEFAULT_WATCHDOG_INTERVAL_MS = 30_000;
+/** Default cap on simultaneously running seats; the rest wait in a priority queue. */
+export const DEFAULT_MAX_CONCURRENT = 8;
 
 // ---------------------------------------------------------------------------
 // Envelopes and transcript lines
@@ -491,6 +495,8 @@ export interface SwarmSeatStatus {
 	unpriced: boolean;
 	lastActivity: string | null;
 	messages: number;
+	/** Dynamic effort chosen from the delivered task when the user has not pinned one. */
+	effort?: ThinkingLevel;
 }
 
 export interface SwarmStateSnapshot {
@@ -525,9 +531,16 @@ interface MemberRuntime {
 	pendingDispose: boolean;
 	messagesThisRun: number;
 	notesThisRun: number;
+	/** Task-scaled effort for this seat, overridden by any level the user pinned. */
+	effort: ThinkingLevel | undefined;
 	/** Incremental cost cache for the live session: only new messages are priced. */
 	sessionCost: { session: AgentSession; messages: AgentMessage[]; count: number; usd: number } | undefined;
 }
+
+type PendingWake =
+	| { kind: "message"; target: string; from: SwarmSender; text: string; wake: boolean; priority: number }
+	| { kind: "note"; target: string; from: SwarmSender; priority: number }
+	| { kind: "task"; seatId: string; card: string; task: AgentTask; priority: number };
 
 export interface SwarmBandOptions {
 	seats?: readonly SwarmSeat[];
@@ -550,6 +563,8 @@ export interface SwarmBandOptions {
 	compactionTuning?: CompactionTuning;
 	maxTurns?: number;
 	maxCostUSD?: number;
+	/** Maximum seats allowed to run at once; extra wakes wait in a priority queue. */
+	maxConcurrent?: number;
 	stallNoticeMs?: number;
 	watchdogIntervalMs?: number;
 	maxMessagesPerRun?: number;
@@ -584,6 +599,8 @@ export class SwarmBand {
 	readonly #maxMessagesPerRun: number;
 	readonly #maxMessageChars: number;
 	readonly #maxNotesPerRun: number;
+	readonly #maxConcurrent: number;
+	#queue: PendingWake[] = [];
 	#active = true;
 	#task = "";
 	#held = new Map<string, string[]>();
@@ -602,6 +619,7 @@ export class SwarmBand {
 		this.#maxMessagesPerRun = Math.max(1, options.maxMessagesPerRun ?? DEFAULT_MAX_MESSAGES_PER_RUN);
 		this.#maxMessageChars = Math.max(1, options.maxMessageChars ?? DEFAULT_MAX_MESSAGE_CHARS);
 		this.#maxNotesPerRun = Math.max(1, options.maxNotesPerRun ?? DEFAULT_MAX_NOTES_PER_RUN);
+		this.#maxConcurrent = Math.max(1, Math.floor(options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT));
 		this.#noteStore =
 			options.noteStore ??
 			new SwarmNoteStore({
@@ -657,7 +675,7 @@ export class SwarmBand {
 			this.#dispatcher = new BlackboardDispatcher({
 				store: options.taskStore,
 				seats: seatIds,
-				isBusy: (seat) => this.#members.get(seat)?.session?.isRunning ?? false,
+				isBusy: (seat) => this.#members.get(seat)?.session?.isRunning === true || this.#isQueued(seat),
 				wake: (seat, card, task) => this.#wakeForTask(seat, card, task),
 				release: (seat, task) => this.#releaseSeat(seat, task),
 				notice: (line) => options.onNotice?.(line),
@@ -700,6 +718,11 @@ export class SwarmBand {
 
 	get noteStore(): SwarmNoteStore {
 		return this.#noteStore;
+	}
+
+	/** Wakes waiting for a concurrency slot. */
+	get pendingCount(): number {
+		return this.#queue.length;
 	}
 
 	boardReport(): BoardReport | undefined {
@@ -824,6 +847,8 @@ export class SwarmBand {
 				}
 			}
 			const dropped = [...this.#held.values()].reduce((count, list) => count + list.length, 0);
+			const queued = this.#queue.length;
+			this.#queue = [];
 			this.#held.clear();
 			// Notes are scratch state for the swarm that left them; they do not
 			// outlive the seats.
@@ -832,6 +857,9 @@ export class SwarmBand {
 				this.#options.report?.(
 					`[swarm] ${dropped} undelivered swarm message${dropped === 1 ? "" : "s"} dropped at stop.`,
 				);
+			}
+			if (queued > 0) {
+				this.#options.report?.(`[swarm] ${queued} queued wake${queued === 1 ? "" : "s"} dropped at stop.`);
 			}
 			try {
 				this.#options.onDisband?.();
@@ -862,8 +890,61 @@ export class SwarmBand {
 				unpriced: model.pricing === undefined,
 				lastActivity: member.lastActivity,
 				messages: member.session?.messages.length ?? 0,
+				effort: member.effort,
 			};
 		});
+	}
+
+	#activeRuns(): number {
+		let count = 0;
+		for (const member of this.#members.values()) {
+			if (member.session?.isRunning === true) count++;
+		}
+		return count;
+	}
+
+	#hasSlot(): boolean {
+		return this.#activeRuns() < this.#maxConcurrent;
+	}
+
+	#isQueued(seatId: string): boolean {
+		return this.#queue.some((entry) => (entry.kind === "task" ? entry.seatId : entry.target) === seatId);
+	}
+
+	#enqueue(entry: PendingWake): void {
+		let at = this.#queue.length;
+		while (at > 0 && (this.#queue[at - 1]?.priority ?? 0) > entry.priority) at--;
+		this.#queue.splice(at, 0, entry);
+	}
+
+	#messagePriority(from: SwarmSender): number {
+		if (from.kind === "user") return 0;
+		if (from.kind === "member" && this.#members.get(from.id)?.seat.role === "lead") return 1;
+		return 2;
+	}
+
+	#drainQueue(): void {
+		if (!this.#active) return;
+		while (this.#queue.length > 0 && this.#hasSlot()) {
+			const entry = this.#queue.shift();
+			if (!entry) break;
+			if (entry.kind === "message") {
+				this.#deliverOneNow(entry.from, entry.target, entry.text, { wake: entry.wake });
+			} else if (entry.kind === "note") {
+				this.#wakeForNoteNow(entry.from, entry.target);
+			} else {
+				this.#wakeForTaskNow(entry.seatId, entry.card, entry.task);
+			}
+		}
+	}
+
+	#setEffort(member: MemberRuntime, text: string): void {
+		member.effort = taskScaleThinkingLevel(classifyTask(text));
+	}
+
+	#taskEffort(task: AgentTask): string {
+		const description = typeof task.description === "string" ? task.description : "";
+		return `${task.subject}\n${description}`;
 	}
 
 	/**
@@ -981,6 +1062,46 @@ export class SwarmBand {
 
 	#deliverOne(from: SwarmSender, target: string | "main", text: string, opts?: { wake?: boolean }): DeliveryReceipt {
 		const wake = opts?.wake ?? true;
+		if (target === "main") return this.#deliverOneNow(from, target, text, opts);
+		const member = this.#members.get(target);
+		if (!member) return { to: target, status: "refused", reason: `unknown member "${target}"` };
+		if (member.state === "stopped") {
+			if (!wake) {
+				this.#hold(target, from, text);
+				return { to: target, status: "held" };
+			}
+			if (from.kind !== "user") {
+				return this.#stoppedRefusal(member);
+			}
+			if (!this.#hasSlot()) {
+				this.#enqueue({ kind: "message", target, from, text, wake, priority: this.#messagePriority(from) });
+				return { to: target, status: "queued" };
+			}
+			return this.#deliverOneNow(from, target, text, opts);
+		}
+		if (!wake && !(member.session?.isRunning ?? false)) {
+			this.#hold(target, from, text);
+			return { to: target, status: "held" };
+		}
+		// A follow-up to an already-running seat shares that run; only a wake that
+		// would start a new run has to wait for a concurrency slot.
+		if (!(member.session?.isRunning ?? false) && !this.#hasSlot()) {
+			this.#enqueue({ kind: "message", target, from, text, wake, priority: this.#messagePriority(from) });
+			return { to: target, status: "queued" };
+		}
+		return this.#deliverOneNow(from, target, text, opts);
+	}
+
+	#stoppedRefusal(member: MemberRuntime): DeliveryReceipt {
+		return {
+			to: member.seat.id,
+			status: "refused",
+			reason: `[${member.seat.tag}] is stopped after a failed run — only the user can revive it (/swarm say ${member.seat.id} <task>)`,
+		};
+	}
+
+	#deliverOneNow(from: SwarmSender, target: string | "main", text: string, opts?: { wake?: boolean }): DeliveryReceipt {
+		const wake = opts?.wake ?? true;
 		if (target === "main") {
 			const main = this.#options.getMain?.() ?? null;
 			if (!main) return { to: "main", status: "refused", reason: "no main session is connected" };
@@ -999,14 +1120,9 @@ export class SwarmBand {
 				this.#hold(target, from, text);
 				return { to: target, status: "held" };
 			}
-			if (from.kind !== "user") {
-				return {
-					to: target,
-					status: "refused",
-					reason: `[${member.seat.tag}] is stopped after a failed run — only the user can revive it (/swarm say ${member.seat.id} <task>)`,
-				};
-			}
+			if (from.kind !== "user") return this.#stoppedRefusal(member);
 			member.state = "idle";
+			this.#setEffort(member, text);
 			const revived = this.#ensureSession(member);
 			this.#tryLateResolve(member);
 			this.#applyAxes(member);
@@ -1017,10 +1133,11 @@ export class SwarmBand {
 			this.#hold(target, from, text);
 			return { to: target, status: "held" };
 		}
+		const wasRunning = member.session?.isRunning ?? false;
+		if (!wasRunning) this.#setEffort(member, text);
 		const session = this.#ensureSession(member);
 		this.#tryLateResolve(member);
 		this.#applyAxes(member);
-		const wasRunning = session.isRunning;
 		session.followUp(this.#release(target, swarmEnvelope(from, text)));
 		return { to: target, status: wasRunning ? "queued" : "woken" };
 	}
@@ -1039,6 +1156,16 @@ export class SwarmBand {
 	}
 
 	#wakeForNote(from: SwarmSender, target: string): boolean {
+		const member = this.#members.get(target);
+		if (!member || member.state === "stopped") return false;
+		if (!(member.session?.isRunning ?? false) && !this.#hasSlot()) {
+			this.#enqueue({ kind: "note", target, from, priority: 3 });
+			return true;
+		}
+		return this.#wakeForNoteNow(from, target);
+	}
+
+	#wakeForNoteNow(from: SwarmSender, target: string): boolean {
 		const member = this.#members.get(target);
 		if (!member || member.state === "stopped") return false;
 		const session = this.#ensureSession(member);
@@ -1112,6 +1239,7 @@ export class SwarmBand {
 			pendingDispose: false,
 			messagesThisRun: 0,
 			notesThisRun: 0,
+			effort: undefined,
 			sessionCost: undefined,
 		};
 	}
@@ -1159,7 +1287,10 @@ export class SwarmBand {
 			maxTurns: options.maxTurns,
 			deps: {
 				streamFn: options.streamFn,
-				thinkingLevel: options.thinkingLevel,
+				// A level the user pinned wins; otherwise the task-scaled effort for
+				// this seat applies (complex -> high, trivial -> low, standard leaves
+				// the provider's own sweet-spot default in place).
+				thinkingLevel: () => options.thinkingLevel?.() ?? member.effort,
 				spillOutput,
 				checkCompaction: wiring.checkCompaction,
 				hooks: {
@@ -1230,7 +1361,24 @@ export class SwarmBand {
 			);
 			return;
 		}
+		if (!(member.session?.isRunning ?? false) && !this.#hasSlot()) {
+			this.#enqueue({ kind: "task", seatId, card, task, priority: 1 });
+			return;
+		}
+		this.#wakeForTaskNow(seatId, card, task);
+	}
+
+	#wakeForTaskNow(seatId: string, card: string, task: AgentTask): void {
+		const member = this.#members.get(seatId);
+		if (!member) return;
+		if (member.state === "stopped") {
+			this.#options.report?.(
+				`[swarm] [${member.seat.tag}] is stopped — task #${task.id} was not delivered. /swarm say ${member.seat.id} <task> revives it.`,
+			);
+			return;
+		}
 		const resumedTask = member.currentTaskId === task.id && member.session !== undefined;
+		if (!(member.session?.isRunning ?? false)) this.#setEffort(member, this.#taskEffort(task));
 		const session = this.#ensureSession(member);
 		if (!resumedTask) {
 			member.messagesThisRun = 0;
@@ -1322,6 +1470,10 @@ export class SwarmBand {
 				if (member.pendingDispose || adHoc || workerTaskDone) this.#disposeMember(member);
 				this.#emitState();
 				this.#dispatcher?.kick();
+				// Release happens on a timer so the ending session's `isRunning` has
+				// cleared before the next queued wake takes the freed slot.
+				const drain = setTimeout(() => this.#drainQueue(), 0);
+				drain.unref?.();
 			}
 		} else if (event.type === "tool_execution_start") {
 			member.lastActivity = `${event.toolName}: running`;
