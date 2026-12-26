@@ -142,6 +142,7 @@ interface CliArgs {
 	gamepad: boolean | null;
 	apply: boolean;
 	force: boolean;
+	allowDangerous: boolean;
 	from: string | null;
 	only: string | null;
 	historyScope: string | null;
@@ -181,6 +182,7 @@ export function parseArgs(argv: string[]): CliArgs {
 		gamepad: null,
 		apply: false,
 		force: false,
+		allowDangerous: false,
 		from: null,
 		only: null,
 		historyScope: null,
@@ -300,6 +302,9 @@ export function parseArgs(argv: string[]): CliArgs {
 			case "--force":
 				args.force = true;
 				break;
+			case "--allow-dangerous":
+				args.allowDangerous = true;
+				break;
 			case "--from":
 				args.from = takeValue(arg);
 				break;
@@ -379,6 +384,8 @@ yoshi options:
       --history-limit <n>      Sessions to import per source (default ${DEFAULT_HISTORY_LIMIT}, 0 for none)
       --apply                  Write the changes (default is a dry run)
       --force                  Overwrite values and files that already exist
+      --allow-dangerous        Carry never-ask modes and disabled sandboxes verbatim
+                               instead of downgrading them for safety
 
   Both \`yoshi\` and \`--yoshi\` run this; \`migrate\` and \`--migrate\` are the
   spellings this command had before it was renamed, and still work.`);
@@ -539,6 +546,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 			from: args.from ?? undefined,
 			apply: args.apply,
 			force: args.force,
+			allowDangerous: args.allowDangerous,
 			only: args.only ?? undefined,
 			historyScope: args.historyScope ?? undefined,
 			historyLimit: args.historyLimit ?? undefined,
@@ -587,6 +595,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 	const yoshiOnlyFlags: Array<[keyof CliArgs, string]> = [
 		["apply", "--apply"],
 		["force", "--force"],
+		["allowDangerous", "--allow-dangerous"],
 		["from", "--from"],
 		["only", "--only"],
 		["historyScope", "--history-scope"],

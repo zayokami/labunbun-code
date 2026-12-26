@@ -1,7 +1,7 @@
 // Shared readers and helpers, the pieces more than one source needs.
 // Long-form design notes: docs/dev/migration-framework.md
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CustomProviderApiId } from "@labunbun/ai";
 import type { HookEventName } from "./hooks.ts";
@@ -22,26 +22,123 @@ import type { RawSettingsInput } from "./settings.ts";
 // what the loader will read.
 import { parseFrontmatter } from "./skills.ts";
 
-export function readJson(path: string): Record<string, unknown> {
+/** Largest source JSON document read into migration memory. */
+export const MAX_SOURCE_JSON_BYTES = 8 * 1024 * 1024;
+/** Largest source text document (memory, rule, agent, command, SKILL.md). */
+export const MAX_SOURCE_TEXT_BYTES = 2 * 1024 * 1024;
+
+export interface SafeReadOptions {
+	/** Called when a file exists but cannot be read safely; absent for a missing file. */
+	onIssue?: (message: string) => void;
+	/** Alternative label for messages, so a report never needs an absolute path. */
+	label?: string;
+	maxBytes?: number;
+}
+
+function readIssue(path: string, options: SafeReadOptions | undefined, reason: string): void {
+	options?.onIssue?.(`${options.label ?? path} ${reason}`);
+}
+
+function readRegularText(path: string, options?: SafeReadOptions): string | null {
+	let stats: ReturnType<typeof lstatSync>;
 	try {
-		if (!existsSync(path)) return {};
-		const parsed = JSON.parse(readFileSync(path, "utf8"));
-		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-			? (parsed as Record<string, unknown>)
-			: {};
-	} catch {
-		// A malformed source file migrates nothing rather than aborting the run:
-		// the other sources are still worth importing.
-		return {};
+		stats = lstatSync(path);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			readIssue(path, options, `could not be read: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		return null;
+	}
+	if (stats.isSymbolicLink()) {
+		readIssue(path, options, "is a symbolic link and was not read");
+		return null;
+	}
+	if (!stats.isFile()) {
+		readIssue(path, options, "is not a regular file and was not read");
+		return null;
+	}
+	const maxBytes = options?.maxBytes ?? MAX_SOURCE_TEXT_BYTES;
+	if (stats.size > maxBytes) {
+		readIssue(path, options, `is larger than ${Math.round(maxBytes / 1024)} KB (${stats.size} bytes) and was not read`);
+		return null;
+	}
+	try {
+		return readFileSync(path, "utf8");
+	} catch (error) {
+		readIssue(path, options, `could not be read: ${error instanceof Error ? error.message : String(error)}`);
+		return null;
 	}
 }
 
-export function readText(path: string): string | null {
+export function readJson(path: string, options?: SafeReadOptions): Record<string, unknown> {
+	const text = readRegularText(path, { ...options, maxBytes: options?.maxBytes ?? MAX_SOURCE_JSON_BYTES });
+	if (text === null) return {};
+	let parsed: unknown;
 	try {
-		return existsSync(path) ? readFileSync(path, "utf8") : null;
-	} catch {
-		return null;
+		parsed = JSON.parse(text);
+	} catch (error) {
+		readIssue(path, options, `is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+		return {};
 	}
+	if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+		return parsed as Record<string, unknown>;
+	}
+	readIssue(path, options, "is not a JSON object");
+	return {};
+}
+
+export function readText(path: string, options?: SafeReadOptions): string | null {
+	return readRegularText(path, options);
+}
+
+export interface StrictJsonResult {
+	value: Record<string, unknown>;
+	/** Set when the file exists but must not be read or parsed; `value` is then empty. */
+	error?: string;
+}
+
+/**
+ * Read a JSON object at a path the migration may later overwrite.
+ *
+ * Unlike {@link readJson}, a failure is returned rather than swallowed: the
+ * caller needs to know that "no settings" means "missing" and not "unparseable",
+ * because overwriting an unparseable settings file would destroy the user's
+ * configuration instead of merging with it. A missing file is a valid empty
+ * object with no error.
+ */
+export function readJsonStrict(path: string, options?: { maxBytes?: number }): StrictJsonResult {
+	let stats: ReturnType<typeof lstatSync>;
+	try {
+		stats = lstatSync(path);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { value: {} };
+		return { value: {}, error: `could not be inspected: ${error instanceof Error ? error.message : String(error)}` };
+	}
+	if (stats.isSymbolicLink()) return { value: {}, error: "is a symbolic link and was not read" };
+	if (!stats.isFile()) return { value: {}, error: "is not a regular file and was not read" };
+	const maxBytes = options?.maxBytes ?? MAX_SOURCE_JSON_BYTES;
+	if (stats.size > maxBytes) {
+		return {
+			value: {},
+			error: `is larger than ${Math.round(maxBytes / 1024)} KB (${stats.size} bytes) and was not read`,
+		};
+	}
+	let text: string;
+	try {
+		text = readFileSync(path, "utf8");
+	} catch (error) {
+		return { value: {}, error: `could not be read: ${error instanceof Error ? error.message : String(error)}` };
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch (error) {
+		return { value: {}, error: `is not valid JSON: ${error instanceof Error ? error.message : String(error)}` };
+	}
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+		return { value: {}, error: "is not a JSON object" };
+	}
+	return { value: parsed as Record<string, unknown> };
 }
 
 // Long-form design notes: docs/dev/migration-framework.md
@@ -54,13 +151,13 @@ export function parseJsonc(text: string): Record<string, unknown> {
 }
 
 /** {@link parseJsonc} over a file, with {@link readJson}'s "migrate nothing" failure. */
-export function readJsonc(path: string): Record<string, unknown> {
+export function readJsonc(path: string, options?: SafeReadOptions): Record<string, unknown> {
+	const text = readRegularText(path, { ...options, maxBytes: options?.maxBytes ?? MAX_SOURCE_JSON_BYTES });
+	if (text === null) return {};
 	try {
-		if (!existsSync(path)) return {};
-		return parseJsonc(readFileSync(path, "utf8"));
-	} catch {
-		// The same trade {@link readJson} makes, and for the same reason: the other
-		// sources are still worth importing.
+		return parseJsonc(text);
+	} catch (error) {
+		readIssue(path, options, `is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
 		return {};
 	}
 }
@@ -153,7 +250,7 @@ export function readAttachments(skillDir: string): Pick<RawFile, "attachments" |
 	const attachments: RawAttachment[] = [];
 	const attachmentSkips: Array<{ relativePath: string; reason: string }> = [];
 	const walk = (dir: string, prefix: string): void => {
-		let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+		let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }>;
 		try {
 			entries = readdirSync(dir, { withFileTypes: true });
 		} catch {
@@ -172,6 +269,10 @@ export function readAttachments(skillDir: string): Pick<RawFile, "attachments" |
 					continue;
 				}
 				walk(full, relativePath);
+				continue;
+			}
+			if (entry.isSymbolicLink()) {
+				attachmentSkips.push({ relativePath, reason: "symbolic link" });
 				continue;
 			}
 			if (!entry.isFile()) continue;
@@ -199,20 +300,48 @@ export function readAttachments(skillDir: string): Pick<RawFile, "attachments" |
 }
 
 /** Skill directories, each contributing its SKILL.md and the files beside it. */
-export function readSkillDirs(skillsRoot: string): RawFile[] {
+export function readSkillDirs(skillsRoot: string, options?: SafeReadOptions): RawFile[] {
 	const out: RawFile[] = [];
+	let rootStats: ReturnType<typeof lstatSync>;
 	try {
-		if (!existsSync(skillsRoot)) return out;
+		rootStats = lstatSync(skillsRoot);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			readIssue(skillsRoot, options, `could not be read: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		return out;
+	}
+	if (rootStats.isSymbolicLink()) {
+		readIssue(skillsRoot, options, "is a symbolic link and was not read");
+		return out;
+	}
+	if (!rootStats.isDirectory()) {
+		readIssue(skillsRoot, options, "is not a directory and was not read");
+		return out;
+	}
+	try {
 		for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
+			if (entry.isSymbolicLink()) {
+				readIssue(
+					join(skillsRoot, entry.name),
+					{ ...options, label: options?.label ? `${options.label}/${entry.name}` : undefined },
+					"is a symbolic link and was not read",
+				);
+				continue;
+			}
 			if (!entry.isDirectory()) continue;
 			const skillDir = join(skillsRoot, entry.name);
-			const content = readText(join(skillDir, "SKILL.md"));
+			const skillPath = join(skillDir, "SKILL.md");
+			const content = readText(skillPath, {
+				...options,
+				label: options?.label ? `${options.label}/${entry.name}/SKILL.md` : skillPath,
+			});
 			if (content === null) continue;
 			const { attachments, attachmentSkips } = readAttachments(skillDir);
-			out.push({ name: entry.name, sourcePath: join(skillDir, "SKILL.md"), content, attachments, attachmentSkips });
+			out.push({ name: entry.name, sourcePath: skillPath, content, attachments, attachmentSkips });
 		}
-	} catch {
-		// unreadable skills dir — contributes nothing
+	} catch (error) {
+		readIssue(skillsRoot, options, `could not be listed: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	return out;
 }
@@ -222,11 +351,11 @@ export const MAX_COMMAND_NAME = 64;
 
 // Long-form design notes: docs/dev/migration-framework.md
 /** Slash-command markdown files, read recursively. */
-export function readCommandFiles(root: string): RawCommands {
+export function readCommandFiles(root: string, options?: SafeReadOptions): RawCommands {
 	const files: RawFile[] = [];
 	const skips: Array<{ path: string; reason: string }> = [];
 	const walk = (dir: string, prefix: string): void => {
-		let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean }>;
+		let entries: Array<{ name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }>;
 		try {
 			entries = readdirSync(dir, { withFileTypes: true });
 		} catch {
@@ -253,9 +382,16 @@ export function readCommandFiles(root: string): RawCommands {
 				skips.push({ path: relativePath, reason: `name would be longer than ${MAX_COMMAND_NAME} characters` });
 				continue;
 			}
-			const content = readText(join(dir, entry.name));
+			let readProblem: string | undefined;
+			const content = readText(join(dir, entry.name), {
+				label: options?.label ? `${options.label}/${relativePath}` : undefined,
+				onIssue: (message) => {
+					readProblem = message;
+					options?.onIssue?.(message);
+				},
+			});
 			if (content === null) {
-				skips.push({ path: relativePath, reason: "unreadable" });
+				skips.push({ path: relativePath, reason: readProblem ?? "unreadable" });
 				continue;
 			}
 			files.push({ name, sourcePath: join(dir, entry.name), content });
@@ -265,27 +401,45 @@ export function readCommandFiles(root: string): RawCommands {
 	return { files, skips };
 }
 
-export function readMarkdownDir(dir: string): RawFile[] {
+export function readMarkdownDir(dir: string, options?: SafeReadOptions): RawFile[] {
 	const out: RawFile[] = [];
+	let stats: ReturnType<typeof lstatSync>;
 	try {
-		if (!existsSync(dir)) return out;
+		stats = lstatSync(dir);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			readIssue(dir, options, `could not be read: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		return out;
+	}
+	if (stats.isSymbolicLink()) {
+		readIssue(dir, options, "is a symbolic link and was not read");
+		return out;
+	}
+	if (!stats.isDirectory()) {
+		readIssue(dir, options, "is not a directory and was not read");
+		return out;
+	}
+	try {
 		for (const name of readdirSync(dir).sort()) {
 			if (!name.endsWith(".md")) continue;
 			const path = join(dir, name);
-			if (!statSync(path).isFile()) continue;
-			const content = readText(path);
+			const content = readText(path, {
+				...options,
+				label: options?.label ? `${options.label}/${name}` : path,
+			});
 			if (content !== null) out.push({ name, sourcePath: path, content });
 		}
-	} catch {
-		// unreadable rules dir — contributes nothing
+	} catch (error) {
+		readIssue(dir, options, `could not be listed: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	return out;
 }
 
 // Long-form design notes: docs/dev/migration-framework.md
 /** Agent definition files (`agents/*.md`), annotated when the frontmatter asks for a model. */
-export function readAgentFiles(dir: string): RawFile[] {
-	const files = readMarkdownDir(dir);
+export function readAgentFiles(dir: string, options?: SafeReadOptions): RawFile[] {
+	const files = readMarkdownDir(dir, options);
 	for (const file of files) {
 		const { data } = parseFrontmatter(file.content);
 		if (data.model) {

@@ -282,5 +282,6 @@ describe("migrate CLI", () => {
 		expect(out).toContain("--only <categories>");
 		expect(out).toContain("--history-scope <s>");
 		expect(out).toContain("--history-limit <n>");
+		expect(out).toContain("--allow-dangerous");
 	});
 });

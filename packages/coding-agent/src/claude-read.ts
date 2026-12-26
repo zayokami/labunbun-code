@@ -7,7 +7,7 @@
  * that is specifically Claude Code's.
  */
 
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import {
 	readAgentFiles,
@@ -34,19 +34,48 @@ export interface RawClaudeCode {
 	agents: RawFile[];
 	/** ~/.claude/commands/**\/*.md — slash commands, imported as skills. */
 	commands: RawCommands;
+	/** Source files that existed but were skipped for a safety or readability reason. */
+	readIssues: string[];
 	present: boolean;
 }
 
 export function readClaudeCode(home: string): RawClaudeCode {
 	const root = join(home, ".claude");
+	const issues: string[] = [];
+	const issue = (message: string): void => {
+		// Report paths home-relative when they are under home, the way the rest
+		// of the migration report renders them.
+		issues.push(message.split(home).join("~"));
+	};
+	let rootReadable = false;
+	try {
+		const stats = lstatSync(root);
+		if (stats.isSymbolicLink()) {
+			issue("~/.claude is a symbolic link and was not read");
+		} else if (!stats.isDirectory()) {
+			issue("~/.claude is not a directory and was not read");
+		} else {
+			rootReadable = true;
+		}
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+			issue(`~/.claude could not be read: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}
+	const underRoot = (path: string, label: string) => (rootReadable ? readText(path, { onIssue: issue, label }) : null);
 	return {
-		settings: readJson(join(root, "settings.json")),
-		state: readJson(join(home, ".claude.json")),
-		memory: readText(join(root, "CLAUDE.md")),
-		skills: readSkillDirs(join(root, "skills")),
-		rules: readMarkdownDir(join(root, "rules")),
-		agents: readAgentFiles(join(root, "agents")),
-		commands: readCommandFiles(join(root, "commands")),
-		present: existsSync(root),
+		settings: rootReadable
+			? readJson(join(root, "settings.json"), { onIssue: issue, label: "~/.claude/settings.json" })
+			: {},
+		state: readJson(join(home, ".claude.json"), { onIssue: issue, label: "~/.claude.json" }),
+		memory: underRoot(join(root, "CLAUDE.md"), "~/.claude/CLAUDE.md"),
+		skills: rootReadable ? readSkillDirs(join(root, "skills"), { onIssue: issue, label: "~/.claude/skills" }) : [],
+		rules: rootReadable ? readMarkdownDir(join(root, "rules"), { onIssue: issue, label: "~/.claude/rules" }) : [],
+		agents: rootReadable ? readAgentFiles(join(root, "agents"), { onIssue: issue, label: "~/.claude/agents" }) : [],
+		commands: rootReadable
+			? readCommandFiles(join(root, "commands"), { onIssue: issue, label: "~/.claude/commands" })
+			: { files: [], skips: [] },
+		readIssues: issues,
+		present: rootReadable || issues.length > 0,
 	};
 }

@@ -408,6 +408,23 @@ export function looksLikeSecretName(name: string): boolean {
 	return SECRET_ENV_MARKERS.some((marker) => upper.includes(marker));
 }
 
+/** Value shapes that identify a credential even under an innocent-looking name. */
+const SECRET_VALUE_PATTERNS = [
+	/\bsk-[A-Za-z0-9_-]{12,}/,
+	/\bsk_(?:live|test)_[A-Za-z0-9]{12,}/,
+	/\bgh[pousr]_[A-Za-z0-9]{20,}/,
+	/\bgithub_pat_[A-Za-z0-9_]{20,}/,
+	/\bAIza[0-9A-Za-z_-]{20,}/,
+	/\bAKIA[0-9A-Z]{16}\b/,
+	/-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+	/\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/i,
+];
+
+/** Whether a value looks like a credential, used only to flag report targets. */
+export function looksLikeSecretValue(value: string): boolean {
+	return SECRET_VALUE_PATTERNS.some((pattern) => pattern.test(value));
+}
+
 // Long-form design notes: docs/dev/migration-framework.md
 /** Short model aliases → labunbun model references. */
 const MODEL_ALIASES: Record<string, string> = {
@@ -542,6 +559,8 @@ export type ClaimScalar = (
 	value: ClaimedScalarValue,
 	from: string,
 	detail: string,
+	/** `downgrade` when the value had to be narrowed for safety on the way in. */
+	action?: MigrationAction,
 ) => void;
 
 // Long-form design notes: docs/dev/migration-framework.md
@@ -552,6 +571,8 @@ export type ClaimModePair = (
 	sandbox: SandboxMode,
 	from: string,
 	detail: string,
+	/** `downgrade` when a dangerous source posture was narrowed for safety. */
+	action?: MigrationAction,
 ) => void;
 
 // Long-form design notes: docs/dev/migration-framework.md
@@ -563,4 +584,6 @@ export type ClaimHooks = (
 	detail: string,
 	/** `downgrade` when something of the source's hook block did not come across. */
 	action?: MigrationAction,
+	/** Whether a hook command appears to carry a credential. */
+	containsSecret?: boolean,
 ) => void;

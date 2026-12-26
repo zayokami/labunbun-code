@@ -2,7 +2,7 @@
 // The conversion is lossy on purpose, list and read are two phases, and pair losses are counted.
 // Long-form design notes: docs/dev/migration-framework.md
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { compactionBoundary, type SessionEntry, sessionFilePath } from "@labunbun/agent";
 import {
@@ -219,13 +219,39 @@ function parseArguments(raw: string): unknown {
 	}
 }
 
+/** Largest Claude Code session transcript read into migration memory. */
+const MAX_HISTORY_SESSION_BYTES = 32 * 1024 * 1024;
+
 // Long-form design notes: docs/dev/migration-framework.md
 /** The opening lines of a file, up to about `maxBytes` of them. */
 function readHeadLines(path: string, maxBytes = 65_536): string[] {
+	let fd: number | undefined;
 	try {
-		return headLinesOf(readFileSync(path, "utf8"), maxBytes);
+		const stats = lstatSync(path);
+		if (stats.isSymbolicLink() || !stats.isFile()) return [];
+		const windowBytes = Math.min(stats.size, Math.max(maxBytes, 1));
+		if (windowBytes <= 0) return [];
+		fd = openSync(path, "r");
+		const buffer = Buffer.alloc(windowBytes);
+		const read = readSync(fd, buffer, 0, windowBytes, 0);
+		let text = buffer.subarray(0, read).toString("utf8");
+		// A window that ends before the file does may cut the final line in half;
+		// half a JSON object is not the object it was cut from.
+		if (read < stats.size) {
+			const lastNewline = text.lastIndexOf("\n");
+			text = lastNewline === -1 ? "" : text.slice(0, lastNewline);
+		}
+		return headLinesOf(text, maxBytes);
 	} catch {
 		return [];
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Nothing useful to do on close failure.
+			}
+		}
 	}
 }
 
@@ -245,6 +271,8 @@ function headLinesOf(text: string, maxBytes: number): string[] {
 /** The closing lines of a file, up to about `maxBytes` of them. */
 function readTailLines(path: string, maxBytes: number): { lines: string[]; truncated: boolean } {
 	try {
+		const lstat = lstatSync(path);
+		if (lstat.isSymbolicLink() || !lstat.isFile()) return { lines: [], truncated: false };
 		const size = statSync(path).size;
 		const start = Math.max(0, size - maxBytes);
 		const fd = openSync(path, "r");
@@ -546,6 +574,7 @@ function listClaudeCodeHistory(home: string): HistoryListing {
 					continue;
 				}
 				if (!entry.name.endsWith(".jsonl")) continue;
+				if (!entry.isFile()) continue;
 				const path = join(projectDir, entry.name);
 				let cwd = "";
 				let startedAt = 0;
@@ -608,7 +637,37 @@ function readClaudeCodeSession(
 	let malformed = 0;
 	let ignored = 0;
 	const collected: AgentMessage[] = [];
-	for (const line of readFileSync(path, "utf8").split("\n")) {
+	let sessionText: string;
+	try {
+		const stats = lstatSync(path);
+		if (stats.isSymbolicLink() || !stats.isFile()) {
+			return { entries: [], notes: [{ reason: "session file is not a regular file and was not read", count: 1 }] };
+		}
+		if (stats.size > MAX_HISTORY_SESSION_BYTES) {
+			return {
+				entries: [],
+				notes: [
+					{
+						reason: `session file is larger than ${Math.round(MAX_HISTORY_SESSION_BYTES / (1024 * 1024))} MB and was not read`,
+						count: 1,
+					},
+				],
+			};
+		}
+		sessionText = readFileSync(path, "utf8");
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException | undefined)?.code;
+		return {
+			entries: [],
+			notes: [
+				{
+					reason: code ? `session file could not be read (${code})` : "session file could not be read",
+					count: 1,
+				},
+			],
+		};
+	}
+	for (const line of sessionText.split("\n")) {
 		if (!line.trim()) continue;
 		const parsed = parseJsonLine(line) as ClaudeEntry | null;
 		if (!parsed) {

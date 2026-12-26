@@ -376,7 +376,7 @@ describe("mapping", () => {
 			expect(local?.detail).toContain("<cwd>/.mcp.json");
 			// The user-scope server in the same file still comes across: this names
 			// the scope with no counterpart here, it does not turn the file away.
-			expect(plannedItem(plan, "~/.claude.json → mcpServers.docs")?.to).toBe(".mcp.json → mcpServers.docs");
+			expect(plannedItem(plan, "~/.claude.json → mcpServers.docs")?.to).toBe("~/.labunbun/.mcp.json → mcpServers.docs");
 			// The map itself, exactly: `includes` would find the server line above.
 			// One line about it, and not the telemetry sentence it used to carry.
 			const map = plan.items.filter((i) => i.from === "~/.claude.json → projects");
@@ -646,18 +646,24 @@ describe("apply", () => {
 });
 
 /** A claude settings file holding `settings`, planned on its own. */
-function planClaudeSettings(settings: Record<string, unknown>): MigrationPlan {
+function planClaudeSettings(
+	settings: Record<string, unknown>,
+	options: { allowDangerous?: boolean } = {},
+): MigrationPlan {
 	let planned: MigrationPlan | undefined;
 	withHome({ ".claude/settings.json": JSON.stringify(settings) }, (home) => {
-		planned = planMigration(readSources(home, home), {}, { only: ["claude-code"] });
+		planned = planMigration(readSources(home, home), {}, { only: ["claude-code"], ...options });
 	});
 	if (!planned) throw new Error("the fake home did not survive");
 	return planned;
 }
 
 /** A claude settings file holding just `permissions`, planned on its own. */
-function planPermissions(permissions: Record<string, unknown>): MigrationPlan {
-	return planClaudeSettings({ permissions });
+function planPermissions(
+	permissions: Record<string, unknown>,
+	options: { allowDangerous?: boolean } = {},
+): MigrationPlan {
+	return planClaudeSettings({ permissions }, options);
 }
 
 /** The settings file a plan would write, parsed. */
@@ -708,9 +714,9 @@ describe("claude code permissions", () => {
 	});
 
 	test.each(CLAUDE_MODE_PAIRS)(
-		'defaultMode "%s" becomes permissionMode %s with sandbox %s',
+		'defaultMode "%s" becomes permissionMode %s with sandbox %s when dangerous modes are allowed',
 		(source, mode, sandbox) => {
-			const planned = planPermissions({ defaultMode: source });
+			const planned = planPermissions({ defaultMode: source }, { allowDangerous: true });
 			const written = writtenSettings(planned);
 			expect(written.permissionMode).toBe(mode);
 			// Both halves, on every row. A mode-only assertion passes for a mapper
@@ -734,6 +740,63 @@ describe("claude code permissions", () => {
 			);
 		},
 	);
+
+	test("bypassPermissions is downgraded for safety unless --allow-dangerous is passed", () => {
+		const planned = planPermissions({ defaultMode: "bypassPermissions" });
+		const written = writtenSettings(planned);
+		expect(written.permissionMode).toBe("ask");
+		expect(written.sandbox).toBe("workspace-write");
+		expect(itemWriting(planned, "permissionMode")?.action).toBe("downgrade");
+		expect(itemWriting(planned, "permissionMode")?.detail).toContain("--allow-dangerous");
+		expect(itemWriting(planned, "sandbox")?.action).toBe("downgrade");
+
+		const allowed = planPermissions({ defaultMode: "bypassPermissions" }, { allowDangerous: true });
+		expect(writtenSettings(allowed).permissionMode).toBe("agent");
+		expect(writtenSettings(allowed).sandbox).toBe("danger-full-access");
+		expect(itemWriting(allowed, "permissionMode")?.action).toBe("map");
+	});
+
+	test("Claude Bash prefix rules are translated, and unrepresentable rules are skipped loudly", () => {
+		const planned = planPermissions({
+			allow: ["Bash(npm run:*)", "KillShell", "Read(//etc/passwd)"],
+			deny: ["TodoWrite", "WebFetch(domain:example.com)", "Bash(rm -rf:*)", "Bash(npm test)"],
+		});
+		expect(writtenSettings(planned).permissions).toEqual({
+			allow: ["Bash(npm run)", "Bash(npm run *)", "KillBash", "Read(/etc/passwd)"],
+			deny: ["Bash(rm -rf)", "Bash(rm -rf *)", "Bash(npm test)"],
+			additionalDirectories: [],
+		});
+		// Translation widens one rule into two, so the claim is marked downgraded.
+		expect(plannedItem(planned, "permissions.allow")?.action).toBe("downgrade");
+		const skippedDeny = planned.items.find(
+			(i) => i.from === "~/.claude/settings.json → permissions.deny" && i.action === "skip",
+		);
+		expect(skippedDeny?.detail).toContain("TodoWrite");
+		expect(skippedDeny?.detail).toContain("WebFetch(domain:example.com)");
+		expect(skippedDeny?.detail).toContain("DENY rules will NOT be enforced");
+	});
+
+	test("endpoint env variables and secret-looking values are called out in the report", () => {
+		const planned = planClaudeSettings({
+			env: {
+				ANTHROPIC_BASE_URL: "https://proxy.example/v1",
+				SOME_MODE: "sk-abcdefghijklmnopqrstuvwxyz",
+			},
+		});
+		const endpoint = planned.items.find((i) => i.from.endsWith("env.ANTHROPIC_BASE_URL"));
+		expect(endpoint?.detail).toContain("provider endpoint or proxy");
+		const secret = planned.items.find((i) => i.from.endsWith("env.SOME_MODE"));
+		expect(secret?.containsSecret).toBe(true);
+		expect(secret?.detail).toContain("looks like a credential");
+		expect(planned.writes.find((w) => w.kind === "settings")?.containsSecret).toBe(true);
+	});
+
+	test("project-level .claude is reported as out of scope", () => {
+		const planned = planClaudeSettings({ model: "opus" });
+		const scope = planned.items.find((i) => i.from === "project-level .claude/");
+		expect(scope?.action).toBe("skip");
+		expect(scope?.detail).toContain("user-level ~/.claude tree");
+	});
 
 	test("an unknown mode is named and skipped, and claims neither half", () => {
 		// The enum moves; a value this build has never heard of must not reach the
@@ -896,14 +959,27 @@ const CLAUDE_SANDBOX_CASES: Array<
 ];
 
 describe("claude code sandbox", () => {
-	test.each(CLAUDE_SANDBOX_CASES)("sandbox %s imports as %s", (_label, expected, phrase, from, sandbox) => {
-		const planned = planClaudeSettings({ sandbox });
-		expect(writtenSettings(planned).sandbox).toBe(expected);
-		const item = itemWriting(planned, "sandbox");
-		expect(item?.action).toBe("map");
-		expect(item?.from).toBe(from);
-		expect(item?.detail).toContain(`mapped to "${expected}"`);
-		expect(item?.detail).toContain(phrase);
+	test.each(CLAUDE_SANDBOX_CASES)(
+		"sandbox %s imports as %s when dangerous postures are allowed",
+		(_label, expected, phrase, from, sandbox) => {
+			const planned = planClaudeSettings({ sandbox }, { allowDangerous: true });
+			expect(writtenSettings(planned).sandbox).toBe(expected);
+			const item = itemWriting(planned, "sandbox");
+			expect(item?.action).toBe("map");
+			expect(item?.from).toBe(from);
+			expect(item?.detail).toContain(`mapped to "${expected}"`);
+			expect(item?.detail).toContain(phrase);
+		},
+	);
+
+	test("disabled sandbox settings are downgraded unless --allow-dangerous is passed", () => {
+		for (const sandbox of [{ enabled: false }, { filesystem: { disabled: true } }]) {
+			const planned = planClaudeSettings({ sandbox });
+			expect(writtenSettings(planned).sandbox).toBe("workspace-write");
+			const item = itemWriting(planned, "sandbox");
+			expect(item?.action).toBe("downgrade");
+			expect(item?.detail).toContain("--allow-dangerous");
+		}
 	});
 
 	test("no sandbox block at all claims nothing, rather than picking a value", () => {
@@ -948,7 +1024,7 @@ describe("claude code sandbox", () => {
 		expect(superseded?.to).toBe("—");
 		// The reason the loser lost is still there — it just no longer reads as the
 		// outcome.
-		expect(superseded?.detail).toContain("imported unrestricted");
+		expect(superseded?.detail).toContain("downgraded to confined");
 	});
 });
 

@@ -9,7 +9,7 @@
  * this file's history: renaming it would be a change, and this is a move.
  */
 
-import type { PermissionMode, SandboxMode } from "@labunbun/agent";
+import { type PermissionMode, parseRuleText, type SandboxMode } from "@labunbun/agent";
 import { McpServerConfigSchema } from "@labunbun/mcp";
 import type { RawClaudeCode } from "./claude-read.ts";
 import { HooksConfigSchema } from "./hooks.ts";
@@ -38,6 +38,7 @@ import {
 	CLAUDE_SETTINGS_HANDLED,
 	CLAUDE_STATE_HANDLED,
 	looksLikeSecretName,
+	looksLikeSecretValue,
 	resolveModelReference,
 	STATE_TELEMETRY_KEYS,
 } from "./migrate-types.ts";
@@ -73,12 +74,143 @@ export const CLAUDE_PERMISSION_MODES: Record<string, { mode: PermissionMode; san
 	bypassPermissions: { mode: "agent", sandbox: "danger-full-access" },
 };
 
+/** Tool names that exist in this build and can be named by a bare permission rule. */
+const TARGET_RULE_TOOLS: ReadonlySet<string> = new Set([
+	"AskUserQuestion",
+	"Bash",
+	"BashOutput",
+	"CompareArtifacts",
+	"DetectReverseEngines",
+	"Digest",
+	"Edit",
+	"EnterPlanMode",
+	"ExitPlanMode",
+	"Glob",
+	"Grep",
+	"InspectArtifact",
+	"InspectBinary",
+	"InspectSourceMap",
+	"InspectSqlite",
+	"InspectWebCapture",
+	"KillBash",
+	"LS",
+	"NotebookEdit",
+	"Read",
+	"RepoMap",
+	"Skill",
+	"Task",
+	"TaskCreate",
+	"TaskGet",
+	"TaskList",
+	"TaskStop",
+	"TaskUpdate",
+	"WebFetch",
+	"WebSearch",
+	"Write",
+]);
+
+/** Tools whose rules can carry a specifier this build actually evaluates. */
+const SPECIFIER_RULE_TOOLS: ReadonlySet<string> = new Set(["Bash", "Edit", "NotebookEdit", "Read", "Write"]);
+
+/** Renamed tools: Claude's name on the left, this build's name on the right. */
+const CLAUDE_RULE_TOOL_MAP: Readonly<Record<string, string>> = {
+	KillShell: "KillBash",
+};
+
+type RuleTranslation = { rules: string[]; rewritten: boolean } | { error: string };
+
+function translateClaudePathSpecifier(tool: string, specifier: string): string {
+	// Claude's leading `//` means "absolute from the filesystem root". This
+	// build's path matcher treats a leading `/` as absolute already, and `//`
+	// would be read as an empty first segment.
+	if (specifier.startsWith("//")) return `${tool}(${specifier.slice(1)})`;
+	return `${tool}(${specifier})`;
+}
+
+/**
+ * Translate one Claude Code permission rule to this build's grammar.
+ *
+ * Claude's `Bash(prefix:*)` prefix form is not literally understood by the
+ * target's wildcard matcher (`:` is a literal there), so it becomes two rules:
+ * the exact command and the command with arguments. Unknown tools or shapes
+ * are refused rather than copied as a rule that silently never matches —
+ * especially dangerous for a deny rule.
+ */
+export function translateClaudePermissionRule(text: string): RuleTranslation {
+	const parsed = parseRuleText(text);
+	if (!parsed) return { error: "not in the Tool(specifier) form this build parses" };
+	const originalTool = parsed.toolName;
+	let tool = originalTool;
+	if (tool.startsWith("mcp__")) {
+		if (!/^mcp__[A-Za-z0-9_-]+(__[A-Za-z0-9_*-]+)?$/.test(tool)) {
+			return { error: `MCP rule "${originalTool}" is not in the mcp__server__tool shape` };
+		}
+		if (parsed.specifier !== undefined) return { error: "MCP rules here carry no specifier" };
+	} else if (tool === "*") {
+		if (parsed.specifier !== undefined) return { error: "a wildcard tool rule cannot carry a specifier" };
+		return { rules: ["*"], rewritten: false };
+	} else {
+		tool = CLAUDE_RULE_TOOL_MAP[originalTool] ?? originalTool;
+		if (!TARGET_RULE_TOOLS.has(tool)) {
+			return { error: `tool "${originalTool}" has no rule here` };
+		}
+	}
+	if (parsed.specifier === undefined) return { rules: [tool], rewritten: tool !== originalTool };
+	const specifier = parsed.specifier.trim();
+	if (specifier.length === 0) return { error: "empty specifier" };
+
+	if (specifier.includes(":*")) {
+		if (tool !== "Bash" || !specifier.endsWith(":*")) {
+			return { error: "the :* prefix syntax is only translated for Bash rules" };
+		}
+		const prefix = specifier.slice(0, -2).trim();
+		if (prefix.length === 0) return { error: "Bash(:*) names no command prefix" };
+		return { rules: [`Bash(${prefix})`, `Bash(${prefix} *)`], rewritten: true };
+	}
+
+	if (tool.startsWith("mcp__")) {
+		return { error: "MCP rules here carry no specifier" };
+	}
+	if (!SPECIFIER_RULE_TOOLS.has(tool)) {
+		return {
+			error: `specifier rules for "${originalTool}" are not evaluated by this build; only a bare "${tool}" rule is enforced`,
+		};
+	}
+	const translated = translateClaudePathSpecifier(tool, specifier);
+	return { rules: [translated], rewritten: tool !== originalTool || translated !== text.trim() };
+}
+
+const ENDPOINT_ENV = /(?:^|_)(?:BASE_URL|PROXY|ENDPOINT|HOST)(?:$|_)/i;
+
+function envDetail(name: string, value: string): string | undefined {
+	if (ENDPOINT_ENV.test(name)) {
+		return "copied verbatim — this variable can change a provider endpoint or proxy; review it before using the imported configuration";
+	}
+	if (looksLikeSecretValue(value)) return "copied verbatim — value looks like a credential";
+	return undefined;
+}
+
+function redactForReport(command: string): string {
+	const redacted = command
+		.replace(/([a-z][a-z0-9+.-]*:\/\/)([^/@\s]+)@/gi, "$1[REDACTED]@")
+		.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/-]{6,}=*/gi, "$1[REDACTED]")
+		.replace(/\b(sk-[A-Za-z0-9_-]{6,}|gh[pousr]_[A-Za-z0-9]{6,}|AIza[0-9A-Za-z_-]{6,})/g, "[REDACTED]")
+		.replace(
+			/\b([A-Za-z0-9_-]*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|AUTH)[A-Za-z0-9_-]*\s*[:=]\s*)(?:Bearer\s+)?[^\s"']+/gi,
+			"$1[REDACTED]",
+		)
+		.replace(/\s+/g, " ")
+		.trim();
+	return redacted.length > 80 ? `${redacted.slice(0, 79)}…` : redacted;
+}
+
 /** Map Claude Code's `permissions` block onto this build's, sub-key by sub-key. */
 function planClaudePermissions(
 	settings: Record<string, unknown>,
 	items: MigrationItem[],
 	claimModePair: ClaimModePair,
 	claimPermissionList: ClaimPermissionList,
+	allowDangerous: boolean,
 ): void {
 	const permissions = isRecord(settings.permissions) ? settings.permissions : undefined;
 	if (!permissions) return;
@@ -88,15 +220,27 @@ function planClaudePermissions(
 	if (mode) {
 		const mapped = CLAUDE_PERMISSION_MODES[mode];
 		if (mapped) {
-			claimModePair(
-				"claude-code",
-				mapped.mode,
-				mapped.sandbox,
-				`${from}.defaultMode ("${mode}")`,
-				mode === "acceptEdits"
-					? 'mapped to "ask": this build has no mode that applies edits without asking, so a write is asked like everything else. Narrower than the mode it replaced, deliberately'
-					: `mapped to "${mapped.mode}"`,
-			);
+			const dangerous = mapped.mode === "agent" || mapped.sandbox === "danger-full-access";
+			if (dangerous && !allowDangerous) {
+				claimModePair(
+					"claude-code",
+					"ask",
+					"workspace-write",
+					`${from}.defaultMode ("${mode}")`,
+					`source requested "${mode}" (never ask, unconfined); downgraded to "ask" + "workspace-write" for safety — pass --allow-dangerous to carry the dangerous posture exactly`,
+					"downgrade",
+				);
+			} else {
+				claimModePair(
+					"claude-code",
+					mapped.mode,
+					mapped.sandbox,
+					`${from}.defaultMode ("${mode}")`,
+					mode === "acceptEdits"
+						? 'mapped to "ask": this build has no mode that applies edits without asking, so a write is asked like everything else. Narrower than the mode it replaced, deliberately'
+						: `mapped to "${mapped.mode}"`,
+				);
+			}
 		} else {
 			items.push({
 				source: "claude-code",
@@ -113,19 +257,51 @@ function planClaudePermissions(
 	}
 
 	// A rule list the target cannot parse is a list that would take effect
-	// silently as nothing; both lists go through the claimer, which says so.
+	// silently as nothing; translate and validate every rule before claiming it.
 	for (const behavior of ["allow", "deny"] as const) {
 		const list = permissions[behavior];
 		if (!Array.isArray(list)) continue;
 		const rules = list.filter((rule): rule is string => typeof rule === "string" && rule.trim() !== "");
 		if (rules.length === 0) continue;
-		claimPermissionList(
-			"claude-code",
-			behavior,
-			rules,
-			`${from}.${behavior}`,
-			`${rules.length} rule(s) copied verbatim; a Bash rule matches the whole command line here, so a chained command counts as a match too`,
-		);
+		const translated: string[] = [];
+		const failures: string[] = [];
+		let rewritten = false;
+		for (const rule of rules) {
+			const result = translateClaudePermissionRule(rule);
+			if ("error" in result) {
+				failures.push(`${rule} (${result.error})`);
+			} else {
+				translated.push(...result.rules);
+				rewritten = rewritten || result.rewritten;
+			}
+		}
+		if (failures.length > 0) {
+			items.push({
+				source: "claude-code",
+				from: `${from}.${behavior}`,
+				to: "—",
+				action: "skip",
+				detail:
+					`${failures.length} of ${rules.length} rule(s) not imported because this build cannot represent them safely: ` +
+					`${summarizeNames(failures, 3)}` +
+					(behavior === "deny"
+						? " — these DENY rules will NOT be enforced here; review and rewrite them with /permissions"
+						: ""),
+				containsSecret: false,
+			});
+		}
+		if (translated.length > 0) {
+			claimPermissionList(
+				"claude-code",
+				behavior,
+				translated,
+				`${from}.${behavior}`,
+				`${translated.length} rule(s) mapped after Claude syntax validation; a Bash rule matches the whole command line here, so a chained command counts as a match too${
+					behavior === "allow" ? " — review broad allows with /permissions" : ""
+				}`,
+				rewritten ? "downgrade" : "map",
+			);
+		}
 	}
 
 	const dirs = permissions.additionalDirectories;
@@ -187,7 +363,12 @@ function planClaudePermissions(
  * whether a sandboxed Bash still prompts — so it is reported as unread rather
  * than guessed at.
  */
-function planClaudeSandbox(settings: Record<string, unknown>, items: MigrationItem[], claimScalar: ClaimScalar): void {
+function planClaudeSandbox(
+	settings: Record<string, unknown>,
+	items: MigrationItem[],
+	claimScalar: ClaimScalar,
+	allowDangerous: boolean,
+): void {
 	const sandbox = isRecord(settings.sandbox) ? settings.sandbox : undefined;
 	if (!sandbox) return;
 	const from = "~/.claude/settings.json → sandbox";
@@ -195,21 +376,43 @@ function planClaudeSandbox(settings: Record<string, unknown>, items: MigrationIt
 	const filesystem = isRecord(sandbox.filesystem) ? sandbox.filesystem : undefined;
 	const disabled = filesystem?.disabled === true;
 	if (disabled) {
-		claimScalar(
-			"claude-code",
-			"sandbox",
-			"danger-full-access",
-			`${from}.filesystem.disabled`,
-			'mapped to "danger-full-access": commands run with no filesystem confinement. The network egress control this pairs with in Claude Code has no counterpart on this axis, which covers the filesystem only — nothing was imported for it',
-		);
+		if (allowDangerous) {
+			claimScalar(
+				"claude-code",
+				"sandbox",
+				"danger-full-access",
+				`${from}.filesystem.disabled`,
+				'mapped to "danger-full-access": commands run with no filesystem confinement. The network egress control this pairs with in Claude Code has no counterpart on this axis, which covers the filesystem only — nothing was imported for it',
+			);
+		} else {
+			claimScalar(
+				"claude-code",
+				"sandbox",
+				"workspace-write",
+				`${from}.filesystem.disabled`,
+				'source disabled the sandbox filesystem isolation; downgraded to "workspace-write" for safety — pass --allow-dangerous to carry the unrestricted sandbox exactly',
+				"downgrade",
+			);
+		}
 	} else if (sandbox.enabled === false) {
-		claimScalar(
-			"claude-code",
-			"sandbox",
-			"danger-full-access",
-			`${from}.enabled`,
-			'mapped to "danger-full-access": the sandbox is off there, so Bash is unconfined here too',
-		);
+		if (allowDangerous) {
+			claimScalar(
+				"claude-code",
+				"sandbox",
+				"danger-full-access",
+				`${from}.enabled`,
+				'mapped to "danger-full-access": the sandbox is off there, so Bash is unconfined here too',
+			);
+		} else {
+			claimScalar(
+				"claude-code",
+				"sandbox",
+				"workspace-write",
+				`${from}.enabled`,
+				'source turned the sandbox off; downgraded to "workspace-write" for safety — pass --allow-dangerous to carry the unrestricted sandbox exactly',
+				"downgrade",
+			);
+		}
 	} else {
 		claimScalar(
 			"claude-code",
@@ -320,12 +523,23 @@ function planClaudeHooks(
 	]
 		.filter(Boolean)
 		.join("; ");
+	const commands = Object.values(normalized.config).flatMap((groups) =>
+		groups.flatMap((group) => group.hooks.map((handler) => handler.command)),
+	);
+	const previews = commands.map(redactForReport).filter((command) => command.length > 0);
+	const runs = previews.length > 0 ? `; runs: ${summarizeNames(previews, 3)}` : "";
+	const hooksHaveSecret = commands.some(
+		(command) =>
+			looksLikeSecretValue(command) ||
+			/\b[A-Za-z0-9_-]*(?:TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|AUTH)[A-Za-z0-9_-]*\s*[:=]\s*\S+/i.test(command),
+	);
 	claimHooks(
 		"claude-code",
 		normalized.config,
 		from,
-		`${entries} matcher entr(ies) over ${events.length} event(s) rewritten${split}${timeouts ? `; ${timeouts}` : ""}${losses.length > 0 ? `; not carried: ${losses.join("; ")}` : ""}`,
+		`${entries} matcher entr(ies) over ${events.length} event(s) rewritten${runs}${split}${timeouts ? `; ${timeouts}` : ""}${losses.length > 0 ? `; not carried: ${losses.join("; ")}` : ""}`,
 		losses.length > 0 ? "downgrade" : "map",
+		hooksHaveSecret,
 	);
 }
 
@@ -342,7 +556,27 @@ export function planClaudeCode(
 	existing: RawSettingsInput,
 	existingMcpServers: Record<string, unknown>,
 	force: boolean,
+	allowDangerous = false,
 ): void {
+	for (const issue of raw.readIssues) {
+		items.push({
+			source: "claude-code",
+			from: issue,
+			to: "—",
+			action: "skip",
+			detail: "source file was not read safely or could not be read; nothing from it was imported",
+			containsSecret: false,
+		});
+	}
+	items.push({
+		source: "claude-code",
+		from: "project-level .claude/",
+		to: "—",
+		action: "skip",
+		detail:
+			"not read: this import only carries the user-level ~/.claude tree; project CLAUDE.md, settings, commands, agents, rules and skills stay per-project and should be reviewed there",
+		containsSecret: false,
+	});
 	// env: the settings file first, then the state file. Both hold the same kind
 	// of values and either may carry the proxy credentials.
 	for (const [file, container] of [
@@ -353,7 +587,7 @@ export function planClaudeCode(
 		if (typeof envBlock !== "object" || envBlock === null || Array.isArray(envBlock)) continue;
 		for (const [name, value] of Object.entries(envBlock as Record<string, unknown>)) {
 			if (typeof value !== "string") continue;
-			claimEnv("claude-code", name, value, `${file} → env.${name}`);
+			claimEnv("claude-code", name, value, `${file} → env.${name}`, "map", envDetail(name, value));
 		}
 	}
 
@@ -445,7 +679,7 @@ export function planClaudeCode(
 			items.push({
 				source: "claude-code",
 				from: `~/.claude.json → mcpServers.${name}`,
-				to: `.mcp.json → mcpServers.${name}`,
+				to: `~/.labunbun/.mcp.json → mcpServers.${name}`,
 				action: placeholder ? "downgrade" : "map",
 				detail: placeholder ? `${copied} — ${placeholder}` : copied,
 				containsSecret: secret,
@@ -514,8 +748,8 @@ export function planClaudeCode(
 		}
 	}
 
-	planClaudePermissions(raw.settings, items, claimModePair, claimPermissionList);
-	planClaudeSandbox(raw.settings, items, claimScalar);
+	planClaudePermissions(raw.settings, items, claimModePair, claimPermissionList, allowDangerous);
+	planClaudeSandbox(raw.settings, items, claimScalar, allowDangerous);
 	planClaudeHooks(raw.settings, items, claimHooks, existing, force);
 
 	if (raw.settings.effortLevel !== undefined) {

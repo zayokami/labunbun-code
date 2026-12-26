@@ -1,9 +1,22 @@
 // Migration hub: raw per-source reads become a plan, and the plan becomes writes.
 // Long-form design notes: docs/dev/migration-framework.md
 
-import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+	closeSync,
+	existsSync,
+	fchmodSync,
+	fsyncSync,
+	lstatSync,
+	mkdirSync,
+	openSync,
+	realpathSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseRuleText } from "@labunbun/agent";
 import type { RawAgents } from "./agents-read.ts";
 import { readAgents } from "./agents-read.ts";
@@ -47,6 +60,7 @@ import {
 	planCommands,
 	planMemoryAsRule,
 	readJson,
+	readJsonStrict,
 	tildePath,
 } from "./migrate-core.ts";
 import {
@@ -79,6 +93,7 @@ import type {
 import {
 	detectSources,
 	looksLikeSecretName,
+	looksLikeSecretValue,
 	MIGRATION_CATEGORIES,
 	MIGRATION_SOURCE_IDS,
 	MIGRATION_SOURCE_LABELS,
@@ -210,6 +225,11 @@ export interface PlanOptions {
 	promptHistory?: PromptHistoryImport;
 	/** Why `history` is empty, when the user turned history import off. */
 	historyScope?: HistoryScope;
+	/**
+	 * Carry dangerous source postures (never-ask modes, disabled sandboxes)
+	 * verbatim instead of downgrading them. Off by default.
+	 */
+	allowDangerous?: boolean;
 }
 
 export { DEFAULT_HISTORY_LIMIT };
@@ -224,6 +244,7 @@ export { DEFAULT_HISTORY_LIMIT };
 export function planMigration(raw: RawSources, existing: RawSettingsInput, options: PlanOptions = {}): MigrationPlan {
 	const only = options.only ?? detectSources(raw.home);
 	const force = options.force === true;
+	const allowDangerous = options.allowDangerous === true;
 	const categories = options.categories ?? [...MIGRATION_CATEGORIES];
 	const wants = (category: MigrationCategory): boolean => categories.includes(category);
 	const items: MigrationItem[] = [];
@@ -254,8 +275,16 @@ export function planMigration(raw: RawSources, existing: RawSettingsInput, optio
 
 	// The MCP config is a separate file from settings, so it gets its own read:
 	// the file is rewritten whole, and without the current contents an import
-	// would drop every server the user had configured themselves.
-	const existingMcp = readJson(targetMcpPath(raw.home));
+	// would drop every server the user had configured themselves. A target that
+	// exists but cannot be parsed is a refusal, not an empty object: overwriting
+	// it would destroy the user's configuration instead of merging with it.
+	const targetSettingsPathValue = targetSettingsPath(raw.home);
+	const targetMcpPathValue = targetMcpPath(raw.home);
+	const settingsTargetRead = readJsonStrict(targetSettingsPathValue);
+	const mcpTargetRead = readJsonStrict(targetMcpPathValue);
+	const settingsTargetError = settingsTargetRead.error;
+	const mcpTargetError = mcpTargetRead.error;
+	const existingMcp = mcpTargetRead.value;
 	const existingMcpServers =
 		typeof existingMcp.mcpServers === "object" &&
 		existingMcp.mcpServers !== null &&
@@ -270,6 +299,7 @@ export function planMigration(raw: RawSources, existing: RawSettingsInput, optio
 		value: ClaimedScalarValue,
 		from: string,
 		detail: string,
+		action: MigrationAction = "map",
 	): void => {
 		const current = (existing as Record<string, unknown>)[key];
 		if (current !== undefined && !force) {
@@ -290,7 +320,7 @@ export function planMigration(raw: RawSources, existing: RawSettingsInput, optio
 		const target = `settings.json → ${key}`;
 		for (let i = items.length - 1; i >= 0; i--) {
 			const item = items[i];
-			if (item.action !== "map" || item.to !== target) continue;
+			if (item.action === "skip" || item.to !== target) continue;
 			item.action = "skip";
 			item.to = "—";
 			item.detail = `superseded by a later claim on ${key}; ${item.detail}`;
@@ -298,21 +328,24 @@ export function planMigration(raw: RawSources, existing: RawSettingsInput, optio
 		}
 
 		settingsPatch[key] = value;
-		items.push({ source, from, to: target, action: "map", detail, containsSecret: false });
+		items.push({ source, from, to: target, action, detail, containsSecret: false });
 	};
 
 	// Long-form design notes: docs/dev/migration-framework.md
 	/** Claim the two mode axes as the single decision they are. */
-	const claimModePair: ClaimModePair = (source, mode, sandbox, from, detail) => {
-		claimScalar(source, "permissionMode", mode, from, detail);
+	const claimModePair: ClaimModePair = (source, mode, sandbox, from, detail, action = "map") => {
+		claimScalar(source, "permissionMode", mode, from, detail, action);
 		claimScalar(
 			source,
 			"sandbox",
 			sandbox,
 			from,
-			sandbox === "danger-full-access"
-				? "The source's mode also meant no confinement, so the sandbox is imported unrestricted. It is a separate key here: change it and the mode is untouched."
-				: "The source had no separate confinement setting, so the sandbox is imported confined. It is a separate key here: change it and the mode is untouched.",
+			action === "downgrade"
+				? "The source's dangerous confinement posture was downgraded to confined for safety. It is a separate key here: change it and the mode is untouched."
+				: sandbox === "danger-full-access"
+					? "The source's mode also meant no confinement, so the sandbox is imported unrestricted. It is a separate key here: change it and the mode is untouched."
+					: "The source had no separate confinement setting, so the sandbox is imported confined. It is a separate key here: change it and the mode is untouched.",
+			action,
 		);
 	};
 
@@ -384,6 +417,7 @@ export function planMigration(raw: RawSources, existing: RawSettingsInput, optio
 	/** Hooks claimed across sources, written once at the end. */
 	const hookConfig: Record<string, NormalizedHookEntry[]> = {};
 	let hooksTouched = false;
+	let hooksHaveSecret = false;
 	// Whether `--force` claimed to replace the target's hooks rather than add to
 	// them. The write is a recursive merge, so a forced `hooks` comes back with
 	// the target's own events folded into it unless it is assigned after the
@@ -394,12 +428,13 @@ export function planMigration(raw: RawSources, existing: RawSettingsInput, optio
 	 * Claim a whole hook config. The caller has already established that the
 	 * target has none (or that `--force` says so); what happens here is the union.
 	 */
-	const claimHooks: ClaimHooks = (source, config, from, detail, action = "map") => {
+	const claimHooks: ClaimHooks = (source, config, from, detail, action = "map", containsSecret = false) => {
 		for (const [event, entries] of Object.entries(config)) {
 			hookConfig[event] = [...(hookConfig[event] ?? []), ...entries];
 		}
 		hooksTouched = true;
-		items.push({ source, from, to: "settings.json → hooks", action, detail, containsSecret: false });
+		hooksHaveSecret = hooksHaveSecret || containsSecret;
+		items.push({ source, from, to: "settings.json → hooks", action, detail, containsSecret });
 	};
 
 	/** Add rules beside whatever is already claimed. Adding a rule never removes one. */
@@ -455,7 +490,7 @@ export function planMigration(raw: RawSources, existing: RawSettingsInput, optio
 		detail?: string,
 	): void => {
 		const current = existing.env?.[name];
-		const secret = looksLikeSecretName(name);
+		const secret = looksLikeSecretName(name) || looksLikeSecretValue(value);
 		if (current !== undefined && current !== value && !force) {
 			items.push({
 				source,
@@ -497,6 +532,7 @@ export function planMigration(raw: RawSources, existing: RawSettingsInput, optio
 				existing,
 				existingMcpServers,
 				force,
+				allowDangerous,
 			);
 		}
 		if (wants("assets")) {
@@ -1048,38 +1084,79 @@ export function planMigration(raw: RawSources, existing: RawSettingsInput, optio
 	}
 
 	if (Object.keys(settingsPatch).length > 0) {
-		const merged = mergeSettings(existing as Record<string, unknown>, settingsPatch) as Record<string, unknown>;
-		// `--force` has to mean one thing for the whole key. `mergeSettings` merges
-		// objects key by key, so a forced `hooks` would keep every event the target
-		// already had and the skip line that told the user to run `--force` would be
-		// describing a merge. Assigning it after the merge is what makes the flag
-		// do what it says, and it touches nothing else: only the forced case, only
-		// this key.
-		if (hooksReplaced) merged.hooks = hookConfig;
-		writes.push({
-			path: targetSettingsPath(raw.home),
-			kind: "settings",
-			content: `${JSON.stringify(merged, null, "\t")}\n`,
-			containsSecret: Object.keys(env).some(looksLikeSecretName),
-		});
+		if (settingsTargetError !== undefined) {
+			refuseBlockedTarget(items, only, "settings.json", settingsTargetError);
+		} else {
+			const merged = mergeSettings(existing as Record<string, unknown>, settingsPatch) as Record<string, unknown>;
+			// `--force` has to mean one thing for the whole key. `mergeSettings` merges
+			// objects key by key, so a forced `hooks` would keep every event the target
+			// already had and the skip line that told the user to run `--force` would be
+			// describing a merge. Assigning it after the merge is what makes the flag
+			// do what it says, and it touches nothing else: only the forced case, only
+			// this key.
+			if (hooksReplaced) merged.hooks = hookConfig;
+			writes.push({
+				path: targetSettingsPathValue,
+				kind: "settings",
+				content: `${JSON.stringify(merged, null, "\t")}\n`,
+				containsSecret:
+					hooksHaveSecret ||
+					Object.entries(env).some(([name, value]) => looksLikeSecretName(name) || looksLikeSecretValue(value)),
+			});
+		}
 	}
 
 	if (Object.keys(mcpServers).length > 0) {
-		writes.push({
-			path: targetMcpPath(raw.home),
-			kind: "mcp",
-			// Merged with what's already on disk — imported servers are added
-			// alongside the user's own rather than replacing the file.
-			content: `${JSON.stringify({ mcpServers: { ...existingMcpServers, ...mcpServers } }, null, "\t")}\n`,
-			containsSecret: mcpHasSecret,
-		});
+		if (mcpTargetError !== undefined) {
+			refuseBlockedTarget(items, only, ".mcp.json", mcpTargetError);
+		} else {
+			writes.push({
+				path: targetMcpPathValue,
+				kind: "mcp",
+				// Merged with what's already on disk — imported servers are added
+				// alongside the user's own rather than replacing the file.
+				content: `${JSON.stringify({ mcpServers: { ...existingMcpServers, ...mcpServers } }, null, "\t")}\n`,
+				containsSecret: mcpHasSecret,
+			});
+		}
 	}
 
 	return { home: raw.home, sources: only, categories, items, writes };
 }
 
+/**
+ * Turn every planned item for a target file into a skip when the file on disk
+ * cannot be parsed safely. The whole file is refused: writing a merge into a file
+ * whose current contents could not be read would silently replace them.
+ */
+function refuseBlockedTarget(
+	items: MigrationItem[],
+	only: MigrationSourceId[],
+	targetLabel: "settings.json" | ".mcp.json",
+	error: string,
+): void {
+	for (const item of items) {
+		const label = targetLabel === ".mcp.json" ? "~/.labunbun/.mcp.json" : targetLabel;
+		if (item.action === "skip" || (!item.to.startsWith(`${targetLabel} →`) && !item.to.startsWith(`${label} →`)))
+			continue;
+		item.action = "skip";
+		item.to = "—";
+		item.detail = `target ~/.labunbun/${targetLabel} ${error} — refusing to overwrite it; ${item.detail}`;
+	}
+	items.push({
+		source: only[0] ?? "claude-code",
+		from: `~/.labunbun/${targetLabel}`,
+		to: "—",
+		action: "skip",
+		detail: `target file ${error} — nothing was written to it; fix or move the file and run again`,
+		containsSecret: false,
+	});
+}
+
 // Long-form design notes: docs/dev/migration-framework.md
 /** Merge imported prompts into `~/.labunbun/history.jsonl`. */
+const MAX_TARGET_PROMPT_HISTORY_BYTES = 16 * 1024 * 1024;
+
 function planPromptHistory(
 	home: string,
 	promptHistory: PromptHistoryImport,
@@ -1087,6 +1164,29 @@ function planPromptHistory(
 	items: MigrationItem[],
 	writes: PlannedWrite[],
 ): void {
+	const targetPath = historyFilePath(home);
+	const targetStats = tryLstat(targetPath);
+	const targetUnsafe =
+		targetStats === undefined
+			? null
+			: targetStats.isSymbolicLink()
+				? "is a symbolic link"
+				: !targetStats.isFile()
+					? "is not a regular file"
+					: Number(targetStats.size) > MAX_TARGET_PROMPT_HISTORY_BYTES
+						? `is larger than ${MAX_TARGET_PROMPT_HISTORY_BYTES / (1024 * 1024)} MB`
+						: null;
+	if (targetUnsafe !== null) {
+		items.push({
+			source: only[0] ?? "claude-code",
+			from: "every source → recall history",
+			to: "—",
+			action: "skip",
+			detail: `target ${tildePath(home, targetPath)} ${targetUnsafe} — refusing to merge prompt history into it`,
+			containsSecret: false,
+		});
+		return;
+	}
 	const existing = readHistoryFile(home);
 	// Keyed by prompt *and* directory: recall is filtered by project, so a prompt
 	// typed in two projects is two entries, and the target may hold it in either.
@@ -1288,23 +1388,235 @@ export interface AppliedResult {
 export function applyMigration(plan: MigrationPlan): AppliedResult {
 	const written: string[] = [];
 	const failed: Array<{ path: string; error: string }> = [];
+
+	// All writes are confined to `<home>/.labunbun`. The home itself is
+	// canonicalized once so an OS alias (for example `/var` → `/private/var`) does
+	// not make every legitimate path look like an escape.
+	let homeReal: string;
+	try {
+		homeReal = realpathSync(resolve(plan.home));
+	} catch (error) {
+		failed.push({
+			path: join(plan.home, ".labunbun"),
+			error: `home directory cannot be resolved: ${error instanceof Error ? error.message : String(error)}`,
+		});
+		return { written, failed };
+	}
+	const root = join(homeReal, ".labunbun");
+	const rootCheck = checkExistingOrCreateRoot(root);
+	if (rootCheck !== null) {
+		failed.push({ path: root, error: rootCheck });
+		return { written, failed };
+	}
+
+	interface Prepared {
+		write: MigrationPlan["writes"][number];
+		target: string;
+		mode: number;
+	}
+
+	const prepared: Prepared[] = [];
+	const seenTargets = new Set<string>();
+
+	// Preflight: every target must already be safe before any byte is staged.
 	for (const write of plan.writes) {
-		const tmp = `${write.path}.${process.pid}.tmp`;
 		try {
-			mkdirSync(join(write.path, ".."), { recursive: true });
-			writeFileSync(tmp, write.content, "utf8");
-			renameSync(tmp, write.path);
-			written.push(write.path);
-		} catch (error) {
-			try {
-				unlinkSync(tmp);
-			} catch {
-				// No temp file to remove (the write failed before it existed).
+			const { target, mode } = validateTarget(plan.home, homeReal, root, write);
+			if (seenTargets.has(target)) {
+				throw new Error("the plan contains more than one write for this path");
 			}
+			seenTargets.add(target);
+			prepared.push({ write, target, mode });
+		} catch (error) {
 			failed.push({ path: write.path, error: error instanceof Error ? error.message : String(error) });
 		}
 	}
+	if (failed.length > 0) return { written, failed };
+
+	// Stage: create every temp beside its target with O_EXCL and the final mode.
+	const temps: Array<{ target: string; tmp: string; mode: number }> = [];
+	const cleanupTemps = (): void => {
+		for (const temp of temps) {
+			try {
+				unlinkSync(temp.tmp);
+			} catch {
+				// Already renamed or never created.
+			}
+		}
+	};
+	for (const item of prepared) {
+		let tmp: string | undefined;
+		try {
+			const parent = dirname(item.target);
+			mkdirSync(parent, { recursive: true });
+			const parentReal = realpathSync(parent);
+			if (parentReal !== root && !parentReal.startsWith(`${root}${sep}`)) {
+				throw new Error("target directory resolves outside ~/.labunbun");
+			}
+			tmp = `${item.target}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+			const fd = openSync(tmp, "wx", item.mode);
+			try {
+				writeFileSync(fd, item.write.content, "utf8");
+				fchmodSync(fd, item.mode);
+				fsyncSync(fd);
+			} finally {
+				closeSync(fd);
+			}
+			temps.push({ target: item.target, tmp, mode: item.mode });
+		} catch (error) {
+			if (tmp !== undefined) {
+				try {
+					unlinkSync(tmp);
+				} catch {
+					// The temp was never created.
+				}
+			}
+			cleanupTemps();
+			failed.push({ path: item.write.path, error: error instanceof Error ? error.message : String(error) });
+			return { written, failed };
+		}
+	}
+
+	// Commit: move any existing target aside, then rename the staged temp into
+	// place. If any step fails, every earlier step is undone in reverse.
+	const backups = new Map<string, string>();
+	const committed: string[] = [];
+	const rollback = (): void => {
+		for (const target of [...committed].reverse()) {
+			try {
+				unlinkSync(target);
+			} catch {
+				// The target was already gone.
+			}
+		}
+		for (const [target, backup] of backups) {
+			try {
+				if (existsSync(target)) unlinkSync(target);
+				renameSync(backup, target);
+			} catch {
+				// Best-effort restoration; the original failure is still reported.
+			}
+		}
+		cleanupTemps();
+	};
+
+	for (let i = 0; i < temps.length; i++) {
+		const temp = temps[i];
+		try {
+			const stats = tryLstat(temp.target);
+			if (stats !== undefined) {
+				if (stats.isSymbolicLink() || !stats.isFile()) {
+					throw new Error("target changed to a symbolic link or non-regular file before commit");
+				}
+				const backup = `${temp.target}.${process.pid}.${randomBytes(6).toString("hex")}.bak`;
+				renameSync(temp.target, backup);
+				backups.set(temp.target, backup);
+			}
+			renameSync(temp.tmp, temp.target);
+			committed.push(temp.target);
+		} catch (error) {
+			rollback();
+			// Only the failing write is reported; earlier ones were rolled back.
+			failed.push({
+				path: prepared[i].write.path,
+				error: error instanceof Error ? error.message : String(error),
+			});
+			return { written, failed };
+		}
+	}
+
+	for (const backup of backups.values()) {
+		try {
+			unlinkSync(backup);
+		} catch {
+			// A leftover backup is harmless; the migration itself succeeded.
+		}
+	}
+	for (const item of prepared) written.push(item.write.path);
 	return { written, failed };
+}
+
+function tryLstat(path: string): ReturnType<typeof lstatSync> | undefined {
+	try {
+		return lstatSync(path);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
+	}
+}
+
+function checkExistingOrCreateRoot(root: string): string | null {
+	const stats = tryLstat(root);
+	if (stats !== undefined) {
+		if (stats.isSymbolicLink()) return "~/.labunbun is a symbolic link and will not be written through";
+		if (!stats.isDirectory()) return "~/.labunbun is not a directory";
+		return null;
+	}
+	mkdirSync(root, { recursive: true });
+	return null;
+}
+
+function isSensitiveKind(kind: MigrationPlan["writes"][number]["kind"]): boolean {
+	return kind === "settings" || kind === "mcp" || kind === "history" || kind === "prompt-history";
+}
+
+/**
+ * Validate one planned write against the canonical target root and return its
+ * concrete path and final mode. Existing parents and the target itself must not
+ * be symbolic links, and the target must not be a directory or special file.
+ */
+function validateTarget(
+	home: string,
+	homeReal: string,
+	root: string,
+	write: MigrationPlan["writes"][number],
+): { target: string; mode: number } {
+	const homeInput = resolve(home);
+	const absolute = resolve(write.path);
+	const relFromHome = relative(homeInput, absolute);
+	if (relFromHome === "" || relFromHome.startsWith("..") || isAbsolute(relFromHome) || !relFromHome.split(sep).length) {
+		throw new Error("write target is outside ~/.labunbun");
+	}
+	const parts = relFromHome.split(sep);
+	if (parts[0] !== ".labunbun" || parts.length < 2 || parts.some((part) => part === "" || part === "..")) {
+		throw new Error("write target is outside ~/.labunbun");
+	}
+	const target = join(root, ...parts.slice(1));
+	const relToRoot = relative(root, target);
+	if (relToRoot === "" || relToRoot.startsWith("..") || isAbsolute(relToRoot)) {
+		throw new Error("write target is outside ~/.labunbun");
+	}
+	// Canonical home is also compared when the input home was an alias: the
+	// validated relative path is what gets joined to `root`, so the check above
+	// covers the actual write location. Guard against a mismatched home anyway.
+	if (relative(homeReal, root) !== ".labunbun") {
+		throw new Error("target root does not resolve inside the home directory");
+	}
+
+	let current = root;
+	for (const part of parts.slice(1, -1)) {
+		current = join(current, part);
+		const stats = tryLstat(current);
+		if (stats === undefined) break;
+		if (stats.isSymbolicLink()) throw new Error(`~/.labunbun path component is a symbolic link: ${part}`);
+		if (!stats.isDirectory()) throw new Error(`~/.labunbun path component is not a directory: ${part}`);
+	}
+
+	const targetStats = tryLstat(target);
+	let existingMode: number | undefined;
+	if (targetStats !== undefined) {
+		if (targetStats.isSymbolicLink()) throw new Error("target is a symbolic link and will not be overwritten");
+		if (!targetStats.isFile()) throw new Error("target exists and is not a regular file");
+		existingMode = Number(targetStats.mode) & 0o777;
+	}
+
+	const desired = isSensitiveKind(write.kind) ? 0o600 : 0o644;
+	// Never loosen permissions the user already set: intersect with the existing
+	// mode, and fall back to the desired mode if the intersection lost all owner
+	// access (for example an ACL-only mode on a platform with odd bits).
+	let mode = existingMode === undefined ? desired : existingMode & desired;
+	if ((mode & 0o400) === 0) mode = desired;
+	return { target, mode };
 }
 
 // ---------------------------------------------------------------------------
@@ -1367,6 +1679,15 @@ export function formatMigrationReport(plan: MigrationPlan, applied?: AppliedResu
 		if (plan.writes.length > 0) lines.push("Re-run with --apply to write these files.");
 	}
 
+	const historyPaths = plan.writes.filter((w) => w.kind === "history" || w.kind === "prompt-history");
+	if (historyPaths.length > 0) {
+		lines.push("");
+		lines.push(
+			`Transcripts are copied verbatim. ${applied ? "These files now contain" : "These files would contain"} conversation text, including any credentials or private data that was typed into a session:`,
+		);
+		for (const write of historyPaths) lines.push(`  ${tildePath(plan.home, write.path)}`);
+	}
+
 	const secretPaths = plan.writes.filter((w) => w.containsSecret).map((w) => tildePath(plan.home, w.path));
 	if (secretPaths.length > 0) {
 		lines.push("");
@@ -1416,6 +1737,8 @@ export interface RunMigrationOptions {
 	 * not pay for a second read. When omitted the runner reads them itself.
 	 */
 	history?: HistoryImport;
+	/** Carry never-ask modes and disabled sandboxes verbatim instead of downgrading. */
+	allowDangerous?: boolean;
 }
 
 export interface RunMigrationResult {
@@ -1653,6 +1976,7 @@ export function runMigration(options: RunMigrationOptions = {}): RunMigrationRes
 		history,
 		promptHistory,
 		historyScope,
+		allowDangerous: options.allowDangerous,
 	});
 
 	if (!options.apply) {
