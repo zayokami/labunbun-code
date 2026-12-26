@@ -2,7 +2,7 @@ import type { AgentEvent, AgentSession, PermissionMode, SandboxMode } from "@lab
 import { cycleModeChoice, describeModeChoice, type ModeChoice } from "@labunbun/agent";
 import { type PadBridge, padPalette } from "@labunbun/gamepad";
 import { Box, type DOMElement, measureElement, renderToString, Text, useInput, useStdout, useWindowSize } from "ink";
-import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WHEEL_ROWS, wheelEntries, wheelMove } from "../command-wheel.ts";
 import { isConPTYHost } from "../conpty.ts";
 import { type EditorKind, resolveEditingMode } from "../editing-mode.ts";
@@ -374,22 +374,22 @@ export function transcriptWindowEntries(
  * siblings. The REPL keeps only the boolean that decides whether the greeting
  * still belongs on screen.
  */
-function LiveStreamingPreview({ store }: { store: Store<UiState> }) {
+const LiveStreamingPreview = memo(function LiveStreamingPreview({ store }: { store: Store<UiState> }) {
 	const text = useStore(store, (s) => s.streamingText);
 	return <StreamingPreview text={text} />;
-}
+});
 
 /** The transcript follows live tool output itself, so a fast command does not rerender the REPL. */
-function LiveVirtualMessageList({
+const LiveVirtualMessageList = memo(function LiveVirtualMessageList({
 	store,
 	...props
 }: Omit<ComponentProps<typeof VirtualMessageList>, "liveOutputs"> & { store: Store<UiState> }) {
 	const liveOutputs = useStore(store, (s) => s.liveOutputs);
 	return <VirtualMessageList {...props} liveOutputs={liveOutputs} />;
-}
+});
 
 /** The split pane reads the same streaming fields at its own boundary. */
-function LiveSplitWorkspace({
+const LiveSplitWorkspace = memo(function LiveSplitWorkspace({
 	store,
 	...props
 }: Omit<ComponentProps<typeof SplitWorkspace>, "streamingText" | "thinkingText" | "liveOutputs"> & {
@@ -407,16 +407,25 @@ function LiveSplitWorkspace({
 			liveOutputs={liveOutputs}
 		/>
 	);
-}
+});
 
-/** The status row's estimate follows the stream without re-rendering the REPL. */
-function LiveStatusLine({
+/**
+ * The status row's estimate and elapsed clock follow the stream without
+ * re-rendering the REPL. The clock used to live in the REPL and woke the whole
+ * screen every 500 ms during a turn; here its ticks repaint only this row.
+ */
+const LiveStatusLine = memo(function LiveStatusLine({
 	store,
+	frozen,
 	...props
-}: Omit<ComponentProps<typeof StatusLine>, "outputEstimate"> & { store: Store<UiState> }) {
+}: Omit<ComponentProps<typeof StatusLine>, "outputEstimate" | "elapsedMs"> & {
+	store: Store<UiState>;
+	frozen: boolean;
+}) {
 	const outputLength = useStore(store, (s) => s.streamingText.length);
-	return <StatusLine {...props} outputEstimate={estimateOutputTokens(outputLength)} />;
-}
+	const elapsedMs = useTurnTimer({ busy: props.phase !== "idle", frozen });
+	return <StatusLine {...props} elapsedMs={elapsedMs} outputEstimate={estimateOutputTokens(outputLength)} />;
+});
 
 export function REPL({
 	getSession,
@@ -604,7 +613,6 @@ export function REPL({
 	const canSteer = pendingTools.length > 0;
 	/** Keys for the queued-message previews; text alone can repeat. */
 	const queuedIdRef = useRef(0);
-	const elapsedMs = useTurnTimer({ busy: statusPhase !== "idle", frozen: awaitingUser });
 	// Idle Ctrl+C confirmation state: the timestamp of the first press and the
 	// hint line shown until the window lapses.
 	const lastCtrlCAtRef = useRef(0);
@@ -856,6 +864,9 @@ export function REPL({
 	 * running.
 	 */
 	const pendingInterruptSendRef = useRef<{ text: string } | null>(null);
+	const queueMidRun = useCallback((text: string) => sendMidRun(text, "queue"), [sendMidRun]);
+	const steerMidRun = useCallback((text: string) => sendMidRun(text, "steer"), [sendMidRun]);
+
 	const interruptAndSend = useCallback(
 		(text: string) => {
 			const session = getSession();
@@ -992,6 +1003,7 @@ export function REPL({
 	);
 
 	const [shortcutsOpen, setShortcutsOpen] = useState(false);
+	const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
 	const [transcriptMode, setTranscriptMode] = useState(false);
 	const [transcriptOffset, setTranscriptOffset] = useState(0);
 	// The wheel can be closed from the keyboard, and closes itself when its
@@ -1692,7 +1704,7 @@ export function REPL({
 							phase={statusPhase}
 							modelName={modelName}
 							thinkingLevel={thinkingLevel}
-							elapsedMs={elapsedMs}
+							frozen={awaitingUser}
 							contextInfo={contextInfo}
 							activity={contextActivity}
 							activitySince={contextActivitySince}
@@ -1864,7 +1876,7 @@ export function REPL({
 						activity !== null ||
 						wheelOpen
 					}
-					onToggleHelp={() => setShortcutsOpen(true)}
+					onToggleHelp={openShortcuts}
 					commandSuggestions={suggestions}
 					completeFiles={completeFiles}
 					// The prompt is the only thing that constructs an editor engine, so this
@@ -1884,8 +1896,8 @@ export function REPL({
 					escapeRef={escapeRef}
 					busy={busy}
 					canSteer={canSteer}
-					onQueue={(text) => sendMidRun(text, "queue")}
-					onSteer={(text) => sendMidRun(text, "steer")}
+					onQueue={queueMidRun}
+					onSteer={steerMidRun}
 					onInterruptSend={interruptAndSend}
 					pad={connectedPad}
 					padRef={padRef}

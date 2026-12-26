@@ -127,7 +127,12 @@ cancel an outer dim. State is never made legible by colour alone; the existing
 - Text and thinking deltas and tool output updates are gathered for one frame
   and applied in one state update (`reduceEvents`). The REPL subscribes to the
   live screen pieces through child components, so a fast command does not
-  rerender the prompt and dialogs.
+  rerender the prompt and dialogs. The live transcript, streaming preview,
+  split pane and status row are memoized with stable callbacks, and the turn
+  clock runs inside the status row instead of waking the whole screen every
+  500 ms. Ink is explicitly told the renderer is interactive when both stdin
+  and stdout are TTYs, so a real terminal keeps live frames even under a CI
+  environment variable; pipes still use the plain final-frame path.
 - The streaming preview draws only the newest blocks that fit the live area
   (`tailBlocksForViewport`); the full answer is committed as one entry at
   `turn_end`. Completed entries seal into scrollback immediately; only a

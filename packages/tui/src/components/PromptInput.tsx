@@ -1,6 +1,6 @@
 import type { PadAction, PadBridge } from "@labunbun/gamepad";
 import { Box, Text, useInput, usePaste, useWindowSize } from "ink";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { resolveEditingMode } from "../editing-mode.ts";
 import { rankItems } from "../filter-rank.ts";
 import { type HistorySearchState, historyMatches, searchSelection, searchSelectionIndex } from "../history-search.ts";
@@ -240,7 +240,7 @@ export function modeBadgeColor(label: string, theme: Theme): string {
  * completes the top slash-command suggestion. With `vim`, normal-mode keys
  * are consumed by the modal layer.
  */
-export function PromptInput({
+export const PromptInput = memo(function PromptInput({
 	onSubmit,
 	disabled = false,
 	placeholder = "Type a message, or / for commands",
@@ -1165,7 +1165,7 @@ export function PromptInput({
 			</Box>
 		</Box>
 	);
-}
+});
 
 function cursorColumn(text: string, cursor: number, lineIndex: number): number {
 	const lines = text.split("\n");

@@ -44,6 +44,18 @@ import {
 	type UiState,
 } from "./ui-state.ts";
 
+/**
+ * Whether Ink should run its interactive renderer for this pair of streams.
+ *
+ * Ink's own default also treats `CI` as non-interactive, even when the app is
+ * attached to a real TTY. The TUI cares about the streams: a terminal can show
+ * live frames under a CI runner or a nested terminal, while a pipe must still
+ * get the plain final-frame path.
+ */
+export function inkInteractive(stdin: { isTTY?: boolean }, stdout: { isTTY?: boolean }): boolean {
+	return stdin.isTTY === true && stdout.isTTY === true;
+}
+
 export interface ReplAppOptions {
 	session: AgentSession;
 	modelName: string;
@@ -602,6 +614,7 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 			</ThemedTree>,
 			{
 				stdin: keypadInput,
+				interactive: inkInteractive(process.stdin, process.stdout),
 				exitOnCtrlC: false,
 				kittyKeyboard: terminal.kittyKeyboard ? { mode: "auto" } : { mode: "disabled" },
 				// Only the lines that changed are rewritten, instead of erasing the
