@@ -28,6 +28,51 @@ the product's own UX law.
 - **Feedback follows every action.** A key that does something shows it at
   once; a key that would do nothing is not named.
 
+## Typography and emphasis
+
+Terminal cells have no light font weight. Weight and brightness are therefore
+spent as three separate channels, through `packages/tui/src/text-hierarchy.ts`
+(`resolveTextStyle` / `resolveFocusStyle`) rather than per-component ad hoc
+props:
+
+- **Bold** marks a scan target: a surface title, a group label, the current
+  choice, user input, a tool or command name, a key name, or state text the
+  theme's `bold` flag turns on. Body prose is never bold except Markdown
+  emphasis.
+- **Dim** is the lighter channel (`dimColor`, SGR 2), and only the hint level
+  uses it: key legends, placeholder remainder, empty/loading notes, quick
+  references. Hints always pair dim with `textMuted`, and fall back to plain
+  `textMuted` when the terminal profile has `dim: false` (every legacy profile).
+- **Inverse video** is highlight, reserved for the single focus on a surface:
+  the selected option of a dialog or picker, a completion row, a key on the
+  on-screen keyboard, the input cursor. It is never used on a title, body, or
+  state line, and never replaced by a new background-colour token because the
+  terminal's background belongs to the user's profile.
+- **Colour** still carries meaning through the semantic tokens: accent for
+  titles/choices, state colours for error/warning/success/permission, muted for
+  metadata. No colour is the only channel: states carry their `marks`, focus
+  carries `inverse` plus a marker, and bold is the second weight channel.
+
+The ladder is:
+
+| Level | Default colour | Weight | Used for |
+| --- | --- | --- | --- |
+| `title` | `text` (tone picks accent/permission) | bold | one heading per surface, dialog questions |
+| `section` | `textMuted` (tone can pick accent) | bold | group labels, Markdown headings |
+| `body` | `text` | normal; `user` and `tool` tones bold | prose, tool calls, options, input text |
+| `secondary` | `textMuted` | normal | metadata, usage, descriptions, counters |
+| `hint` | `textMuted` | normal with dim when supported | legends, placeholders, empty/loading notes |
+| focus | `selection` | bold + inverse | the one selected row/cursor/key |
+
+State tones (`error`, `warning`, `success`, `permission`) never dim, even when
+requested at the hint level; `error`/`warning`/`success` at body, secondary and
+hint levels use the theme's `bold.*` flags, while titles and group labels are
+bold by level. Group labels are quieter than the page title so a surface has
+one strongest line. `dimColor` is applied only to leaf `Text` nodes: Ink treats
+it as a transform over the whole squashed line, so a nested colour could not
+cancel an outer dim. State is never made legible by colour alone; the existing
+`marks` remain the colour-blind and monochrome fallback.
+
 ## Layout
 
 - One left edge. Transcript rows hang from a two-column lead (`> `, `● `,
@@ -49,15 +94,15 @@ the product's own UX law.
 
 | Surface | Shape |
 | --- | --- |
-| First screen (`WelcomeBanner.tsx`) | The accent bun mascot beside three plain lines: `LaBunbun Code v<version>`, the model, the workspace; on a wide terminal four faint quick references sit to their right (`/model`, `/yoshi`, `/beetle`, `shift+tab`), with no border, slogan or heading. The tips drop first, then the mascot; the lines drop below 24×8. Gone once the transcript has a row. |
-| Prompt (`PromptInput.tsx`) | Rounded input box; placeholder `Type a message, or / for commands`; one legend: `Enter send · ? keys · /help`, or the mid-run meanings `Enter steer · Tab queue · Esc interrupt`. When the row has room, a dim status sits at its right: `sandbox: off · 12k / 128k · $0.00`. |
+| First screen (`WelcomeBanner.tsx`) | The accent bun mascot beside three plain lines: `LaBunbun Code v<version>` (name bold accent, version muted normal), the model and the workspace in muted text; on a wide terminal four faint quick references sit to their right (`/model`, `/yoshi`, `/beetle`, `shift+tab`), with no border, slogan or heading. The tips drop first, then the mascot; the lines drop below 24×8. Gone once the transcript has a row. |
+| Prompt (`PromptInput.tsx`) | Rounded input box; placeholder `Type a message, or / for commands` with the caret inverse and the rest dim; one hint legend: `Enter send · ? keys · /help`, or the mid-run meanings `Enter steer · Tab queue · Esc interrupt`. When the row has room, a dim status sits at its right: `sandbox: off · 12k / 128k · $0.00`. The current completion row is inverse and bold; unselected rows are body text. |
 | Transcript (`MessageList.tsx`) | Flat rows. User `> `, assistant `● `, tool `● Name(args)`, results `⎿ `, info/error muted or state-coloured. Thinking is collapsed to `▸ Thought for 12s` (Ctrl+E reveals the text); Edit/Write calls show their unified diff inline under the tool row; errors show the error instead of a change that did not land. |
 | Status (`StatusLine.tsx`) | One row: spinner, plain phase word (`Thinking…`, `Responding…`, `Running tools…`), elapsed time, model, context. |
 | Task strip (`TaskStrip.tsx`) | Flat `Tasks done/total` plus the unfinished rows. |
 | Snow (`Snowfall.tsx`, `snow.ts`) | Optional holiday band above the status row, on by default with the `christmas` theme and toggled by `/snow [on|off]`. The pure simulation follows the reference canvas effect — bounded flake count, per-flake fall speed, wind drift and sway, size/opacity-styled glyphs, edge wrap and top respawn — and animates at `SNOW_FRAME_MS` only in a TTY, hidden under overlays, the transcript and the split view. |
-| Help (`HelpView.tsx`) | A rounded card built from `helpPanelData` in `help-panel.ts`: commands grouped into Session, Model & permissions, Context & tasks, Workspace & tools, Interface, Skills & plugins; the name in the accent colour, a terse one-line description in body colour (long skill/plugin descriptions are cut at their first clause by `conciseHelpDescription`), and the argument form on a quieter `↳` line indented under the description so wrapped text stays inside its column. Keys get their own labelled column, with the active editor's line below. The plain-text `helpText` stays as the transcript/split fallback. |
-| Dialogs (`PermissionDialog.tsx`, `QuestionDialog.tsx`, `PlanReviewDialog.tsx`, `PhraseConfirmDialog.tsx`, `TextPromptDialog.tsx`) | Rounded box. One question as the title (`Allow Bash?`, `Review plan`), the content, numbered actions, and one short key line naming only the keys that differ here. |
-| Pickers (`ListPickerDialog.tsx`) | Rounded box; filter, rows, optional flat preview, one hint line. |
+| Help (`HelpView.tsx`) | A rounded card built from `helpPanelData` in `help-panel.ts`: commands grouped into Session, Model & permissions, Context & tasks, Workspace & tools, Interface, Skills & plugins; the card title is bold accent, group labels are bold muted, the command name is bold tool-name colour, a terse one-line description is body text (long skill/plugin descriptions are cut at their first clause by `conciseHelpDescription`), and the argument form sits on a quieter muted `↳` line indented under the description so wrapped text stays inside its column. Keys get their own labelled column with bold key names, and the active editor's line below. The plain-text `helpText` stays as the transcript/split fallback. |
+| Dialogs (`PermissionDialog.tsx`, `QuestionDialog.tsx`, `PlanReviewDialog.tsx`, `PhraseConfirmDialog.tsx`, `TextPromptDialog.tsx`) | Rounded box. One bold title (`Allow Bash?`, `Review plan`), the content in body text, numbered actions with the current one inverse and bold, and one dim key hint line naming only the keys that differ here. Errors carry the error mark and required weight. |
+| Pickers (`ListPickerDialog.tsx`) | Rounded box; bold title, muted filter summary, rows with the current one inverse, bold, and marked, optional flat preview with body text, one dim hint line. |
 | Overlays (`ShortcutOverlay.tsx`, `StatusCard.tsx`, `ActivityPanel.tsx`, `WatchPanel.tsx`) | Rounded box. Title, content, `Esc close`. |
 
 ## Copy
@@ -101,4 +146,5 @@ The layout and wording claims are held by `packages/tui/test/welcome-banner.test
 `list-picker.test.tsx`, `plan-review.test.tsx`, `phrase-confirm.test.tsx`,
 `question-dialog.test.tsx`, `pad-dialogs.test.tsx`, `task-strip.test.tsx`,
 `flavor.test.ts`, `footer-status.test.tsx`, `thinking.test.tsx`,
-`inline-diff.test.tsx`, `watch-panel.test.tsx`, and `split-workspace.test.tsx`.
+`inline-diff.test.tsx`, `watch-panel.test.tsx`, `split-workspace.test.tsx`,
+and `text-hierarchy.test.ts`.

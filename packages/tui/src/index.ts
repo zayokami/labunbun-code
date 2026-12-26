@@ -166,6 +166,16 @@ export {
 	projectThemeForTerminal,
 } from "./terminal-theme.ts";
 export {
+	isStateTone,
+	resolveFocusStyle,
+	resolveTextStyle,
+	TEXT_LEVELS,
+	TEXT_TONES,
+	type TextLevel,
+	type TextStyle,
+	type TextTone,
+} from "./text-hierarchy.ts";
+export {
 	AUTO_THEME_NAME,
 	BUILT_IN_THEME_NAMES,
 	BUILT_IN_THEMES,
