@@ -2,6 +2,7 @@ import { Box, Text, useWindowSize } from "ink";
 import { SHORTCUT_TWO_COLUMN_MIN_COLUMNS, type ShortcutGroup, splitShortcutGroups } from "../shortcuts.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 
 /**
@@ -35,9 +36,7 @@ export function ShortcutOverlay({
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.accent} bold>
-				Shortcuts
-			</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Shortcuts</Text>
 			<Box flexDirection="row">
 				{layout.map((column, i) => (
 					// biome-ignore lint/suspicious/noArrayIndexKey: the layout is a fixed pair of columns
@@ -48,7 +47,7 @@ export function ShortcutOverlay({
 					</Box>
 				))}
 			</Box>
-			<Text dimColor>Esc close</Text>
+			<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Esc close</Text>
 		</Box>
 	);
 }
@@ -56,19 +55,18 @@ export function ShortcutOverlay({
 /** One heading and its key rows, with the keys in a column of their own. */
 function GroupView({ group }: { group: ShortcutGroup }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const width = Math.max(...group.rows.map(([keys]) => keys.length));
 	return (
 		<Box flexDirection="column" marginBottom={1}>
-			<Text color={theme.accent} bold>
-				{group.title}
-			</Text>
+			<Text {...resolveTextStyle("section", "default", theme, terminal)}>{group.title}</Text>
 			{group.rows.map(([keys, what]) => (
 				// Keyed by the row, not by the key name: one key can legitimately
 				// appear twice in a group (Esc leaves insert *and* cancels a
 				// selection), and duplicate keys make React drop rows.
-				<Text key={`${keys} ${what}`} color={theme.text}>
+				<Text key={`${keys} ${what}`} {...resolveTextStyle("body", "default", theme, terminal)}>
 					{"  "}
-					<Text color={theme.textMuted}>{keys.padEnd(width)}</Text> {what}
+					<Text {...resolveTextStyle("body", "tool", theme, terminal)}>{keys.padEnd(width)}</Text> {what}
 				</Text>
 			))}
 		</Box>

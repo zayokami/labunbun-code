@@ -44,6 +44,7 @@ import type { PermissionDiff } from "../permission-diff.ts";
 import { codePointWidth, displayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle, dotGlyph, resultIndent, resultLead } from "../terminal-glyphs.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import type { UiBackgroundShell, UiEntry, UiTask } from "../ui-state.ts";
 import { looksLikeDiff, resultLineColor, stripAnsi } from "./MessageList.tsx";
@@ -347,12 +348,14 @@ function toolCallLine(
 	const state =
 		entry.resultText === undefined ? "running" : entry.interrupted ? "interrupted" : entry.isError ? "error" : "done";
 	const dotColor = state === "interrupted" ? theme.warning : state === "error" ? theme.error : theme.toolName;
+	const toolStyle = resolveTextStyle("body", "tool", theme);
+	const argsStyle = resolveTextStyle("body", "args", theme);
 	return {
 		segments: truncateSegments(
 			[
 				{ text: `${dotGlyph({ unicodeGlyphs })} `, color: dotColor, dim: state === "running" },
-				{ text: entry.toolName, color: theme.toolName, bold: true },
-				{ text: entry.inputPreview ? ` (${entry.inputPreview})` : "", color: theme.toolArgs },
+				{ text: entry.toolName, color: toolStyle.color, bold: toolStyle.bold },
+				{ text: entry.inputPreview ? ` (${entry.inputPreview})` : "", color: argsStyle.color },
 			],
 			width,
 		),
@@ -408,7 +411,13 @@ function resultBlockLines(
 		return styledLine(prefix + sliceToWidth(body, room), { color, bold });
 	});
 	if (options.interrupted) {
-		lines.push(styledLine(`${indentGlyph}(interrupted; output is partial)`, { color: theme.warning, dim: true }));
+		const warning = resolveTextStyle("body", "warning", theme);
+		lines.push(
+			styledLine(`${indentGlyph}${theme.marks.warning} (interrupted; output is partial)`, {
+				color: warning.color,
+				bold: warning.bold,
+			}),
+		);
 	}
 	return lines.slice(-Math.max(1, maxLines));
 }
@@ -447,7 +456,13 @@ function entryLines(
 				limited,
 			);
 			if (entry.incomplete) {
-				lines.push(styledLine("(response ended early; output is partial)", { color: theme.warning }));
+				const warning = resolveTextStyle("body", "warning", theme);
+				lines.push(
+					styledLine(`${theme.marks.warning} (response ended early; output is partial)`, {
+						color: warning.color,
+						bold: warning.bold,
+					}),
+				);
 			}
 			return lines.slice(-limited);
 		}
@@ -455,13 +470,12 @@ function entryLines(
 			const took = entry.durationMs === undefined ? "" : ` for ${formatElapsed(entry.durationMs)}`;
 			const header = styledLine(
 				`${unicodeGlyphs ? (showThinking ? "▾" : "▸") : showThinking ? "v" : ">"} Thought${took}`,
-				{
-					color: theme.textMuted,
-				},
+				{ color: resolveTextStyle("secondary", "default", theme).color },
 			);
 			if (!showThinking) return [header];
+			const thinking = resolveTextStyle("body", "thinking", theme);
 			const body = wrapText(stripAnsi(entry.text), width, "  ", "  ").map((line) =>
-				styledLine(line, { color: theme.thinking }),
+				styledLine(line, { color: thinking.color }),
 			);
 			const lines = [header, ...body];
 			if (lines.length <= limited) return lines;
@@ -482,20 +496,26 @@ function entryLines(
 			}
 			return [call];
 		}
-		case "error":
+		case "error": {
+			const error = resolveTextStyle("body", "error", theme);
 			return wrapStyledTail(
 				stripAnsi(entry.text),
 				width,
 				`${theme.marks.error} `,
 				"  ",
-				{
-					color: theme.error,
-					bold: theme.bold.error,
-				},
+				{ color: error.color, bold: error.bold },
 				limited,
 			);
+		}
 		case "info":
-			return wrapStyledTail(entry.text, width, "", "", { color: theme.textMuted }, limited);
+			return wrapStyledTail(
+				entry.text,
+				width,
+				"",
+				"",
+				{ color: resolveTextStyle("secondary", "default", theme).color },
+				limited,
+			);
 	}
 }
 
@@ -515,7 +535,9 @@ function diffBlockLines(diff: PermissionDiff, theme: Theme, width: number, maxLi
 		const text = `  ${prefix}${line.text}`;
 		lines.push({ segments: truncateSegments([{ text: text === "" ? " " : text, color }], width) });
 	}
-	if (diff.notice) lines.push(styledLine(`  ${diff.notice}`, { color: theme.textMuted, dim: true }));
+	if (diff.notice) {
+		lines.push(styledLine(`  ${diff.notice}`, { color: resolveTextStyle("secondary", "default", theme).color }));
+	}
 	return lines.length > maxLines ? lines.slice(-maxLines) : lines;
 }
 
@@ -637,10 +659,14 @@ function buildStreamLines({
 		const lead = source.truncated ? "  " : `${dotGlyph({ unicodeGlyphs: unicodeGlyphs !== false })} `;
 		return wrapText(text, paneWidth, lead, "  ")
 			.slice(-paneRows)
-			.map((line) => styledLine(line, { color: theme.text }));
+			.map((line) => styledLine(line, { color: resolveTextStyle("body", "default", theme).color }));
 	}
 	if (thinkingText) {
-		return [styledLine(`${unicodeGlyphs !== false ? "▸" : ">"} Thinking…`, { color: theme.textMuted })];
+		return [
+			styledLine(`${unicodeGlyphs !== false ? "▸" : ">"} Thinking…`, {
+				color: resolveTextStyle("secondary", "default", theme).color,
+			}),
+		];
 	}
 	return [];
 }
@@ -806,12 +832,12 @@ export function SplitWorkspace({
 				paddingX={1}
 			>
 				<Text wrap="truncate">
-					<Text bold color={theme.textMuted}>
-						Conversation
-					</Text>
-					{range ? <Text dimColor>{range}</Text> : null}
-					{scrolled ? <Text color={theme.warning}> · scrolled</Text> : null}
-					{newBelow > 0 ? <Text color={theme.accent}> · {newBelow} new</Text> : null}
+					<Text {...resolveTextStyle("section", "default", theme, terminal)}>Conversation</Text>
+					{range ? <Text {...resolveTextStyle("hint", "default", theme, terminal)}>{range}</Text> : null}
+					{scrolled ? <Text {...resolveTextStyle("body", "warning", theme, terminal)}> · scrolled</Text> : null}
+					{newBelow > 0 ? (
+						<Text {...resolveTextStyle("body", "accent", theme, terminal)}> · {newBelow} new</Text>
+					) : null}
 				</Text>
 				{/* Exactly `bodyRows` rows, each truncated rather than wrapped if a
 				    width estimate was off — Ink's clipping is the bug this avoids. */}
@@ -828,7 +854,7 @@ export function SplitWorkspace({
 						</Text>
 					))}
 				</Box>
-				<Text dimColor wrap="truncate">
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)} wrap="truncate">
 					PgUp/PgDn scroll · Esc close
 				</Text>
 			</Box>
@@ -857,6 +883,7 @@ export function SplitWorkspace({
  */
 function CompactTaskStrip({ tasks, width, rows }: { tasks: UiTask[]; width: number; rows: number }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const completed = tasks.filter((task) => task.status === "completed").length;
 	const active = tasks.find((task) => task.status === "in_progress");
 	const allDone = completed === tasks.length;
@@ -864,11 +891,24 @@ function CompactTaskStrip({ tasks, width, rows }: { tasks: UiTask[]; width: numb
 	return (
 		<Box flexDirection="column" width={width} height={rows} flexShrink={0}>
 			<Text> </Text>
-			<Text color={allDone ? theme.success : active ? theme.accent : theme.textMuted} wrap="truncate">
+			<Text
+				wrap="truncate"
+				{...(allDone
+					? resolveTextStyle("body", "success", theme, terminal)
+					: active
+						? resolveTextStyle("section", "accent", theme, terminal)
+						: resolveTextStyle("secondary", "default", theme, terminal))}
+			>
 				{`Tasks ${completed}/${tasks.length}${active?.activeForm ? ` · ${active.activeForm}` : ""}`}
 			</Text>
 			{visible.map((task) => (
-				<Text key={task.id} color={task.status === "in_progress" ? theme.accent : theme.pending} wrap="truncate">
+				<Text
+					key={task.id}
+					wrap="truncate"
+					{...(task.status === "in_progress"
+						? resolveTextStyle("body", "accent", theme, terminal)
+						: resolveTextStyle("body", "pending", theme, terminal))}
+				>
 					{`${ICONS[task.status]} #${task.id} ${task.subject}${task.owner ? ` · ${task.owner}` : ""}`}
 				</Text>
 			))}

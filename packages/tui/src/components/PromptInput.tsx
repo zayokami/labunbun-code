@@ -14,6 +14,7 @@ import { hintLine } from "../shortcuts.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
+import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import { nextChar } from "../vim.ts";
 import { OnScreenKeyboard } from "./OnScreenKeyboard.tsx";
@@ -962,21 +963,28 @@ export function PromptInput({
 				// points at. The list underneath is what readline does not have — it
 				// is what turns "keep pressing Ctrl+R" into a choice.
 				<Box flexDirection="column">
-					<Text color={theme.accent}>
+					<Text {...resolveTextStyle("body", "accent", theme, terminal)}>
 						(reverse-i-search)`{search.query}': {matched ?? ""}
 					</Text>
 					{matches.length > 1 &&
 						matches.map((entry, i) => {
 							const isSelected = i === searchSelectionIndex(matches, search.index);
+							const matchKey = `${i}\u0000${entry}`;
 							return (
-								// biome-ignore lint/suspicious/noArrayIndexKey: matches come from history, which does not dedupe a caller-supplied seed
-								<Text key={i} color={isSelected ? theme.selection : theme.textMuted}>
+								<Text
+									key={matchKey}
+									{...(isSelected
+										? resolveFocusStyle(theme, terminal)
+										: resolveTextStyle("body", "default", theme, terminal))}
+								>
 									{isSelected ? `${theme.marks.selected} ` : "  "}
 									{entry}
 								</Text>
 							);
 						})}
-					<Text dimColor>{matches.length === 0 ? "No matches" : "↑↓ select · Enter use · Esc cancel"}</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+						{matches.length === 0 ? "No matches" : "↑↓ select · Enter use · Esc cancel"}
+					</Text>
 				</Box>
 			)}
 			{(slashActive || fileSuggestions.length > 0 || fileListingFailed) && (
@@ -993,37 +1001,50 @@ export function PromptInput({
 						const text = showSuggestionDescriptions && room >= 12 ? truncateToWidth(description, room) : "";
 						return (
 							<Box key={name} flexDirection="row">
-								<Text color={isSelected ? theme.selection : theme.text}>
+								<Text
+									{...(isSelected
+										? resolveFocusStyle(theme, terminal)
+										: resolveTextStyle("body", "default", theme, terminal))}
+								>
 									{isSelected ? `${theme.marks.selected} ${name}` : `  ${name}`}
 								</Text>
 								{/* The description stays muted on the highlighted row too: the
 								    colour marks the command, and a second highlighted run
 								    would compete with it. */}
-								{text ? <Text color={theme.textMuted}>{`${gap}${text}`}</Text> : null}
+								{text ? (
+									<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{`${gap}${text}`}</Text>
+								) : null}
 							</Box>
 						);
 					})}
 					{suggestions.length > SUGGESTION_ROWS && (
-						<Text dimColor>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 							{suggestionStart + 1}-{Math.min(suggestionStart + SUGGESTION_ROWS, suggestions.length)} of{" "}
 							{suggestions.length}
 						</Text>
 					)}
-					{slashActive && suggestions.length === 0 && <Text dimColor>No matching commands</Text>}
+					{slashActive && suggestions.length === 0 && (
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>No matching commands</Text>
+					)}
 					{fileSuggestions.map((path, i) => {
 						const isSelected = fileIndex % fileSuggestions.length === i;
 						return (
-							<Text key={path} color={isSelected ? theme.selection : theme.textMuted}>
+							<Text
+								key={path}
+								{...(isSelected
+									? resolveFocusStyle(theme, terminal)
+									: resolveTextStyle("body", "default", theme, terminal))}
+							>
 								{isSelected ? `${theme.marks.selected} ` : "  "}@{path}
 							</Text>
 						);
 					})}
 					{fileSuggestions.length > 0 ? (
-						<Text dimColor>↑↓ select · Tab complete · Esc close</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>↑↓ select · Tab complete · Esc close</Text>
 					) : fileListingFailed ? (
-						<Text color={theme.textMuted}>Couldn't list files</Text>
+						<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>Couldn't list files</Text>
 					) : suggestions.length > 0 ? (
-						<Text dimColor>↑↓ select · Enter run · Esc close</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>↑↓ select · Enter run · Esc close</Text>
 					) : null}
 				</Box>
 			)}
@@ -1051,18 +1072,18 @@ export function PromptInput({
 					// placeholder alone leaves an empty prompt with no caret, so the
 					// terminal looks unfocused until the first keystroke.
 					<Text>
-						<Text color={theme.accent}>{"> "}</Text>
+						<Text {...resolveTextStyle("body", "accent", theme, terminal)}>{"> "}</Text>
 						<Text inverse>{placeholderCaret(placeholder).caret}</Text>
-						<Text dimColor>{placeholderCaret(placeholder).rest}</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{placeholderCaret(placeholder).rest}</Text>
 					</Text>
 				) : (
 					lines.map((line, i) => (
 						// biome-ignore lint/suspicious/noArrayIndexKey: lines are plain text renders with no per-item state to preserve
-						<Text key={i} color={theme.text}>
+						<Text key={i} {...resolveTextStyle("body", "default", theme, terminal)}>
 							{/* Only the first line wears the glyph; continuation lines
 							    keep its width so a multi-line draft hangs under the
 							    first character rather than under the margin. */}
-							<Text color={theme.accent}>{i === 0 ? "> " : "  "}</Text>
+							<Text {...resolveTextStyle("body", "accent", theme, terminal)}>{i === 0 ? "> " : "  "}</Text>
 							{i === cursorLine || (sel && sel.start < lineEndOf(state.text, i))
 								? renderLineWithCursorAndSelection(state, i, cursorColumn(state.text, state.cursor, i), sel)
 								: line}
@@ -1075,11 +1096,11 @@ export function PromptInput({
 					// caret. While it is open Enter belongs to it — it runs the search
 					// instead of submitting — so the hint says what the two keys do rather
 					// than leaving the level of the border the only sign anything is on.
-					<Text color={theme.text}>
+					<Text {...resolveTextStyle("body", "default", theme, terminal)}>
 						{vimSearch.forward ? "/" : "?"}
 						{vimSearch.text}
 						<Text inverse> </Text>
-						<Text dimColor> Enter search · Esc cancel</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}> Enter search · Esc cancel</Text>
 					</Text>
 				)}
 				{editor.mode === "emacs" && emacsSearch && (
@@ -1093,7 +1114,7 @@ export function PromptInput({
 					// the colon. No `Wrapped` suffix and no hint: the frozen state carries
 					// no wrap flag, and Enter, Escape and `C-g` already belong to the
 					// engine while it runs.
-					<Text color={theme.text}>
+					<Text {...resolveTextStyle("body", "default", theme, terminal)}>
 						{emacsSearch.failed ? "Failing " : ""}
 						I-search{emacsSearch.direction === "backward" ? " backward" : ""}: {emacsSearch.query}
 						<Text inverse> </Text>
@@ -1119,7 +1140,11 @@ export function PromptInput({
 					{/* The badge is vim's alone. Emacs has no mode to name, and a line
 					    saying `[EMACS]` on a modeless prompt would be the one place the
 					    screen lied about it. */}
-					{editor.mode === "vim" ? <Text color={BADGE_COLOR[vimMode] ?? theme.textMuted}>{vimBadge}</Text> : null}
+					{editor.mode === "vim" ? (
+						<Text color={BADGE_COLOR[vimMode] ?? theme.textMuted} bold={vimMode !== "normal"}>
+							{vimBadge}
+						</Text>
+					) : null}
 					{/* The permission mode is a different thing from an editor mode and
 					    says what it is: every row of `MODE_CHOICES` is a mode a user can
 					    be *in*, so the one they are in is the fact worth having on the
@@ -1129,10 +1154,14 @@ export function PromptInput({
 					    of the dim hint rather than a run inside it: ink applies a Text's
 					    `dimColor` as a transform over the whole squashed line, so only
 					    text outside that Text can carry a colour of its own. */}
-					{modeLabel ? <Text color={modeBadgeColor(modeLabel, theme)}>{modeBadge}</Text> : null}
-					<Text dimColor>{hint}</Text>
+					{modeLabel ? (
+						<Text color={modeBadgeColor(modeLabel, theme)} bold={modeLabel !== "Ask"}>
+							{modeBadge}
+						</Text>
+					) : null}
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{hint}</Text>
 				</Text>
-				{showStatus ? <Text dimColor>{statusText}</Text> : null}
+				{showStatus ? <Text {...resolveTextStyle("hint", "default", theme, terminal)}>{statusText}</Text> : null}
 			</Box>
 		</Box>
 	);

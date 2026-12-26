@@ -7,6 +7,7 @@ import { THINKING_LABEL } from "../flavor.ts";
 import { contextPercentUsed, formatTokens } from "../format.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { batteryGlyphs, spinnerFrames } from "../terminal-glyphs.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { PendingTool, StatusPhase, UiBackgroundShell, UiRetry } from "../ui-state.ts";
 
@@ -76,7 +77,11 @@ function BatterySegment({ pad }: { pad: PadServiceStatus | undefined }) {
 	if (!pad?.battery) return null;
 	const bar = ` ${batteryBar(pad.battery, BATTERY_CELLS, batteryGlyphs(terminal))}`;
 	// Nearly out, and not on the cable: the one case worth a colour of its own.
-	return padBatteryLow(pad.battery) ? <Text color={theme.warning}>{bar}</Text> : <Text dimColor>{bar}</Text>;
+	return padBatteryLow(pad.battery) ? (
+		<Text {...resolveTextStyle("body", "warning", theme, terminal)}>{bar}</Text>
+	) : (
+		<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{bar}</Text>
+	);
 }
 
 const PHASE_LABEL: Record<StatusPhase, string> = {
@@ -214,9 +219,10 @@ export function StatusLine({
 	if (phase === "idle" && !activity) {
 		const battery = <BatterySegment pad={pad} />;
 		if (!contextPart && !pad?.battery && !thinkingPart) return null;
+		const contextLow = usedPercent !== undefined && usedPercent > 100 - CONTEXT_LOW_FREE_PERCENT;
 		return (
 			<Text>
-				<Text dimColor>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 					{modelName}
 					{thinkingPart}
 					{contextHead}
@@ -226,11 +232,7 @@ export function StatusLine({
 				    squashed line, so a nested run could not leave the dim. The low
 				    case is the warning it is; the fine case keeps the row's restful
 				    look by wearing no color at all. */}
-				<Text
-					color={usedPercent !== undefined && usedPercent > 100 - CONTEXT_LOW_FREE_PERCENT ? theme.warning : undefined}
-				>
-					{contextUsed}
-				</Text>
+				<Text {...resolveTextStyle("body", contextLow ? "warning" : "default", theme, terminal)}>{contextUsed}</Text>
 				{battery}
 			</Text>
 		);
@@ -240,9 +242,9 @@ export function StatusLine({
 		// offered only when it is wired to the command — a manual compaction can
 		// be cancelled, a summarization the loop started on its own cannot.
 		return (
-			<Text color={theme.accent}>
+			<Text {...resolveTextStyle("section", "accent", theme, terminal)}>
 				{frames[frame % frames.length]} {activityLabel}{" "}
-				<Text dimColor>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 					({modelName}
 					{thinkingPart}
 					{contextPart}
@@ -261,9 +263,9 @@ export function StatusLine({
 		? `retrying attempt ${retry.attempt}${retryRemaining > 0 ? ` · ${retryRemaining}s` : ""}`
 		: (activityLabel ?? PHASE_LABEL[phase]);
 	return (
-		<Text color={theme.accent}>
+		<Text {...resolveTextStyle("section", retry ? "warning" : "accent", theme, terminal)}>
 			{frames[frame % frames.length]} {label}{" "}
-			<Text dimColor>
+			<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 				({formatElapsed(elapsedMs)} · {modelName}
 				{thinkingPart}
 				{outputPart}

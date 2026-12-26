@@ -45,6 +45,7 @@ import { Box, Text, useAnimation, useInput, useWindowSize } from "ink";
 import { useEffect, useRef, useState } from "react";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { activityLevelGlyphs, boxBorderStyle, spinnerFrames } from "../terminal-glyphs.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { Theme } from "../themes/tokens.ts";
 import { SPINNER_INTERVAL_MS } from "./StatusLine.tsx";
@@ -383,24 +384,26 @@ export function ActivityPanel({
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.accent} bold>
-				Activity
-			</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Activity</Text>
 			{report === null ? (
 				<Box marginTop={1}>
 					{/* A read that failed says so rather than spinning: a spinner that
 					    never stops is indistinguishable from a hang, and is one. */}
 					{failed ? (
-						<Text color={theme.error}>Could not read the session history.</Text>
+						<Text {...resolveTextStyle("body", "error", theme, terminal)}>
+							{theme.marks.error} Could not read the session history.
+						</Text>
 					) : (
-						<Text dimColor>{frames[frame % frames.length]} Reading activity…</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+							{frames[frame % frames.length]} Reading activity…
+						</Text>
 					)}
 				</Box>
 			) : (
 				<Report report={report} width={width} now={now} range={range} />
 			)}
 			<Box marginTop={1}>
-				<Text dimColor>r range · Esc close</Text>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>r range · Esc close</Text>
 			</Box>
 		</Box>
 	);
@@ -450,8 +453,10 @@ function Report({
 				</Text>
 			))}
 			<Box marginTop={1}>
-				<Text dimColor>
-					Less <Text color={theme.accent}>{levelGlyphs.join(" ")}</Text> More
+				<Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Less </Text>
+					<Text {...resolveTextStyle("body", "accent", theme, terminal)}>{levelGlyphs.join(" ")}</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}> More</Text>
 				</Text>
 			</Box>
 			{/*
@@ -460,9 +465,8 @@ function Report({
 			 * it on a monochrome terminal, does not have.
 			 */}
 			{hasTouched ? (
-				<Text dimColor>
-					<Text color={theme.textMuted}>{terminal.unicodeGlyphs ? "·" : "."}</Text> marks a day an earlier session was
-					still being written on
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+					{terminal.unicodeGlyphs ? "·" : "."} marks a day an earlier session was still being written on
 				</Text>
 			) : null}
 			<Box flexDirection="column" marginTop={1}>
@@ -477,7 +481,11 @@ function Report({
 				<Counter label="Longest streak" value={pluralDays(report.streaks.longest)} note={`in ${rangeName(range)}`} />
 				<Counter label="Active days" value={`${report.totals.activeDays}/${report.totals.windowDays}`} />
 			</Box>
-			{report.truncated ? <Text color={theme.textMuted}>History before this window is not shown.</Text> : null}
+			{report.truncated ? (
+				<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>
+					History before this window is not shown.
+				</Text>
+			) : null}
 		</Box>
 	);
 }
@@ -485,13 +493,12 @@ function Report({
 /** One labelled figure, with an optional dim qualification after the value. */
 function Counter({ label, value, note }: { label: string; value: string; note?: string }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	return (
 		<Text>
-			{`${label} `.padEnd(18)}
-			<Text color={theme.accent} bold>
-				{value}
-			</Text>
-			{note ? <Text dimColor> {note}</Text> : null}
+			<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{`${label} `.padEnd(18)}</Text>
+			<Text {...resolveTextStyle("section", "accent", theme, terminal)}>{value}</Text>
+			{note ? <Text {...resolveTextStyle("hint", "default", theme, terminal)}> {note}</Text> : null}
 		</Text>
 	);
 }

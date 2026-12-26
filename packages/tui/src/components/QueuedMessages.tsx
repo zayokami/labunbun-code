@@ -7,6 +7,8 @@
  * into it look identical once they land, and by then it is too late to tell.
  */
 import { Box, Text } from "ink";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { QueuedMessage } from "../ui-state.ts";
 
@@ -50,18 +52,24 @@ export function QueuedMessages({
 	vim?: boolean;
 }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	if (queued.length === 0) return null;
 	const shown = queued.slice(0, QUEUED_PREVIEW_ROWS);
 	const rest = queued.length - shown.length;
 	return (
 		<Box flexDirection="column">
-			<Text dimColor>{queuedHint(canSteer, vim)}</Text>
+			<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{queuedHint(canSteer, vim)}</Text>
 			{shown.map((message) => (
-				<Text key={message.id} dimColor color={message.mode === "steer" ? theme.userInput : undefined}>
+				<Text
+					key={message.id}
+					{...(message.mode === "steer"
+						? resolveTextStyle("body", "user", theme, terminal)
+						: resolveTextStyle("secondary", "default", theme, terminal))}
+				>
 					{message.mode === "steer" ? `  ≫ ${queuedPreview(message.text)}` : `  ↳ ${queuedPreview(message.text)}`}
 				</Text>
 			))}
-			{rest > 0 && <Text dimColor>{`  … +${rest} more`}</Text>}
+			{rest > 0 ? <Text {...resolveTextStyle("hint", "default", theme, terminal)}>{`  … +${rest} more`}</Text> : null}
 		</Box>
 	);
 }

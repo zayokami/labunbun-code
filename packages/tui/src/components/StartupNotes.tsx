@@ -1,4 +1,7 @@
 import { Box, Text } from "ink";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
+import { useTheme } from "../theme.ts";
 import type { UiStartupNote } from "../ui-state.ts";
 
 /**
@@ -51,10 +54,12 @@ export function startupNotesSummary(notes: Array<Pick<UiStartupNote, "label">>):
 }
 
 export function StartupNotesLine({ notes }: { notes: UiStartupNote[] }) {
+	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	if (visibleStartupNotes(notes).length === 0) return null;
 	return (
 		<Box marginBottom={1}>
-			<Text dimColor>{startupNotesSummary(notes)}</Text>
+			<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{startupNotesSummary(notes)}</Text>
 		</Box>
 	);
 }

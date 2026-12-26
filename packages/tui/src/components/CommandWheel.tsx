@@ -2,6 +2,7 @@ import { Box, Text } from "ink";
 import { WHEEL_ROWS, type WheelEntry, wheelStart } from "../command-wheel.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
+import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 
 export interface CommandWheelProps {
@@ -35,11 +36,9 @@ export function CommandWheel({ entries, index, padHints = false }: CommandWheelP
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.accent} bold>
-				Commands
-			</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Commands</Text>
 			{entries.length === 0 ? (
-				<Text dimColor>No commands or phrases</Text>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>No commands or phrases</Text>
 			) : (
 				<Box flexDirection="column">
 					{rows.map((entry, row) => {
@@ -48,17 +47,26 @@ export function CommandWheel({ entries, index, padHints = false }: CommandWheelP
 						const ringIndex = start + row;
 						const selected = ringIndex === index;
 						return (
-							<Text key={`${entry.kind}-${ringIndex}`} color={selected ? theme.selection : theme.textMuted}>
+							<Text
+								key={`${entry.kind}-${ringIndex}`}
+								{...(selected
+									? resolveFocusStyle(theme, terminal)
+									: resolveTextStyle("body", "default", theme, terminal))}
+							>
 								{selected ? `${theme.marks.selected} ` : "  "}
 								{entry.label}
-								{entry.kind === "command" && entry.description ? ` — ${entry.description}` : ""}
+								{entry.kind === "command" && entry.description ? (
+									<Text {...(selected ? {} : resolveTextStyle("secondary", "default", theme, terminal))}>
+										{` — ${entry.description}`}
+									</Text>
+								) : null}
 							</Text>
 						);
 					})}
 				</Box>
 			)}
 			<Box marginTop={1}>
-				<Text dimColor>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 					{padHints ? "✕ run · ↑/↓ move · L1/R1 page · ○ close" : "Enter run · ↑/↓ move · PgUp/PgDn page · Esc close"}
 				</Text>
 			</Box>

@@ -6,6 +6,7 @@ import { inputTrace } from "../input-trace.ts";
 import { isAimedAt, usePadAction } from "../pad.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
+import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 
 export interface PickerItem {
@@ -345,18 +346,16 @@ export function ListPickerDialog({
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.accent} bold>
-				{title}
-			</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{title}</Text>
 			{query ? (
-				<Text color={theme.textMuted}>
+				<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>
 					Search: {query}
 					{matches.length > 0 ? ` · ${matches.length} match${matches.length === 1 ? "" : "es"}` : ""}
 				</Text>
 			) : null}
 			<Box flexDirection="column" marginTop={1}>
 				{matches.length === 0 ? (
-					<Text dimColor>No matches</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>No matches</Text>
 				) : (
 					visible.map((originalIndex, row) => {
 						const item = items[originalIndex];
@@ -368,46 +367,55 @@ export function ListPickerDialog({
 							// repaint one item's text with another's state. Labels can also
 							// repeat (two themes with the same name), so the label is not a
 							// key either.
-							<Text key={`row-${originalIndex}`} color={isSelected ? theme.selection : theme.textMuted}>
+							<Text
+								key={`row-${originalIndex}`}
+								{...(isSelected
+									? resolveFocusStyle(theme, terminal)
+									: resolveTextStyle("body", "default", theme, terminal))}
+							>
 								{isSelected ? `${theme.marks.selected} ` : "  "}
 								{item.label}
-								{item.description ? ` — ${item.description}` : ""}
+								{item.description ? (
+									<Text {...(isSelected ? {} : resolveTextStyle("secondary", "default", theme, terminal))}>
+										{` — ${item.description}`}
+									</Text>
+								) : null}
 							</Text>
 						);
 					})
 				)}
 				{matches.length > VISIBLE_ROWS && (
-					<Text dimColor>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 						{start + 1}-{Math.min(start + VISIBLE_ROWS, matches.length)} of {matches.length}
 					</Text>
 				)}
 			</Box>
 			{previewOpen ? (
 				<Box flexDirection="column" marginTop={1}>
-					<Text color={theme.accent} bold>
-						{previewContent?.title ?? "Preview"}
-					</Text>
+					<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{previewContent?.title ?? "Preview"}</Text>
 					{previewContent === undefined ? (
-						<Text dimColor>Loading preview…</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Loading preview…</Text>
 					) : previewContent === null ? (
-						<Text dimColor>Preview unavailable.</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Preview unavailable.</Text>
 					) : previewContent.lines.length === 0 ? (
-						<Text dimColor>No messages to preview.</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>No messages to preview.</Text>
 					) : (
 						previewContent.lines.map((line, index) => (
 							// biome-ignore lint/suspicious/noArrayIndexKey: preview lines are positional and never reordered
-							<Text key={`preview-${index}`} color={theme.textMuted}>
+							<Text key={`preview-${index}`} {...resolveTextStyle("body", "default", theme, terminal)}>
 								{line}
 							</Text>
 						))
 					)}
-					{previewContent?.notice ? <Text dimColor>{previewContent.notice}</Text> : null}
+					{previewContent?.notice ? (
+						<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{previewContent.notice}</Text>
+					) : null}
 				</Box>
 			) : null}
 			<Box marginTop={1}>
 				{/* The pad's two answers, named next to the keyboard's: a picker opened
 				    by a controller is a picker a controller has to be able to leave. */}
-				<Text dimColor>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 					{previewOpen
 						? "space close preview · Esc close preview"
 						: `type to filter · ${loadPreview && !query ? "space preview · " : ""}↑↓ select · Enter choose · Esc cancel`}

@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import { useTerminalCapabilities } from "../terminal-context.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { UiTask } from "../ui-state.ts";
 
@@ -33,16 +34,27 @@ export function TaskStrip({ tasks }: { tasks: UiTask[] }) {
 
 	return (
 		<Box flexDirection="column" marginBottom={1}>
-			<Text color={allDone ? theme.success : active ? theme.accent : theme.textMuted}>
+			<Text
+				{...(allDone
+					? resolveTextStyle("body", "success", theme, terminal)
+					: active
+						? resolveTextStyle("section", "accent", theme, terminal)
+						: resolveTextStyle("secondary", "default", theme, terminal))}
+			>
 				Tasks {completed}/{tasks.length}
 			</Text>
 			{active?.activeForm && (
-				<Text color={theme.accent}>
+				<Text {...resolveTextStyle("section", "accent", theme, terminal)}>
 					{terminal.unicodeGlyphs ? "▸" : ">"} {active.activeForm}
 				</Text>
 			)}
 			{visible.map((task) => (
-				<Text key={task.id} color={task.status === "in_progress" ? theme.accent : theme.pending}>
+				<Text
+					key={task.id}
+					{...(task.status === "in_progress"
+						? resolveTextStyle("body", "accent", theme, terminal)
+						: resolveTextStyle("body", "pending", theme, terminal))}
+				>
 					{`${icons[task.status]} #${task.id} ${task.subject}${task.owner ? ` · ${task.owner}` : ""}`}
 				</Text>
 			))}

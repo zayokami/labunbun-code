@@ -7,6 +7,7 @@ import { type PermissionOption, permissionOptions } from "../permission-options.
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
+import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, useTheme } from "../theme.ts";
 
 export interface PermissionDialogProps {
@@ -244,7 +245,7 @@ export function PermissionDialog({
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.permission} bold>
+			<Text {...resolveTextStyle("title", "permission", theme, terminal)}>
 				Allow {toolName}?{queueLength !== undefined && queueLength > 1 ? ` (+${queueLength - 1} waiting)` : ""}
 			</Text>
 			{source ? (
@@ -254,8 +255,8 @@ export function PermissionDialog({
 				// color could not stand on its own. Who is asking is the fact this
 				// line exists for — the session's own asks carry no source at all.
 				<Text>
-					<Text dimColor>Requested by </Text>
-					<Text color={theme.agent}>{source}</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Requested by </Text>
+					<Text {...resolveTextStyle("body", "agent", theme, terminal)}>{source}</Text>
 				</Text>
 			) : null}
 			{diff && !expanded ? (
@@ -274,14 +275,19 @@ export function PermissionDialog({
 								: line.text}
 						</Text>
 					))}
-					{diff.notice ? <Text dimColor>{diff.notice}</Text> : null}
+					{diff.notice ? <Text {...resolveTextStyle("hint", "default", theme, terminal)}>{diff.notice}</Text> : null}
 				</Box>
 			) : (
-				<Text color={theme.toolArgs}>{body}</Text>
+				<Text {...resolveTextStyle("body", "args", theme, terminal)}>{body}</Text>
 			)}
 			<Box flexDirection="column" marginTop={1}>
 				{answers.map((answer, i) => (
-					<Text key={answer.label} color={i === selected ? theme.selection : theme.textMuted}>
+					<Text
+						key={answer.label}
+						{...(i === selected
+							? resolveFocusStyle(theme, terminal)
+							: resolveTextStyle("body", "default", theme, terminal))}
+					>
 						{i === selected ? `${theme.marks.selected} ` : "  "}
 						{i + 1}. {answer.label}
 					</Text>
@@ -289,16 +295,18 @@ export function PermissionDialog({
 			</Box>
 			{feedback !== null ? (
 				<Box flexDirection="column" marginTop={1}>
-					<Text color={theme.permission}>Tell the model what to do differently:</Text>
-					<Text color={theme.toolArgs}>{feedback.length > 0 ? feedback : " "}</Text>
-					<Text dimColor>
+					<Text {...resolveTextStyle("body", "permission", theme, terminal)}>
+						Tell the model what to do differently:
+					</Text>
+					<Text {...resolveTextStyle("body", "default", theme, terminal)}>{feedback.length > 0 ? feedback : " "}</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 						Enter send{feedback.trim() ? "" : " (empty = deny)"} · Esc back
 						{pad ? " · ✕ deny · ○ back" : ""}
 					</Text>
 				</Box>
 			) : (
 				<Box marginTop={1}>
-					<Text dimColor>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 						↑↓ select · Enter confirm · Esc deny
 						{inputFull ? ` · Ctrl+A ${expanded ? "collapse" : "full input"}` : ""}
 						{/* The pad's answers, named next to the keyboard's the way the wheel

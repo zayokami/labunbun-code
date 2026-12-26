@@ -5,6 +5,7 @@ import { isAimedAt, usePadAction } from "../pad.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { PhraseConfirmState } from "../ui-state.ts";
 
@@ -95,37 +96,32 @@ export function PhraseConfirmDialog({
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.permission} bold>
-				{title}
-			</Text>
+			<Text {...resolveTextStyle("title", "permission", theme, terminal)}>{title}</Text>
 			<Box flexDirection="column" marginTop={1}>
-				<Text color={theme.warning}>Stops:</Text>
+				<Text {...resolveTextStyle("body", "warning", theme, terminal)}>Stops:</Text>
 				{off.map((line) => (
-					<Text key={line} color={theme.textMuted}>
+					<Text key={line} {...resolveTextStyle("secondary", "default", theme, terminal)}>
 						{"  "}
 						{line}
 					</Text>
 				))}
 			</Box>
 			<Box flexDirection="column" marginTop={1}>
-				<Text color={theme.textMuted}>Still applies:</Text>
+				<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>Still applies:</Text>
 				{on.map((line) => (
-					<Text key={line} color={theme.textMuted}>
+					<Text key={line} {...resolveTextStyle("secondary", "default", theme, terminal)}>
 						{"  "}
 						{line}
 					</Text>
 				))}
 			</Box>
-			<Text color={theme.textMuted}>
-				Sandbox: <Text color={theme.accent}>{sandbox}</Text>
+			<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>
+				Sandbox: <Text {...resolveTextStyle("body", "accent", theme, terminal)}>{sandbox}</Text>
 			</Text>
-			{note ? <Text color={theme.textMuted}>{note}</Text> : null}
+			{note ? <Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{note}</Text> : null}
 			<Box flexDirection="column" marginTop={1}>
-				<Text>
-					Type exactly:{" "}
-					<Text color={theme.accent} bold>
-						{phrase}
-					</Text>
+				<Text {...resolveTextStyle("body", "default", theme, terminal)}>
+					Type exactly: <Text {...resolveTextStyle("title", "accent", theme, terminal)}>{phrase}</Text>
 				</Text>
 			</Box>
 			{/* The same marker and block caret the prompt draws, for the same
@@ -133,13 +129,19 @@ export function PhraseConfirmDialog({
 			    the one thing this dialog asks for, and there was no sign that the
 			    keystrokes had anywhere to land. */}
 			<Box marginTop={1}>
-				<Text color={theme.accent}>{"> "}</Text>
-				<Text>{typed}</Text>
+				<Text {...resolveTextStyle("body", "accent", theme, terminal)}>{"> "}</Text>
+				<Text {...resolveTextStyle("body", "default", theme, terminal)}>{typed}</Text>
 				<Text inverse> </Text>
 			</Box>
-			{error ? <Text color={theme.error}>{error}</Text> : null}
+			{error ? (
+				<Text {...resolveTextStyle("body", "error", theme, terminal)}>
+					{theme.marks.error} {error}
+				</Text>
+			) : null}
 			<Box marginTop={1}>
-				<Text dimColor>Enter confirm · Esc cancel{pad ? " · ○ cancel" : ""}</Text>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+					Enter confirm · Esc cancel{pad ? " · ○ cancel" : ""}
+				</Text>
 			</Box>
 		</Box>
 	);

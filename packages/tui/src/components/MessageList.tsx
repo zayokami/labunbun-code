@@ -10,6 +10,7 @@ import type { DiffLineKind, PermissionDiff } from "../permission-diff.ts";
 import { displayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle, dotGlyph, resultIndent, resultLead } from "../terminal-glyphs.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import { type CacheChannels, RESULT_TEXT_CAP, type UiEntry } from "../ui-state.ts";
 import { HelpView } from "./HelpView.tsx";
@@ -32,14 +33,15 @@ export function stripAnsi(text: string): string {
 
 function UserMessageView({ text, steered = false }: { text: string; steered?: boolean }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	return (
 		<Box marginBottom={1}>
-			<Text color={theme.userInput}>
+			<Text>
 				{/* A message sent into a running turn went in at a different point in
 				    the conversation than the one it appears after; the marker is what
 				    makes that legible when reading the transcript back. */}
-				{steered ? "≫ " : "> "}
-				<Text bold>{stripAnsi(text)}</Text>
+				<Text {...resolveTextStyle("body", "accent", theme, terminal)}>{steered ? "≫ " : "> "}</Text>
+				<Text {...resolveTextStyle("body", "user", theme, terminal)}>{stripAnsi(text)}</Text>
 			</Text>
 		</Box>
 	);
@@ -84,8 +86,12 @@ function AssistantMessageView({
 				{renderMarkdownLite(stripAnsi(text), theme, terminal.unicodeGlyphs)}
 				{/* The text above is what had arrived when the stream stopped; without
 				    this line it reads as a finished answer that happens to be short. */}
-				{incomplete ? <Text color={theme.warning}>(response ended early; output is partial)</Text> : null}
-				{cache ? <Text dimColor>{cacheFooter(cache)}</Text> : null}
+				{incomplete ? (
+					<Text {...resolveTextStyle("body", "warning", theme, terminal)}>
+						{theme.marks.warning} (response ended early; output is partial)
+					</Text>
+				) : null}
+				{cache ? <Text {...resolveTextStyle("hint", "default", theme, terminal)}>{cacheFooter(cache)}</Text> : null}
 			</Box>
 		</Box>
 	);
@@ -103,7 +109,7 @@ function ThinkingView({
 	const took = entry.durationMs === undefined ? "" : ` for ${formatElapsed(entry.durationMs)}`;
 	return (
 		<Box marginBottom={1} flexDirection="column">
-			<Text color={theme.textMuted}>
+			<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>
 				{terminal.unicodeGlyphs ? (showThinking ? "▾ " : "▸ ") : showThinking ? "v " : "> "}Thought{took}
 			</Text>
 			{showThinking ? (
@@ -147,20 +153,20 @@ function renderBlock(block: Block, theme: Theme, key: string, unicodeGlyphs = tr
 			return <TableView key={key} block={block} theme={theme} unicodeGlyphs={unicodeGlyphs} />;
 		case "heading":
 			return (
-				<Text key={key} color={theme.accent} bold>
+				<Text key={key} {...resolveTextStyle("section", "accent", theme)}>
 					{renderSpans(block.spans, theme)}
 				</Text>
 			);
 		case "listItem":
 			return (
-				<Text key={key} color={theme.text}>
+				<Text key={key} {...resolveTextStyle("body", "default", theme)}>
 					{"  ".repeat(block.indent)}
-					<Text color={theme.accent}>{block.marker}</Text> {renderSpans(block.spans, theme)}
+					<Text {...resolveTextStyle("body", "accent", theme)}>{block.marker}</Text> {renderSpans(block.spans, theme)}
 				</Text>
 			);
 		case "quote":
 			return (
-				<Text key={key} color={theme.textMuted}>
+				<Text key={key} {...resolveTextStyle("secondary", "default", theme)}>
 					{"│ "}
 					{renderSpans(block.spans, theme)}
 				</Text>
@@ -438,7 +444,7 @@ function InlineDiff({ diff }: { diff: PermissionDiff }) {
 						: line.text}
 				</Text>
 			))}
-			{diff.notice ? <Text dimColor>{diff.notice}</Text> : null}
+			{diff.notice ? <Text {...resolveTextStyle("hint", "default", theme)}>{diff.notice}</Text> : null}
 		</Box>
 	);
 }
@@ -482,10 +488,10 @@ function ToolUseView({
 				>
 					{dotGlyph(terminal)}{" "}
 				</Text>
-				<Text bold color={theme.toolName}>
-					{entry.toolName}
-				</Text>
-				{entry.inputPreview ? <Text color={theme.toolArgs}>({entry.inputPreview})</Text> : null}
+				<Text {...resolveTextStyle("body", "tool", theme, terminal)}>{entry.toolName}</Text>
+				{entry.inputPreview ? (
+					<Text {...resolveTextStyle("body", "args", theme, terminal)}>({entry.inputPreview})</Text>
+				) : null}
 			</Text>
 			{showDiff && entry.diff ? (
 				<InlineDiff diff={entry.diff} />
@@ -525,13 +531,20 @@ function LiveOutputLines({ text }: { text: string }) {
 	const diff = looksLikeDiff(lines);
 	return (
 		<Box flexDirection="column">
-			{lines.map((line, i) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: the window is a sliding tail of immutable lines with no per-line state
-				<Text key={i} color={diff ? resultLineColor(line, false, true, theme) : theme.textMuted} dimColor>
-					{i === 0 ? resultLead(terminal) : resultIndent(terminal)}
-					{line}
-				</Text>
-			))}
+			{lines.map((line, i) => {
+				const lineKey = `${i}\u0000${line}`;
+				return (
+					<Text
+						key={lineKey}
+						{...(diff
+							? { color: resultLineColor(line, false, true, theme), bold: false, dimColor: false, inverse: false }
+							: resolveTextStyle("secondary", "default", theme, terminal))}
+					>
+						{i === 0 ? resultLead(terminal) : resultIndent(terminal)}
+						{line}
+					</Text>
+				);
+			})}
 		</Box>
 	);
 }
@@ -635,19 +648,32 @@ function ResultLines({
 		<Box flexDirection="column">
 			{lines.map((line, i) => {
 				const color = interrupted ? theme.warning : resultLineColor(line, isError, diff, theme);
-				const bold = isError && !interrupted ? theme.bold.error : undefined;
+				const bold =
+					interrupted && !diff
+						? resolveTextStyle("body", "warning", theme, terminal).bold
+						: isError && !interrupted
+							? resolveTextStyle("body", "error", theme, terminal).bold
+							: false;
 				return (
 					// biome-ignore lint/suspicious/noArrayIndexKey: capped is a fixed string slice split into immutable, never-reordered lines
 					<Text key={i} color={color} bold={bold}>
-						<Text dimColor>{i === 0 ? resultLead(terminal) : resultIndent(terminal)}</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+							{i === 0 ? resultLead(terminal) : resultIndent(terminal)}
+						</Text>
 						{/* The error mark goes behind the lead — `  ⎿  ✗ text` — so it reads as the state of the output, not of the call. */}
 						{isError && !interrupted && i === 0 ? `${theme.marks.error} ${line}` : line}
 					</Text>
 				);
 			})}
 			{notes.map((note) => (
-				<Text key={note} color={interrupted ? theme.warning : theme.textMuted} dimColor>
+				<Text
+					key={note}
+					{...(interrupted
+						? resolveTextStyle("body", "warning", theme, terminal)
+						: resolveTextStyle("secondary", "default", theme, terminal))}
+				>
 					{resultIndent(terminal)}
+					{interrupted ? `${theme.marks.warning} ` : ""}
 					{note}
 				</Text>
 			))}
@@ -734,9 +760,10 @@ export function MessageList({
  */
 function ErrorView({ text }: { text: string }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	return (
 		<Box marginBottom={1}>
-			<Text color={theme.error} bold={theme.bold.error}>
+			<Text {...resolveTextStyle("body", "error", theme, terminal)}>
 				{theme.marks.error} {stripAnsi(text)}
 			</Text>
 		</Box>
@@ -745,10 +772,11 @@ function ErrorView({ text }: { text: string }) {
 
 function InfoView({ text, spaced = true, help }: { text: string; spaced?: boolean; help?: HelpPanelData }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	if (help) return <HelpView data={help} />;
 	return (
 		<Box marginBottom={spaced ? 1 : 0}>
-			<Text color={theme.textMuted}>{text}</Text>
+			<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{text}</Text>
 		</Box>
 	);
 }

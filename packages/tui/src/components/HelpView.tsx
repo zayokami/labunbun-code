@@ -2,6 +2,7 @@ import { Box, Text } from "ink";
 import type { HelpCommand, HelpPanelData } from "../help-panel.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 
 /**
@@ -25,42 +26,38 @@ export function HelpView({ data }: { data: HelpPanelData }) {
 			marginBottom={1}
 		>
 			<Text>
-				<Text color={theme.accent} bold>
-					Commands
+				<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Commands</Text>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+					{`  ${data.total} commands · Tab completes · ? shortcuts`}
 				</Text>
-				<Text dimColor>{`  ${data.total} commands · Tab completes · ? shortcuts`}</Text>
 			</Text>
 			{data.groups.map((group) => (
 				<Box key={group.title} flexDirection="column" marginTop={1}>
-					<Text color={theme.accent} bold>
-						{group.title}
-					</Text>
+					<Text {...resolveTextStyle("section", "default", theme, terminal)}>{group.title}</Text>
 					{group.commands.map((command) => (
 						<CommandRow key={command.name} command={command} nameWidth={nameWidth} />
 					))}
 				</Box>
 			))}
 			<Box flexDirection="column" marginTop={1}>
-				<Text color={theme.accent} bold>
-					Keys
-				</Text>
+				<Text {...resolveTextStyle("section", "default", theme, terminal)}>Keys</Text>
 				{data.keys.map((row) => (
 					<Box key={row.keys} flexDirection="row">
 						<Box width={keyWidth + 3} flexShrink={0} paddingLeft={1}>
-							<Text color={theme.toolName}>{row.keys}</Text>
+							<Text {...resolveTextStyle("body", "tool", theme, terminal)}>{row.keys}</Text>
 						</Box>
 						<Box flexGrow={1} flexShrink={1}>
-							<Text color={theme.text}>{row.what}</Text>
+							<Text {...resolveTextStyle("body", "default", theme, terminal)}>{row.what}</Text>
 						</Box>
 					</Box>
 				))}
 				{data.editor ? (
 					<Box flexDirection="row">
 						<Box width={keyWidth + 3} flexShrink={0} paddingLeft={1}>
-							<Text color={theme.toolName}>{data.editor.label}</Text>
+							<Text {...resolveTextStyle("body", "tool", theme, terminal)}>{data.editor.label}</Text>
 						</Box>
 						<Box flexGrow={1} flexShrink={1}>
-							<Text color={theme.textMuted}>{data.editor.what}</Text>
+							<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{data.editor.what}</Text>
 						</Box>
 					</Box>
 				) : null}
@@ -71,17 +68,16 @@ export function HelpView({ data }: { data: HelpPanelData }) {
 
 function CommandRow({ command, nameWidth }: { command: HelpCommand; nameWidth: number }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	return (
 		<Box flexDirection="row">
 			<Box width={nameWidth + 3} flexShrink={0} paddingLeft={1}>
-				<Text color={theme.toolName} bold>
-					{command.name}
-				</Text>
+				<Text {...resolveTextStyle("body", "tool", theme, terminal)}>{command.name}</Text>
 			</Box>
 			<Box flexDirection="column" flexGrow={1} flexShrink={1}>
-				<Text color={theme.text}>{command.description}</Text>
+				<Text {...resolveTextStyle("body", "default", theme, terminal)}>{command.description}</Text>
 				{command.usage ? (
-					<Text color={theme.textMuted}>
+					<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>
 						{"↳ "}
 						{command.usage}
 					</Text>

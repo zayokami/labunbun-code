@@ -5,6 +5,7 @@ import { isAimedAt, usePadAction } from "../pad.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
+import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { QuestionDialogState } from "../ui-state.ts";
 
@@ -213,11 +214,11 @@ export function QuestionDialog({ questions, resolve, pad }: QuestionDialogState 
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.accent} bold>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>
 				{current.header}
 				{questions.length > 1 ? ` (${questionIndex + 1}/${questions.length})` : ""}
 			</Text>
-			<Text>{current.question}</Text>
+			<Text {...resolveTextStyle("body", "default", theme, terminal)}>{current.question}</Text>
 			<Box flexDirection="column" marginTop={1}>
 				{current.options.map((option, i) => {
 					const isCursor = i === selected;
@@ -229,12 +230,16 @@ export function QuestionDialog({ questions, resolve, pad }: QuestionDialogState 
 							: "  ";
 					return (
 						<Box key={option.label} flexDirection="column">
-							<Text color={isCursor ? theme.selection : theme.textMuted}>
+							<Text
+								{...(isCursor
+									? resolveFocusStyle(theme, terminal)
+									: resolveTextStyle("body", "default", theme, terminal))}
+							>
 								{marker}
 								{option.label}
 							</Text>
 							{isCursor && option.description && (
-								<Text dimColor>
+								<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>
 									{" ".repeat(marker.length)}
 									{option.description}
 								</Text>
@@ -243,7 +248,11 @@ export function QuestionDialog({ questions, resolve, pad }: QuestionDialogState 
 					);
 				})}
 				{otherRow >= 0 ? (
-					<Text color={selected === otherRow ? theme.selection : theme.textMuted}>
+					<Text
+						{...(selected === otherRow
+							? resolveFocusStyle(theme, terminal)
+							: resolveTextStyle("body", "default", theme, terminal))}
+					>
 						{selected === otherRow ? `${theme.marks.selected} ` : "  "}
 						{OTHER_LABEL}
 					</Text>
@@ -251,16 +260,16 @@ export function QuestionDialog({ questions, resolve, pad }: QuestionDialogState 
 			</Box>
 			{other !== null ? (
 				<Box flexDirection="column" marginTop={1}>
-					<Text color={theme.accent}>Your answer:</Text>
-					<Text>{other.length > 0 ? other : " "}</Text>
-					<Text dimColor>
+					<Text {...resolveTextStyle("body", "accent", theme, terminal)}>Your answer:</Text>
+					<Text {...resolveTextStyle("body", "default", theme, terminal)}>{other.length > 0 ? other : " "}</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 						Enter submit{other.trim() ? "" : " (type an answer first)"} · Esc back
 						{pad ? " · ○ back" : ""}
 					</Text>
 				</Box>
 			) : (
 				<Box marginTop={1}>
-					<Text dimColor>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 						{multi ? "Space toggle · Enter confirm · Esc cancel" : "Enter confirm · Esc cancel"}
 						{/* □ is the pad's space bar, and it is worth naming for the same reason
 						    the permission dialog names its hold: a multi-select whose ticks a

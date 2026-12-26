@@ -2,6 +2,7 @@ import { Box, Text } from "ink";
 import { type OskCursor, oskClamp, oskLabel, oskPage } from "../osk.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
+import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 
 export interface OnScreenKeyboardProps {
@@ -40,7 +41,7 @@ export function OnScreenKeyboard({ pageIndex, cursor, shift, padHints = false }:
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.accent} bold>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>
 				On-screen keyboard · {page.name}
 				{shift ? " · shift" : ""}
 			</Text>
@@ -55,7 +56,12 @@ export function OnScreenKeyboard({ pageIndex, cursor, shift, padHints = false }:
 							const selected = r === at.row && c === at.col;
 							const label = oskLabel(key, shift);
 							return (
-								<Text key={cell} color={selected ? theme.selection : theme.textMuted} inverse={selected}>
+								<Text
+									key={cell}
+									{...(selected
+										? resolveFocusStyle(theme, terminal)
+										: resolveTextStyle("body", "default", theme, terminal))}
+								>
 									{selected ? `[${label}]` : ` ${label} `}
 								</Text>
 							);
@@ -65,7 +71,9 @@ export function OnScreenKeyboard({ pageIndex, cursor, shift, padHints = false }:
 			</Box>
 			{padHints ? (
 				<Box marginTop={1}>
-					<Text dimColor>✕ type · ⏎ send · L1/R1 page · △ shift · □ backspace · ○ close</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+						✕ type · ⏎ send · L1/R1 page · △ shift · □ backspace · ○ close
+					</Text>
 				</Box>
 			) : null}
 		</Box>

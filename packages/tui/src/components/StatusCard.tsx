@@ -2,6 +2,7 @@ import { Box, Text } from "ink";
 import { contextPercentUsed, formatTokens } from "../format.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { StatusCardData } from "../ui-state.ts";
 
@@ -74,27 +75,29 @@ export function StatusCard({ data }: { data: StatusCardData }) {
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.accent} bold>
-				{data.title ?? "Status"}
-			</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{data.title ?? "Status"}</Text>
 			<Box flexDirection="column" marginTop={1}>
 				{rows.map(([label, value]) => (
 					// The label is the row's identity: values change as the turn runs,
 					// and a row that is re-keyed on every measurement loses its place.
-					<Text key={label}>
-						<Text color={theme.textMuted}>{label.padEnd(width)}</Text> {value}
+					<Text key={label} {...resolveTextStyle("body", "default", theme, terminal)}>
+						<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{label.padEnd(width)}</Text> {value}
 					</Text>
 				))}
 				{data.context ? (
-					<Text dimColor>{`${" ".repeat(width + 1)}${formatTokens(data.context.usedTokens)} of ${formatTokens(
-						data.context.threshold,
-					)} — auto-compacts near the top`}</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+						{`${" ".repeat(width + 1)}${formatTokens(data.context.usedTokens)} of ${formatTokens(
+							data.context.threshold,
+						)} — auto-compacts near the top`}
+					</Text>
 				) : (
-					<Text dimColor>{`${" ".repeat(width + 1)}measured after the first turn`}</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+						{`${" ".repeat(width + 1)}measured after the first turn`}
+					</Text>
 				)}
 			</Box>
 			<Box marginTop={1}>
-				<Text dimColor>Esc close</Text>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Esc close</Text>
 			</Box>
 		</Box>
 	);

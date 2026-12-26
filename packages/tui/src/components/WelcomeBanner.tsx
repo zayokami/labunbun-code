@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import { useTerminalCapabilities } from "../terminal-context.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 
 /**
@@ -104,16 +105,14 @@ export function WelcomeBanner({
 	const textLines = (textWidth: number) => (
 		<>
 			<Text wrap="truncate">
-				<Text color={theme.accent} bold>
-					LaBunbun Code
-				</Text>
-				{version ? <Text dimColor>{` v${version}`}</Text> : null}
+				<Text {...resolveTextStyle("title", "accent", theme, terminal)}>LaBunbun Code</Text>
+				{version ? <Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{` v${version}`}</Text> : null}
 			</Text>
-			<Text dimColor wrap="truncate">
+			<Text {...resolveTextStyle("secondary", "default", theme, terminal)} wrap="truncate">
 				{modelName}
 			</Text>
 			{cwd ? (
-				<Text dimColor wrap="truncate">
+				<Text {...resolveTextStyle("secondary", "default", theme, terminal)} wrap="truncate">
 					{fitPath(cwd, textWidth)}
 				</Text>
 			) : null}
@@ -150,7 +149,7 @@ export function WelcomeBanner({
 			</Box>
 			<Box marginLeft={TIPS_GAP} flexDirection="column" flexShrink={0} width={TIPS_WIDTH}>
 				{WELCOME_TIPS.map(([key, description]) => (
-					<Text key={key} dimColor>
+					<Text key={key} {...resolveTextStyle("hint", "default", theme, terminal)}>
 						{key.padEnd(TIP_KEY_WIDTH)}
 						{description}
 					</Text>

@@ -48,6 +48,7 @@
 import { Box, Text, useWindowSize } from "ink";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
+import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import type { UiBackgroundShell } from "../ui-state.ts";
 
@@ -251,11 +252,13 @@ export function WatchPanel({
 			height={fixedHeight}
 			flexShrink={fixedHeight === undefined ? undefined : 0}
 		>
-			<Text dimColor wrap="truncate">
+			<Text {...resolveTextStyle("hint", "default", theme, terminal)} wrap="truncate">
 				{POLL_NOTE}
 			</Text>
 			{stop === null ? (
-				<Text wrap="truncate">No background shells.</Text>
+				<Text {...resolveTextStyle("secondary", "default", theme, terminal)} wrap="truncate">
+					No background shells.
+				</Text>
 			) : stop.kind === "shell" ? (
 				<ShellStop shells={shells} watched={stop.id} inner={inner} width={width} />
 			) : (
@@ -288,12 +291,11 @@ export function WatchPanel({
 								// biome-ignore lint/suspicious/noArrayIndexKey: a cut list has no id of its own — the pair of position and text is what identifies a row, and the text is in the key precisely because it changes.
 								key={`${index}\u0000${line}`}
 								wrap="truncate"
+								{...resolveTextStyle("body", "default", theme, terminal)}
 							>
-								{/* A sibling in an undimmed row rather than a dimmed Text with a
-								nested color: ink applies a Text's `dimColor` as a transform over
-								the whole squashed line, so a nested color under an outer dim
-								could not stand on its own. */}
-								<Text color={statusColor}>{drawn.slice(0, STATUS_COLUMNS)}</Text>
+								<Text color={statusColor} bold={statusColor !== undefined}>
+									{drawn.slice(0, STATUS_COLUMNS)}
+								</Text>
 								{drawn.slice(STATUS_COLUMNS)}
 							</Text>
 						);
@@ -324,6 +326,7 @@ function ShellStop({
 	inner: number;
 	width: number;
 }) {
+	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	const shownShells = shells.slice(0, Math.max(0, inner - 1));
 	const tailRows = Math.max(0, inner - 1 - shells.length);
@@ -335,7 +338,13 @@ function ShellStop({
 			{shownShells.map((shell, index) => (
 				// Keyed by the shell id: two shells cannot share one, and a shell that
 				// ends leaves the list entirely rather than changing into another.
-				<Text key={shell.id} wrap="truncate">
+				<Text
+					key={shell.id}
+					wrap="truncate"
+					{...(shell.id === watched
+						? resolveFocusStyle(theme, terminal)
+						: resolveTextStyle("body", "default", theme, terminal))}
+				>
 					{/* The marker and the tail compare against the one `watched` id this
 					render already resolved, so they cannot disagree about which shell
 					is being read. The index is the row's position, which is the one
@@ -347,8 +356,8 @@ function ShellStop({
 				<Text
 					// biome-ignore lint/suspicious/noArrayIndexKey: a sliding window has no id of its own — the pair of position and text is what identifies a row, and the text is in the key precisely because it changes.
 					key={`${index}\u0000${line}`}
-					dimColor
 					wrap="truncate"
+					{...resolveTextStyle("body", "default", theme, terminal)}
 				>
 					{cut(line, width)}
 				</Text>

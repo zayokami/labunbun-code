@@ -5,6 +5,7 @@ import { isAimedAt, usePadAction } from "../pad.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { TextPromptState } from "../ui-state.ts";
 
@@ -122,20 +123,22 @@ export function TextPromptDialog({
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.accent} bold>
-				{title}
-			</Text>
-			{hint ? <Text color={theme.textMuted}>{hint}</Text> : null}
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{title}</Text>
+			{hint ? <Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{hint}</Text> : null}
 			{/* The same marker and block caret the prompt draws: a field without a
 			    cursor looks like a label. */}
 			<Box marginTop={1}>
-				<Text color={theme.accent}>{"> "}</Text>
-				<Text>{shown}</Text>
+				<Text {...resolveTextStyle("body", "accent", theme, terminal)}>{"> "}</Text>
+				<Text {...resolveTextStyle("body", "default", theme, terminal)}>{shown}</Text>
 				<Text inverse> </Text>
 			</Box>
-			{error ? <Text color={theme.error}>{error}</Text> : null}
+			{error ? (
+				<Text {...resolveTextStyle("body", "error", theme, terminal)}>
+					{theme.marks.error} {error}
+				</Text>
+			) : null}
 			<Box marginTop={1}>
-				<Text dimColor>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 					Enter confirm · Esc cancel{optional ? " · empty skips" : ""}
 					{pad ? " · ○ cancel" : ""}
 				</Text>

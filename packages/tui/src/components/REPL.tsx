@@ -18,6 +18,7 @@ import type { Store } from "../store.ts";
 import { useStore } from "../store.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { isLegacyTerminal, type TerminalCapabilities } from "../terminal-profile.ts";
+import { resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, ThemeContext, useTheme } from "../theme.ts";
 import {
 	entriesFromMessages,
@@ -1703,14 +1704,14 @@ export function REPL({
 					{/* "Running tools…" for twenty seconds says nothing about what is
 						    running; the row underneath is what makes the wait legible. */}
 					{pendingTools.length > 0 && (
-						<Text dimColor>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 							{"  └ "}
 							{toolSummary(pendingTools)}
 						</Text>
 					)}
 					{/* Not part of the turn: a background shell outlives it, which is
 						    precisely why it has to stay on screen after the turn ends. */}
-					{shellRow && <Text dimColor>{`  └ ${shellRow}`}</Text>}
+					{shellRow && <Text {...resolveTextStyle("hint", "default", theme, terminal)}>{`  └ ${shellRow}`}</Text>}
 				</Box>
 				{/* Above the dialogs: it reports, it does not ask, and a dialog that
 					    appears while it is open is the more urgent of the two. */}
@@ -1813,7 +1814,7 @@ export function REPL({
 						statusLines={watchStatusLines}
 					/>
 				)}
-				{ctrlCHint && <Text dimColor>Press Ctrl+C again to exit</Text>}
+				{ctrlCHint && <Text {...resolveTextStyle("body", "warning", theme, terminal)}>Press Ctrl+C again to exit</Text>}
 				<QueuedMessages queued={queued} canSteer={canSteer} vim={vim} />
 			</Box>
 			{/* The transcript screen. Its own box rather than a branch that
@@ -1830,7 +1831,7 @@ export function REPL({
 					<>
 						{/* full output here — reading back is exactly when truncation hurts */}
 						<MessageList entries={windowEntries} full showThinking={thinkingExpanded} />
-						<Text dimColor>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 							Transcript {start + 1}-{end} of {entries.length} · ↑/↓ page · Ctrl+O/Esc back
 						</Text>
 					</>

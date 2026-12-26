@@ -5,6 +5,7 @@ import { isAimedAt, usePadAction } from "../pad.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
+import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { PlanReviewDialogState, PlanReviewResult } from "../ui-state.ts";
 
@@ -196,27 +197,32 @@ export function PlanReviewDialog({ plan, resolve, pad }: PlanReviewDialogState &
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text color={theme.accent} bold>
-				Review plan
-			</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Review plan</Text>
 			<Box flexDirection="column" marginTop={1}>
-				<Text>{shown}</Text>
+				<Text {...resolveTextStyle("body", "default", theme, terminal)}>{shown}</Text>
 				{truncated ? (
-					<Text dimColor>{`… plan truncated: showing the first ${PLAN_REVIEW_MAX} of ${plan.length} characters`}</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+						{`… plan truncated: showing the first ${PLAN_REVIEW_MAX} of ${plan.length} characters`}
+					</Text>
 				) : null}
 			</Box>
 			{feedbackMode ? (
 				<Box flexDirection="column" marginTop={1}>
-					<Text color={theme.textMuted}>Feedback for the planner:</Text>
-					<Text color={theme.selection}>
+					<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>Feedback for the planner:</Text>
+					<Text {...resolveTextStyle("body", "default", theme, terminal)}>
 						{feedback}
-						{"▌"}
+						<Text inverse> </Text>
 					</Text>
 				</Box>
 			) : (
 				<Box flexDirection="column" marginTop={1}>
 					{options.map((label, i) => (
-						<Text key={label} color={i === selected ? theme.selection : theme.textMuted}>
+						<Text
+							key={label}
+							{...(i === selected
+								? resolveFocusStyle(theme, terminal)
+								: resolveTextStyle("body", "default", theme, terminal))}
+						>
 							{i === selected ? `${theme.marks.selected} ` : "  "}
 							{i + 1}. {label}
 						</Text>
@@ -224,7 +230,7 @@ export function PlanReviewDialog({ plan, resolve, pad }: PlanReviewDialogState &
 				</Box>
 			)}
 			<Box marginTop={1}>
-				<Text dimColor>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 					{feedbackMode ? "Enter send · Esc back" : "Enter confirm · Esc cancel"}
 					{pad ? (feedbackMode ? " · ✕ send · ○ back" : " · ✕ confirm · ○ cancel") : ""}
 				</Text>
