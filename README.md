@@ -7,6 +7,9 @@
 [![CI](https://github.com/zayokami/labunbun-code/actions/workflows/ci.yml/badge.svg)](https://github.com/zayokami/labunbun-code/actions/workflows/ci.yml)
 [![X](https://img.shields.io/badge/X-@LaBunbunCode-000000?logo=x&logoColor=white)](https://x.com/LaBunbunCode)
 
+> [!WARNING]
+> **Warning! This project is in an early Alpha stage and may undergo substantial changes or breaking changes. Backward compatibility is not guaranteed — use with caution.**
+
 LaBunbun Code is an open-source (MIT) terminal coding agent with direct multi-model and subscription access, OS-level sandboxing on macOS/Linux/Windows, and a deterministic blackboard multi-agent band.
 
 ```bash

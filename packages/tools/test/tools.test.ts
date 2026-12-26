@@ -680,6 +680,17 @@ describe("Grep tool", () => {
 		expect(JSON.stringify(text)).not.toContain("\\r");
 	});
 
+	test("a literal pattern reports each matching line once with CRLF line numbers", async () => {
+		const dir = tempDir();
+		writeFileSync(join(dir, "multi.txt"), "TOKEN first TOKEN again\nplain\nTOKEN third\r\n");
+		const tool = createGrepTool(dir, defaultOperations());
+		const result = await call(tool, { pattern: "TOKEN" });
+		const lines = ((result.content[0] as any).text as string).split("\n");
+		expect(lines[0]).toBe("2 of 2 match(es) shown:");
+		expect(lines[1]).toBe("multi.txt:1: TOKEN first TOKEN again");
+		expect(lines[2]).toBe("multi.txt:3: TOKEN third");
+	});
+
 	test("the quoted line keeps its indentation", async () => {
 		const dir = tempDir();
 		writeFileSync(join(dir, "indented.py"), "def f():\n    return TOKEN\n");

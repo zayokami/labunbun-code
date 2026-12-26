@@ -21,9 +21,17 @@ export function appendHistory(text: string, cwd: string, home?: string): void {
 	if (!trimmed || trimmed.startsWith("/")) return;
 	const path = historyFilePath(home);
 	try {
-		mkdirSync(dirname(path), { recursive: true });
 		const entry: HistoryEntry = { text: trimmed, cwd, timestamp: Date.now() };
-		appendFileSync(path, `${JSON.stringify(entry)}\n`, "utf8");
+		const line = `${JSON.stringify(entry)}\n`;
+		try {
+			// The config directory exists for every prompt after the first; create
+			// it only when the append reports it absent.
+			appendFileSync(path, line, "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			mkdirSync(dirname(path), { recursive: true });
+			appendFileSync(path, line, "utf8");
+		}
 	} catch {
 		// best-effort
 	}

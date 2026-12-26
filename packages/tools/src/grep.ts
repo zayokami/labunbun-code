@@ -218,6 +218,51 @@ export function createGrepTool(cwd: string, ops: Operations): AnyTool {
 			let skippedBinaryFiles = 0;
 			let safetyCapped = false;
 			const deadline = Date.now() + REGEX_TIMEOUT_MS;
+			// A plain pattern searched case-sensitively is a substring query: find
+			// matches with indexOf and extract the matching line without splitting the
+			// whole file into lines or running a RegExp on every line. This is the
+			// common agent query ("class X", "TODO", a symbol name). Anything with a
+			// regex metacharacter keeps the per-line RegExp path below.
+			const literalPattern =
+				flags === "" &&
+				input.pattern.length > 0 &&
+				!/[\\^$.*+?()[\]{}|]/.test(input.pattern) &&
+				!/[\r\n]/.test(input.pattern)
+					? input.pattern
+					: undefined;
+			const timedOutResult = () => ({
+				content: [
+					{
+						type: "text" as const,
+						text: "Search aborted: pattern took too long to match (possible catastrophic backtracking).",
+					},
+				],
+				isError: true,
+			});
+			const scanLiteral = (shownPath: string, text: string): "ok" | "cap" | "timeout" => {
+				if (literalPattern === undefined) return "ok";
+				let cursor = 0;
+				let lineNumber = 1;
+				let countedTo = 0;
+				for (;;) {
+					const found = text.indexOf(literalPattern, cursor);
+					if (found === -1) return "ok";
+					if ((matches.length & 255) === 0 && Date.now() > deadline) return "timeout";
+					const lineStart = text.lastIndexOf("\n", found - 1) + 1;
+					for (let i = countedTo; i < lineStart; i++) {
+						if (text.charCodeAt(i) === 10) lineNumber++;
+					}
+					countedTo = lineStart;
+					let lineEnd = text.indexOf("\n", found);
+					if (lineEnd === -1) lineEnd = text.length;
+					let line = text.slice(lineStart, lineEnd);
+					if (line.endsWith("\r")) line = line.slice(0, -1);
+					if (matches.length >= SAFETY_MATCH_CAP) return "cap";
+					matches.push({ path: shownPath, lineNumber, text: line });
+					cursor = lineEnd + 1;
+					if (cursor >= text.length) return "ok";
+				}
+			};
 			// Read small batches of files concurrently (bounded memory: at most sixteen
 			// files under the 1 MB cap), then scan them in deterministic order.
 			type LoadedFile =
@@ -261,20 +306,21 @@ export function createGrepTool(cwd: string, ops: Operations): AnyTool {
 					}
 					const file = item.file;
 					const shownPath = displayPath(root, file);
+					if (literalPattern !== undefined) {
+						const outcome = scanLiteral(shownPath, item.text);
+						if (outcome === "timeout") return timedOutResult();
+						if (outcome === "cap") {
+							safetyCapped = true;
+							break outer;
+						}
+						continue;
+					}
 					const fileLines = item.text.split("\n");
 					for (let i = 0; i < fileLines.length; i++) {
 						// Checking the clock every 64 lines keeps the bound without a
 						// Date.now call on every line of a large search.
 						if ((i & 63) === 0 && Date.now() > deadline) {
-							return {
-								content: [
-									{
-										type: "text",
-										text: `Search aborted: pattern took too long to match (possible catastrophic backtracking).`,
-									},
-								],
-								isError: true,
-							};
+							return timedOutResult();
 						}
 						// The `\r` of a CRLF line is not part of the line: left in, a
 						// `$`-anchored pattern misses and every quoted line ends in an

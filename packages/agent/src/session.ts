@@ -275,27 +275,48 @@ export class AgentSession {
 		return () => this.#handlers.delete(handler);
 	}
 
-	async #emit(event: AgentEvent): Promise<void> {
-		for (const handler of this.#handlers) {
-			try {
-				const result = handler(event);
-				// Sync subscribers are the hot path (every streamed delta reaches
-				// them). Awaiting a non-promise still costs a microtask per handler per
-				// token, so only a thenable is awaited; ordering is unchanged because
-				// a thenable is awaited before the next handler runs.
-				if (result !== undefined && typeof (result as PromiseLike<void>).then === "function") {
-					await result;
+	#reportHandlerError(event: AgentEvent, handlerError: unknown): void {
+		// A subscriber's bug (a UI reducer, a hook, a logger) must never abort the
+		// agent loop or reject prompt() — that turns a rendering bug into a fatal
+		// unhandled rejection at every fire-and-forget `void session.prompt(...)`
+		// call site.
+		console.error(
+			`AgentSession: event handler threw on "${event.type}": ${
+				handlerError instanceof Error ? handlerError.message : handlerError
+			}`,
+		);
+	}
+
+	/**
+	 * Run the subscribers for one event, returning a promise only when one of
+	 * them actually returns a thenable.
+	 *
+	 * The hot path is a streamed text delta with synchronous subscribers (the
+	 * TUI buffer, the REPL listener): returning void lets the streaming loop
+	 * continue without paying a microtask per token. A thenable is awaited
+	 * before the next handler runs, so ordering is the same as a serial loop.
+	 */
+	#emit(event: AgentEvent): void | Promise<void> {
+		const iterator = this.#handlers[Symbol.iterator]();
+		const step = (): void | Promise<void> => {
+			for (;;) {
+				const next = iterator.next();
+				if (next.done === true) return;
+				let result: void | Promise<void>;
+				try {
+					result = next.value(event);
+				} catch (handlerError) {
+					this.#reportHandlerError(event, handlerError);
+					continue;
 				}
-			} catch (handlerError) {
-				// A subscriber's bug (a UI reducer, a hook, a logger) must never
-				// abort the agent loop or reject prompt() — that turns a rendering
-				// bug into a fatal unhandled rejection at every fire-and-forget
-				// `void session.prompt(...)` call site.
-				console.error(
-					`AgentSession: event handler threw on "${event.type}": ${handlerError instanceof Error ? handlerError.message : handlerError}`,
-				);
+				if (result !== undefined && typeof (result as PromiseLike<void>).then === "function") {
+					return Promise.resolve(result)
+						.catch((handlerError: unknown) => this.#reportHandlerError(event, handlerError))
+						.then(step);
+				}
 			}
-		}
+		};
+		return step();
 	}
 
 	// -- queues ---------------------------------------------------------------
@@ -659,11 +680,12 @@ export class AgentSession {
 							assistant = event.message;
 						} else {
 							lastPartial = event.partial;
-							await this.#emit({
+							const pendingEmit = this.#emit({
 								type: "message_update",
 								message: event.partial,
 								assistantMessageEvent: event,
 							});
+							if (pendingEmit !== undefined) await pendingEmit;
 							if (event.type === "toolcall_end") {
 								this.#maybeStartEarlyTool(
 									event.toolCall,
