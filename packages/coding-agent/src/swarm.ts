@@ -518,6 +518,10 @@ interface MemberRuntime {
 	session: AgentSession | undefined;
 	wiring: CompactionWiring | undefined;
 	modelRef: string;
+	/** The model ref resolved at construction, restored when a fresh task arrives. */
+	configuredModelRef: string;
+	/** True when this seat was auto-routed to the light seat by modelPolicy. */
+	autoLight: boolean;
 	pendingRef: string | undefined;
 	model: Model;
 	state: SwarmSeatState;
@@ -545,6 +549,8 @@ type PendingWake =
 export interface SwarmBandOptions {
 	seats?: readonly SwarmSeat[];
 	models: SwarmModels;
+	/** Seats auto-routed by modelPolicy; retries and fix tasks escalate them to the session model. */
+	autoLightSeats?: readonly string[];
 	cwd: string;
 	taskStore?: TaskStore;
 	context?: SwarmContext;
@@ -915,6 +921,7 @@ export class SwarmBand {
 		let at = this.#queue.length;
 		while (at > 0 && (this.#queue[at - 1]?.priority ?? 0) > entry.priority) at--;
 		this.#queue.splice(at, 0, entry);
+		this.#emitState();
 	}
 
 	#messagePriority(from: SwarmSender): number {
@@ -928,6 +935,7 @@ export class SwarmBand {
 		while (this.#queue.length > 0 && this.#hasSlot()) {
 			const entry = this.#queue.shift();
 			if (!entry) break;
+			this.#emitState();
 			if (entry.kind === "message") {
 				this.#deliverOneNow(entry.from, entry.target, entry.text, { wake: entry.wake });
 			} else if (entry.kind === "note") {
@@ -1177,6 +1185,51 @@ export class SwarmBand {
 		return true;
 	}
 
+	/**
+	 * Move a member to another model ref for its next task. Escalated auto-light
+	 * workers follow the session model; a fresh task restores the light ref.
+	 */
+	#applyModelRef(member: MemberRuntime, ref: string): void {
+		if (member.modelRef === ref) return;
+		member.modelRef = ref;
+		member.pendingRef = undefined;
+		if (ref === SESSION_MODEL_REF) {
+			const live = this.#options.model();
+			member.model = live;
+			member.session?.setModel(live);
+			member.wiring?.rebuild(live, undefined);
+			return;
+		}
+		const resolved = this.#resolveRef(ref);
+		if (resolved.model) {
+			member.model = resolved.model;
+			member.session?.setModel(resolved.model);
+			member.wiring?.rebuild(resolved.model, undefined);
+			return;
+		}
+		member.pendingRef = resolved.pendingRef;
+		const fallback = this.#options.model();
+		member.model = fallback;
+		member.session?.setModel(fallback);
+		member.wiring?.rebuild(fallback, undefined);
+	}
+
+	#applyTaskModel(member: MemberRuntime, task: AgentTask): void {
+		if (!member.autoLight) return;
+		const escalate = task.kind === "fix" || task.kind === "escalate" || (task.attempts ?? 0) > 0;
+		const desired = escalate ? SESSION_MODEL_REF : member.configuredModelRef;
+		if (member.modelRef === desired) return;
+		const previous = member.modelRef;
+		this.#applyModelRef(member, desired);
+		if (escalate) {
+			this.#options.report?.(
+				`[swarm] [${member.seat.tag}]: retry/repair task #${task.id} — escalated from ${previous} to the session model.`,
+			);
+		} else {
+			this.#options.report?.(`[swarm] [${member.seat.tag}]: fresh task #${task.id} — back on ${desired}.`);
+		}
+	}
+
 	#tryLateResolve(member: MemberRuntime): void {
 		if (!member.pendingRef) return;
 		const ref = member.pendingRef;
@@ -1226,6 +1279,8 @@ export class SwarmBand {
 			session: undefined,
 			wiring: undefined,
 			modelRef: ref,
+			configuredModelRef: ref,
+			autoLight: options.autoLightSeats?.includes(seat.id) === true,
 			pendingRef: configured?.pendingRef,
 			model: configured?.model ?? options.model(),
 			state: "idle",
@@ -1378,6 +1433,7 @@ export class SwarmBand {
 			return;
 		}
 		const resumedTask = member.currentTaskId === task.id && member.session !== undefined;
+		this.#applyTaskModel(member, task);
 		if (!(member.session?.isRunning ?? false)) this.#setEffort(member, this.#taskEffort(task));
 		const session = this.#ensureSession(member);
 		if (!resumedTask) {
@@ -1446,6 +1502,7 @@ export class SwarmBand {
 		member.stallNotified = false;
 		if (event.type === "agent_start") {
 			if (member.state !== "stopped") member.state = "live";
+			if (this.#active) this.#emitState();
 		} else if (event.type === "turn_end") {
 			member.turns++;
 			this.#checkBudget();

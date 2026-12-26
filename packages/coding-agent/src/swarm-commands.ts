@@ -55,7 +55,7 @@ import {
 	buildSwarmSeats,
 	clampSwarmAgents,
 	DEFAULT_SWARM_AGENTS,
-	resolveSwarmModels,
+	resolveSwarmModelPlan,
 	SWARM_MAX_AGENTS,
 	SWARM_MIN_AGENTS,
 	type SwarmModelPolicy,
@@ -75,6 +75,24 @@ import { writeUserSettingsNestedPatch } from "./user-settings.ts";
 export interface SwarmStatusCard {
 	title: string;
 	details: Array<[string, string]>;
+}
+
+export interface SwarmLiveSeat {
+	tag: string;
+	role: string;
+	colorIndex: number;
+	model: string;
+	effort?: string;
+	turns: number;
+}
+
+export interface SwarmLiveState {
+	running: number;
+	total: number;
+	queued: number;
+	costUSD: number;
+	turns: number;
+	seats: SwarmLiveSeat[];
 }
 
 export interface BoardTask {
@@ -170,6 +188,8 @@ export interface SwarmSurfaceDeps {
 	getPermissionRules: () => PermissionRule[];
 	noteToolChange: (cause: string) => void;
 	setStatusCard?: (card: SwarmStatusCard) => void;
+	/** Live strip summary; null hides it once the swarm stops. */
+	setSwarmLive?: (state: SwarmLiveState | null) => void;
 	taskBoard?: () => BoardTask[];
 	taskStore?: TaskStore;
 	context?: SwarmContext;
@@ -257,9 +277,13 @@ function formatStamp(iso: string): string {
 	return iso.slice(0, 16).replace("T", " ");
 }
 
+function turnsLabel(count: number): string {
+	return `${count} ${count === 1 ? "turn" : "turns"}`;
+}
+
 function lastSwarmLine(record: SwarmBandRecord): string {
 	const end = record.stoppedAt ? `stopped ${formatStamp(record.stoppedAt)}` : "no stop recorded";
-	return `Last swarm: "${oneLine(record.task)}" — started ${formatStamp(record.startedAt)}, ${end} · ${record.turns} turns · $${record.costUSD.toFixed(4)}`;
+	return `Last swarm: "${oneLine(record.task)}" — started ${formatStamp(record.startedAt)}, ${end} · ${turnsLabel(record.turns)} · $${record.costUSD.toFixed(4)}`;
 }
 
 /** Cap on per-seat rows in the status card; larger swarms get a compact view. */
@@ -268,7 +292,7 @@ const STATUS_CARD_MAX_ROWS = 10;
 export function seatStatusRow(entry: SwarmSeatStatus): [string, string] {
 	return [
 		`[${entry.tag}] (${entry.role})`,
-		`${entry.model}${entry.pendingRef ? ` — waiting on ${entry.pendingRef}` : ""} · ${entry.state}${entry.effort ? `/${entry.effort}` : ""} · ${entry.turns} turns · $${entry.costUSD.toFixed(4)}${entry.unpriced ? " unpriced" : ""}${
+		`${entry.model}${entry.pendingRef ? ` — waiting on ${entry.pendingRef}` : ""} · ${entry.state}${entry.effort ? `/${entry.effort}` : ""} · ${turnsLabel(entry.turns)} · $${entry.costUSD.toFixed(4)}${entry.unpriced ? " unpriced" : ""}${
 			entry.lastActivity ? ` · ${entry.lastActivity}` : ""
 		}`,
 	];
@@ -346,6 +370,28 @@ export function createSwarmSurface(deps: SwarmSurfaceDeps): SwarmSurface {
 		if (!record.active && state.lastSwarm?.active) foldSwarmIntoLifetime(state.lifetime, record);
 		state.lastSwarm = record;
 		saveState();
+		if (!snapshot.active) {
+			deps.setSwarmLive?.(null);
+			return;
+		}
+		const live = snapshot.members
+			.filter((member) => member.state === "live")
+			.map((member) => ({
+				tag: member.tag,
+				role: member.role,
+				colorIndex: member.colorIndex,
+				model: member.model,
+				effort: member.effort,
+				turns: member.turns,
+			}));
+		deps.setSwarmLive?.({
+			running: live.length,
+			total: snapshot.members.length,
+			queued: band?.pendingCount ?? 0,
+			costUSD: record.costUSD,
+			turns: record.turns,
+			seats: live,
+		});
 	}
 
 	function seatList(): readonly SwarmSeat[] {
@@ -394,13 +440,14 @@ export function createSwarmSurface(deps: SwarmSurfaceDeps): SwarmSurface {
 		};
 		saveState();
 		const seats = buildSwarmSeats(configuredAgents);
-		const models = resolveSwarmModels(configuredModels, seats, {
+		const plan = resolveSwarmModelPlan(configuredModels, seats, {
 			policy: deps.modelPolicy,
 			roleModels: deps.roleModels?.(),
 		});
 		const next = new SwarmBand({
 			seats,
-			models,
+			models: plan.models,
+			autoLightSeats: plan.autoSeats,
 			maxConcurrent: deps.maxConcurrent,
 			cwd: deps.cwd,
 			taskStore: deps.taskStore,
@@ -656,11 +703,11 @@ export function createSwarmSurface(deps: SwarmSurfaceDeps): SwarmSurface {
 			const turns = members.reduce((sum, entry) => sum + entry.turns, 0);
 			const cost = members.reduce((sum, entry) => sum + entry.costUSD, 0);
 			deps.notify(
-				`Swarm: ${running}/${members.length} running${queued > 0 ? ` · ${queued} queued` : ""} · ${turns} turns · $${cost.toFixed(4)}${current.active ? "" : " · stopped"} · ${current.noteStore.size} note(s)`,
+				`Swarm: ${running}/${members.length} running${queued > 0 ? ` · ${queued} queued` : ""} · ${turnsLabel(turns)} · $${cost.toFixed(4)}${current.active ? "" : " · stopped"} · ${current.noteStore.size} note(s)`,
 			);
 			if (state.lifetime.swarms > 0) {
 				deps.notify(
-					`Lifetime: ${state.lifetime.swarms} swarm${state.lifetime.swarms === 1 ? "" : "s"} · ${state.lifetime.turns} turns · $${state.lifetime.costUSD.toFixed(4)}`,
+					`Lifetime: ${state.lifetime.swarms} swarm${state.lifetime.swarms === 1 ? "" : "s"} · ${turnsLabel(state.lifetime.turns)} · $${state.lifetime.costUSD.toFixed(4)}`,
 				);
 			}
 			const report = current.boardReport();

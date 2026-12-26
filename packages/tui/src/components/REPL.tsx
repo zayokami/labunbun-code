@@ -54,6 +54,7 @@ import {
 import { StartupNotesLine, startupNotesSummary } from "./StartupNotes.tsx";
 import { StatusCard } from "./StatusCard.tsx";
 import { backgroundShellRow, estimateOutputTokens, StatusLine, toolSummary } from "./StatusLine.tsx";
+import { SwarmStrip } from "./SwarmStrip.tsx";
 import { TaskStrip } from "./TaskStrip.tsx";
 import { TerminalTitle } from "./TerminalTitle.tsx";
 import { TextPromptDialog } from "./TextPromptDialog.tsx";
@@ -486,6 +487,7 @@ export function REPL({
 	const watchStatusLines = useStore(store, (s) => s.watchStatusLines);
 	const shellRow = backgroundShellRow(backgroundShells);
 	const tasks = useStore(store, (s) => s.tasks);
+	const swarm = useStore(store, (s) => s.swarm);
 	const pendingTools = useStore(store, (s) => s.pendingTools);
 	const queued = useStore(store, (s) => s.queued);
 	// From the store, not a prop: `/vim` flips it while the app is running, and
@@ -1679,6 +1681,7 @@ export function REPL({
 						showThinking={thinkingExpanded}
 					/>
 					{splitActive ? null : <LiveStreamingPreview store={store} />}
+					{!splitActive && swarm ? <SwarmStrip swarm={swarm} /> : null}
 					{!splitActive && tasks && tasks.length > 0 && <TaskStrip tasks={tasks} />}
 				</Box>
 				{splitActive && !overlayOpen && (
@@ -1690,6 +1693,7 @@ export function REPL({
 						subagentLines={watchSubagentLines}
 						statusLines={watchStatusLines}
 						tasks={tasks}
+						swarm={swarm}
 						columns={workspaceColumns}
 						height={splitHeight}
 						offset={workspaceOffset}

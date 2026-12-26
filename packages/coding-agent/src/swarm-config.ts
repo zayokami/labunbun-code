@@ -60,22 +60,38 @@ function seatModelConfigured(models: SwarmModels, seat: SwarmSeat): boolean {
  * single-model setup) every seat stays on the session model and depth is
  * controlled by per-seat effort instead.
  */
+export interface SwarmModelPlan {
+	models: SwarmModels;
+	/** Seats whose model came from the auto policy and can be escalated on retries. */
+	autoSeats: string[];
+}
+
+export function resolveSwarmModelPlan(
+	configured: SwarmModels | undefined,
+	seats: readonly SwarmSeat[],
+	options: { policy?: SwarmModelPolicy; roleModels?: SwarmRoleModelRefs } = {},
+): SwarmModelPlan {
+	const base: SwarmModels = { ...(configured ?? {}) };
+	const models: SwarmModels = { ...base };
+	const autoSeats: string[] = [];
+	if ((options.policy ?? "auto") !== "auto") return { models, autoSeats };
+	const light = options.roleModels?.light?.trim();
+	if (!light) return { models, autoSeats };
+	for (const seat of seats) {
+		if (seat.role === "lead" || seat.role === "verifier") continue;
+		if (seatModelConfigured(base, seat)) continue;
+		models[seat.id] = light;
+		autoSeats.push(seat.id);
+	}
+	return { models, autoSeats };
+}
+
 export function resolveSwarmModels(
 	configured: SwarmModels | undefined,
 	seats: readonly SwarmSeat[],
 	options: { policy?: SwarmModelPolicy; roleModels?: SwarmRoleModelRefs } = {},
 ): SwarmModels {
-	const base: SwarmModels = { ...(configured ?? {}) };
-	if ((options.policy ?? "auto") !== "auto") return base;
-	const light = options.roleModels?.light?.trim();
-	if (!light) return base;
-	const resolved: SwarmModels = { ...base };
-	for (const seat of seats) {
-		if (seat.role === "lead" || seat.role === "verifier") continue;
-		if (seatModelConfigured(base, seat)) continue;
-		resolved[seat.id] = light;
-	}
-	return resolved;
+	return resolveSwarmModelPlan(configured, seats, options).models;
 }
 
 /** Clamp a configured agent count to the supported range. */

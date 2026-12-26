@@ -22,6 +22,7 @@ import {
 	clampSwarmAgents,
 	DEFAULT_SWARM_AGENTS,
 	modelRefForSeat,
+	resolveSwarmModelPlan,
 	resolveSwarmModels,
 	SESSION_MODEL_REF,
 	SWARM_MAX_AGENTS,
@@ -671,6 +672,101 @@ describe("swarm model policy", () => {
 		const manual = resolveSwarmModels(undefined, seats, { policy: "manual", roleModels: { light: "cheap/light" } });
 		expect(manual).toEqual({});
 		expect(resolveSwarmModels(undefined, seats, { policy: "auto", roleModels: {} })).toEqual({});
+
+		const plan = resolveSwarmModelPlan({ w1: "seat/custom" }, seats, { roleModels: { light: "cheap/light" } });
+		expect(plan.autoSeats).toEqual(["w3", "w4"]); // builder, researcher; w1 is explicit, w2 verifier, lead skipped
+	});
+
+	test("auto-light workers are escalated to the session model on retry and fix tasks", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-swarm-escalate-"));
+		const strong = { ...MODEL, id: "strong-model" } as Model;
+		const light = { ...MODEL, id: "light-model" } as Model;
+		async function runTask(options: { kind: "implement" | "fix"; attempts: number }) {
+			const store = new TaskStore();
+			const task = store.create("repair the parser", "fix the failing input", undefined, "w1", [], {
+				kind: options.kind,
+				createdBy: "dispatcher",
+			});
+			if (options.attempts > 0) store.update(task.id, { attempts: options.attempts });
+			const seenModels: string[] = [];
+			async function* modelStream(model: Model): AsyncGenerator<AssistantMessageEvent> {
+				seenModels.push(`${model.provider}/${model.id}`);
+				yield doneEvent();
+			}
+			const band = new SwarmBand({
+				seats: buildSwarmSeats(2),
+				models: { w1: "cheap/light" },
+				autoLightSeats: ["w1"],
+				cwd: dir,
+				taskStore: store,
+				streamFn: modelStream,
+				allTools: [],
+				model: () => strong,
+				resolveModel: (ref) => (ref === "cheap/light" ? light : strong),
+				canRunModel: () => true,
+			});
+			await settle();
+			const status = band.status().find((entry) => entry.id === "w1");
+			const result = { seenModels, modelRef: status?.modelRef, model: status?.model };
+			band.off();
+			return result;
+		}
+		try {
+			const fresh = await runTask({ kind: "implement", attempts: 0 });
+			expect(fresh.seenModels).toEqual(["anthropic/light-model"]);
+			expect(fresh.modelRef).toBe("cheap/light");
+			const retry = await runTask({ kind: "implement", attempts: 1 });
+			expect(retry.seenModels).toEqual(["anthropic/strong-model"]);
+			expect(retry.modelRef).toBe(SESSION_MODEL_REF);
+			const fix = await runTask({ kind: "fix", attempts: 0 });
+			expect(fix.seenModels).toEqual(["anthropic/strong-model"]);
+			expect(fix.modelRef).toBe(SESSION_MODEL_REF);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("an auto-light seat returns to the light model on the next fresh task", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-swarm-escalate-revert-"));
+		const strong = { ...MODEL, id: "strong-model" } as Model;
+		const light = { ...MODEL, id: "light-model" } as Model;
+		const store = new TaskStore();
+		const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+		try {
+			const first = store.create("repair the parser", "marker-first", undefined, "w1", [], {
+				kind: "implement",
+				createdBy: "dispatcher",
+			});
+			store.update(first.id, { attempts: 1 });
+			const seen: Array<{ text: string; model: string }> = [];
+			async function* captureStream(model: Model, context: Context): AsyncGenerator<AssistantMessageEvent> {
+				seen.push({ text: JSON.stringify(context.messages), model: `${model.provider}/${model.id}` });
+				yield doneEvent();
+			}
+			const band = new SwarmBand({
+				seats: buildSwarmSeats(2),
+				models: { w1: "cheap/light" },
+				autoLightSeats: ["w1"],
+				cwd: dir,
+				taskStore: store,
+				streamFn: captureStream,
+				allTools: [],
+				model: () => strong,
+				resolveModel: (ref) => (ref === "cheap/light" ? light : strong),
+				canRunModel: () => true,
+			});
+			await wait(50);
+			expect(seen.filter((entry) => entry.text.includes("marker-first")).at(-1)?.model).toBe("anthropic/strong-model");
+			store.update(first.id, { status: "completed" });
+			await wait(50);
+			store.create("fresh task", "marker-fresh", undefined, "w1", [], { kind: "implement", createdBy: "dispatcher" });
+			await wait(50);
+			expect(seen.filter((entry) => entry.text.includes("marker-fresh")).at(-1)?.model).toBe("anthropic/light-model");
+			expect(band.status().find((entry) => entry.id === "w1")?.modelRef).toBe("cheap/light");
+			band.off();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 
@@ -852,6 +948,7 @@ describe("createSwarmSurface", () => {
 			const stock = [{ name: "TaskCreate" }, { name: "TaskUpdate" }, { name: "Read" }] as unknown as AnyTool[];
 			let tools: AnyTool[] = stock;
 			const lines: string[] = [];
+			const liveStates: Array<{ running: number; total: number } | null> = [];
 			const main = {
 				get tools() {
 					return tools;
@@ -885,8 +982,10 @@ describe("createSwarmSurface", () => {
 				noteToolChange: () => {},
 				taskStore: store,
 				initialAgents: 2,
+				setSwarmLive: (state) => liveStates.push(state ? { running: state.running, total: state.total } : null),
 			});
 			surface.start("fix the parser");
+			expect(liveStates.at(-1)).toEqual({ running: 0, total: 2 });
 			surface.status(true);
 			expect(lines.some((line) => line.includes("Swarm seats (2):"))).toBe(true);
 			expect(lines.some((line) => line.includes("[w1]"))).toBe(true);
@@ -907,6 +1006,7 @@ describe("createSwarmSurface", () => {
 			expect(forged.isError).toBe(true);
 			expect((forged.content[0] as { text: string }).text).toContain("command-evidence recorder");
 			surface.stop();
+			expect(liveStates.at(-1)).toBeNull();
 			// The second detach in stop()'s finally must be idempotent: the stock
 			// tool objects are back and nothing from the swarm remains.
 			expect(tools.map((tool) => tool.name).sort()).toEqual(["Read", "TaskCreate", "TaskUpdate"]);

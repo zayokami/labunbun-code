@@ -2521,6 +2521,26 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			toolChangeLatch.arm(cause);
 		},
 		setStatusCard: (card) => handle?.setStatusCard({ title: card.title, details: card.details }),
+		setSwarmLive: (state) =>
+			handle?.setSwarmState?.(
+				state
+					? {
+							running: state.running,
+							total: state.total,
+							queued: state.queued,
+							costUSD: state.costUSD,
+							turns: state.turns,
+							seats: state.seats.map((seat) => ({
+								tag: seat.tag,
+								role: seat.role,
+								colorIndex: seat.colorIndex,
+								model: seat.model,
+								effort: seat.effort,
+								turns: seat.turns,
+							})),
+						}
+					: null,
+			),
 		// The same store the board tools (and so every member) already write
 		// through — status reads the work, not a copy of it. `list()` rather than
 		// `summary()`: the readiness line needs `blockedBy`, which the strip's

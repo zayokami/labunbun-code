@@ -107,6 +107,26 @@ export interface UiTask {
 	owner?: string;
 }
 
+/** One live swarm seat as the strip displays it; stopped and idle seats stay in `/swarm status`. */
+export interface UiSwarmSeat {
+	tag: string;
+	role: string;
+	colorIndex: number;
+	model: string;
+	effort?: string;
+	turns: number;
+}
+
+/** Live swarm summary shown above the task strip while a cluster is active. */
+export interface UiSwarmState {
+	running: number;
+	total: number;
+	queued: number;
+	costUSD: number;
+	turns: number;
+	seats: UiSwarmSeat[];
+}
+
 /**
  * A message typed while a turn was running. `queue` waits for the turn to end;
  * `steer` goes in at the next tool boundary, before the model is called again.
@@ -329,6 +349,7 @@ export interface UiState {
 	 */
 	queued: QueuedMessage[];
 	tasks?: UiTask[];
+	swarm: UiSwarmState | null;
 	/**
 	 * Active theme. Lives in the store so `/theme` can take effect immediately:
 	 * the provider reads it from here, so a change rerenders the tree.
@@ -593,6 +614,7 @@ export function initialUiState(vim = false, emacs = false, modeLabel = "", snow 
 		watchSubagentLines: [],
 		watchStatusLines: [],
 		queued: [],
+		swarm: null,
 		theme: DEFAULT_THEME,
 		themeCommit: DEFAULT_THEME,
 		modelName: "",

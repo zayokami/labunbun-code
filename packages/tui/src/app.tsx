@@ -42,7 +42,35 @@ import {
 	toolPreview,
 	type UiBackgroundShell,
 	type UiState,
+	type UiSwarmState,
 } from "./ui-state.ts";
+
+function sameSwarmState(a: UiSwarmState | null, b: UiSwarmState | null): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	if (
+		a.running !== b.running ||
+		a.total !== b.total ||
+		a.queued !== b.queued ||
+		a.costUSD !== b.costUSD ||
+		a.turns !== b.turns ||
+		a.seats.length !== b.seats.length
+	) {
+		return false;
+	}
+	return a.seats.every((seat, index) => {
+		const other = b.seats[index];
+		return (
+			other !== undefined &&
+			seat.tag === other.tag &&
+			seat.role === other.role &&
+			seat.colorIndex === other.colorIndex &&
+			seat.model === other.model &&
+			seat.effort === other.effort &&
+			seat.turns === other.turns
+		);
+	});
+}
 
 /**
  * Whether Ink should run its interactive renderer for this pair of streams.
@@ -311,6 +339,8 @@ export interface ReplAppHandle {
 	setTasks(
 		tasks: Array<{ id: string; subject: string; status: "pending" | "in_progress" | "completed"; activeForm?: string }>,
 	): void;
+	/** Publish the live swarm summary; null hides the strip once the swarm stops. */
+	setSwarmState(state: UiSwarmState | null): void;
 	/** Swap the active theme; takes effect on the next render. */
 	setTheme(theme: Theme): void;
 	/**
@@ -715,6 +745,9 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 		},
 		setTasks: (tasks) => {
 			store.set((s) => ({ ...s, tasks }));
+		},
+		setSwarmState: (state) => {
+			store.set((s) => (sameSwarmState(s.swarm, state) ? s : { ...s, swarm: state }));
 		},
 		pickFromList: (title, items, options) => {
 			const previous = store.get().picker;

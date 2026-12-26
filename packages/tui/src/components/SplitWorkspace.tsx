@@ -46,8 +46,9 @@ import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle, dotGlyph, resultIndent, resultLead } from "../terminal-glyphs.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, useTheme } from "../theme.ts";
-import type { UiBackgroundShell, UiEntry, UiTask } from "../ui-state.ts";
+import type { UiBackgroundShell, UiEntry, UiSwarmState, UiTask } from "../ui-state.ts";
 import { looksLikeDiff, resultLineColor, stripAnsi } from "./MessageList.tsx";
+import { swarmSummary } from "./SwarmStrip.tsx";
 import { ICONS } from "./TaskStrip.tsx";
 import { WatchPanel, type WatchSelection } from "./WatchPanel.tsx";
 
@@ -744,6 +745,7 @@ export function SplitWorkspace({
 	subagentLines = [],
 	statusLines = [],
 	tasks,
+	swarm,
 	columns,
 	height,
 	offset,
@@ -759,6 +761,7 @@ export function SplitWorkspace({
 	subagentLines?: string[];
 	statusLines?: string[];
 	tasks?: UiTask[];
+	swarm?: UiSwarmState | null;
 	columns: number;
 	/** Total height of the pane row, borders included. */
 	height: number;
@@ -776,9 +779,11 @@ export function SplitWorkspace({
 	// usable body left; otherwise the right column is the panel alone. Its rows
 	// are handed to it exactly, like the transcript pane's: two children whose
 	// heights add up to the column's height cannot overflow it.
+	const swarmRows = swarm ? 1 : 0;
+	const showSwarm = swarmRows > 0 && height - swarmRows >= 8;
 	const stripRows = taskStripRows(tasks);
-	const showTasks = stripRows > 0 && height - stripRows >= 8;
-	const watchHeight = showTasks ? height - stripRows : height;
+	const showTasks = stripRows > 0 && height - stripRows - (showSwarm ? swarmRows : 0) >= 8;
+	const watchHeight = height - (showSwarm ? swarmRows : 0) - (showTasks ? stripRows : 0);
 
 	// The committed half changes when a turn or a tool result lands (and, while a
 	// tool is running, when its output arrives); the streaming half on every
@@ -868,6 +873,16 @@ export function SplitWorkspace({
 					columns={watchWidth}
 					height={watchHeight}
 				/>
+				{showSwarm && swarm ? (
+					<Box width={watchWidth} height={1} flexShrink={0}>
+						<Text
+							wrap="truncate"
+							{...resolveTextStyle("section", swarm.running > 0 ? "accent" : "default", theme, terminal)}
+						>
+							{swarmSummary(swarm)}
+						</Text>
+					</Box>
+				) : null}
 				{showTasks && tasks ? <CompactTaskStrip tasks={tasks} width={watchWidth} rows={stripRows} /> : null}
 			</Box>
 		</Box>
