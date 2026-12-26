@@ -217,7 +217,6 @@ export class CostTracker {
  * best-effort. The no-op alternative would trade a lost write for a lost file.
  */
 export function saveCostState(path: string, state: CostState): void {
-	mkdirSync(dirname(path), { recursive: true });
 	// The replacement carries the mode of the file it replaces, so a user who
 	// tightened it does not find it loosened by the next persist.
 	let mode: number | undefined;
@@ -227,8 +226,20 @@ export function saveCostState(path: string, state: CostState): void {
 		// No file yet — the default mode applies.
 	}
 	const tmp = `${path}.${process.pid}.tmp`;
+	const payload = JSON.stringify(state, null, 2);
+	const write = (): void => {
+		writeFileSync(tmp, payload, { encoding: "utf8", mode });
+	};
 	try {
-		writeFileSync(tmp, JSON.stringify(state, null, 2), { encoding: "utf8", mode });
+		try {
+			// The directory normally already exists; skip the mkdir round trip on
+			// every turn and create it only when the first write reports it absent.
+			write();
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			mkdirSync(dirname(path), { recursive: true });
+			write();
+		}
 		renameSync(tmp, path);
 	} catch (error) {
 		try {

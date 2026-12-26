@@ -137,6 +137,29 @@ describe("loadHistory", () => {
 		writeFileSync(historyFilePath(home), "not json\nnor this\n", "utf8");
 		expect(loadHistory("/p", 100, home)).toEqual([]);
 	});
+
+	test("reads only the tail of a large file and keeps multi-byte lines whole across chunks", () => {
+		const home = tmpHome();
+		const lines: string[] = [];
+		for (let i = 0; i < 2500; i++) {
+			lines.push(JSON.stringify({ text: `prompt-${i}-🚀`, cwd: i % 2 === 0 ? "/p" : "/other", timestamp: i }));
+		}
+		const longText = `${"a".repeat(70_000)}🚀${"b".repeat(120)}`;
+		lines.push(JSON.stringify({ text: longText, cwd: "/p", timestamp: 3000 }));
+		mkdirSync(join(home, ".labunbun"), { recursive: true });
+		writeFileSync(historyFilePath(home), lines.join("\n"), "utf8");
+		expect(loadHistory("/p", 2, home)).toEqual(["prompt-2498-🚀", longText]);
+		expect(loadHistory("/p", 1, home)).toEqual([longText]);
+		expect(loadHistory("/other", 1, home)).toEqual(["prompt-2499-🚀"]);
+	});
+
+	test("a long line without a trailing newline at EOF is still read", () => {
+		const home = tmpHome();
+		mkdirSync(join(home, ".labunbun"), { recursive: true });
+		const entry = { text: "last line", cwd: "/p", timestamp: 1 };
+		writeFileSync(historyFilePath(home), JSON.stringify(entry), "utf8");
+		expect(loadHistory("/p", 10, home)).toEqual(["last line"]);
+	});
 });
 
 describe("readHistoryFile", () => {

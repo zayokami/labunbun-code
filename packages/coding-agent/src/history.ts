@@ -2,7 +2,7 @@
  * Prompt history: one global append-only JSONL powering ↑ recall.
  * Entries are tagged with project cwd so recall can be filtered per project.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -67,28 +67,97 @@ export function readHistoryFile(home?: string): HistoryFile {
 	return { lines, entries };
 }
 
-/** Most recent entries, newest last. Optionally filter by project cwd. */
+const HISTORY_READ_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * Most recent entries, newest last. Optionally filter by project cwd.
+ *
+ * Reads the file backwards in bounded chunks and stops as soon as `limit`
+ * matching entries are found, so startup recall does not parse a long-lived
+ * history file from the beginning. Chunks are split at newline bytes before
+ * decoding, so a multi-byte character straddling a read boundary is never torn.
+ */
 export function loadHistory(cwd?: string, limit = 100, home?: string): string[] {
+	if (limit <= 0) return [];
 	const path = historyFilePath(home);
-	if (!existsSync(path)) return [];
 	const out: string[] = [];
 	const seen = new Set<string>();
+	let fd: number | undefined;
 	try {
-		const lines = readFileSync(path, "utf8").split("\n");
-		for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
-			const line = lines[i].trim();
-			if (!line) continue;
-			try {
-				const entry = JSON.parse(line) as HistoryEntry;
-				if (cwd && entry.cwd !== cwd) continue;
-				if (!seen.has(entry.text)) {
-					seen.add(entry.text);
-					out.push(entry.text);
+		const stats = lstatSync(path);
+		if (stats.isSymbolicLink() || !stats.isFile() || stats.size === 0) return [];
+		let position = Number(stats.size);
+		let pendingTail: Buffer | null = null;
+		fd = openSync(path, "r");
+		while (position > 0 || pendingTail !== null) {
+			let data: Buffer;
+			if (position > 0) {
+				const readSize = Math.min(HISTORY_READ_CHUNK_BYTES, position);
+				position -= readSize;
+				const buffer = Buffer.allocUnsafe(readSize);
+				readSync(fd, buffer, 0, readSize, position);
+				data = pendingTail === null ? buffer : Buffer.concat([buffer, pendingTail]);
+			} else {
+				data = pendingTail ?? Buffer.alloc(0);
+			}
+			pendingTail = null;
+			let end = data.length;
+			let done = false;
+			while (end > 0) {
+				if (data[end - 1] === 0x0a) {
+					end--;
+					continue;
 				}
-			} catch {}
+				const newline = data.lastIndexOf(0x0a, end - 1);
+				if (newline === -1) {
+					if (position === 0) {
+						if (consumeHistoryLine(data.subarray(0, end), cwd, seen, out, limit)) done = true;
+					} else {
+						pendingTail = Buffer.from(data.subarray(0, end));
+					}
+					break;
+				}
+				if (consumeHistoryLine(data.subarray(newline + 1, end), cwd, seen, out, limit)) {
+					done = true;
+					break;
+				}
+				end = newline;
+			}
+			if (done) break;
 		}
 	} catch {
 		return [];
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Best effort on close.
+			}
+		}
 	}
 	return out.reverse();
+}
+
+/** Parse one line from the tail side; true when the requested limit is reached. */
+function consumeHistoryLine(
+	bytes: Buffer,
+	cwd: string | undefined,
+	seen: Set<string>,
+	out: string[],
+	limit: number,
+): boolean {
+	const line = bytes.toString("utf8").trim();
+	if (!line) return false;
+	try {
+		const entry = JSON.parse(line) as HistoryEntry;
+		if (cwd && entry.cwd !== cwd) return false;
+		if (!seen.has(entry.text)) {
+			seen.add(entry.text);
+			out.push(entry.text);
+		}
+	} catch {
+		// A malformed line is skipped just as it was when the whole file was read.
+	}
+	return out.length >= limit;
 }

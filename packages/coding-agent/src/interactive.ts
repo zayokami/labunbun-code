@@ -36,6 +36,7 @@ import {
 	PERMISSION_MODES,
 	type PermissionMode,
 	type PermissionRule,
+	PLAN_MODE_READ_ONLY_TOOLS,
 	type SandboxMode,
 	SessionReadError,
 	SessionStore,
@@ -2053,6 +2054,9 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	costTracker.beginSession(store?.messages() ?? []);
 	// @-mention file list for the prompt, cached with a short TTL.
 	const fileCompleter = createFileCompleter(cwd);
+	// Read-only tools cannot change the file tree; a text-only or read-only
+	// turn leaves the completer cache valid instead of forcing a full re-walk.
+	let filesMayHaveChanged = false;
 	// Guards against a Stop hook that blocks every turn: each resume is only
 	// allowed to be driven by a hook a bounded number of times per session.
 	let stopHookResumes = 0;
@@ -2154,6 +2158,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			if (event.type === "tool_execution_end") {
 				ledger.noteToolEnd(event);
 				taskNudges.onToolExecutionEnd(event.toolName);
+				if (!PLAN_MODE_READ_ONLY_TOOLS.includes(event.toolName)) filesMayHaveChanged = true;
 			}
 			if (event.type === "turn_end") {
 				costTracker.recordUsage(event.message.provider, event.message.model, event.message.usage);
@@ -2162,8 +2167,14 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				taskNudges.onTurnEnd();
 			}
 			// Tool calls may have created or deleted files; the next user turn should
-			// see the tree as it is now, not as it was when they last typed.
-			if (event.type === "agent_end") fileCompleter.bust();
+			// see the tree as it is now, not as it was when they last typed. Plain
+			// answers and read-only tools leave the cached listing valid.
+			if (event.type === "agent_end") {
+				if (filesMayHaveChanged) {
+					fileCompleter.bust();
+					filesMayHaveChanged = false;
+				}
+			}
 			// The one thing that happens between a turn starting and its first token,
 			// and it can last minutes: with nothing said here, a provider that is
 			// down reads exactly like an app that has hung.

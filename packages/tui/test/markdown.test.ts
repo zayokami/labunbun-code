@@ -8,6 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	type Block,
+	IncrementalBlockParser,
 	type InlineSpan,
 	parseBlocks,
 	parseInline,
@@ -464,5 +465,47 @@ describe("parseInline against the parser it replaced", () => {
 		// Four times the text is four times the work; four times the copies is
 		// sixteen. The bound sits between the two, with room for a noisy machine.
 		expect(large / small).toBeLessThan(10);
+	});
+});
+
+describe("IncrementalBlockParser", () => {
+	const full = [
+		"# Title",
+		"",
+		"Paragraph **one**",
+		"",
+		"```ts",
+		"const a = 1;",
+		"",
+		"const b = 2;",
+		"```",
+		"",
+		"- item one",
+		"  - nested",
+		"",
+		"| a | b |",
+		"| --- | --- |",
+		"| 1 | 2 |",
+		"",
+		"tail paragraph",
+	].join("\n");
+
+	test("matches parseBlocks for every character-by-character append", () => {
+		const parser = new IncrementalBlockParser();
+		for (let i = 0; i <= full.length; i++) {
+			const text = full.slice(0, i);
+			// The streaming preview renders nothing for empty text; parseBlocks("")
+			// returns one blank block for the split's trailing empty line.
+			expect(parser.update(text)).toEqual(text === "" ? [] : parseBlocks(text));
+		}
+	});
+
+	test("resets when the window slides to text that is not an append", () => {
+		const parser = new IncrementalBlockParser();
+		expect(parser.update(full.slice(0, full.length - 20))).toEqual(parseBlocks(full.slice(0, full.length - 20)));
+		const suffix = full.slice(full.indexOf("```") - 4);
+		expect(parser.update(suffix)).toEqual(parseBlocks(suffix));
+		expect(parser.update("")).toEqual([]);
+		expect(parser.update("fresh **bold**")).toEqual(parseBlocks("fresh **bold**"));
 	});
 });

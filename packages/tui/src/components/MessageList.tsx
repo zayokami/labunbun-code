@@ -5,7 +5,7 @@ import { formatTokens } from "../format.ts";
 import type { HelpPanelData } from "../help-panel.ts";
 import { type CodeToken, highlightCode } from "../highlight.ts";
 import { LIVE_OUTPUT_LINES, LIVE_PREVIEW_MAX, liveOutputLines, livePreviewTargets } from "../live-output.ts";
-import { type Block, type ColumnAlign, type InlineSpan, parseBlocks } from "../markdown.ts";
+import { type Block, type ColumnAlign, IncrementalBlockParser, type InlineSpan, parseBlocks } from "../markdown.ts";
 import type { DiffLineKind, PermissionDiff } from "../permission-diff.ts";
 import { displayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
@@ -985,11 +985,17 @@ export function VirtualMessageList({
  * which is what makes this safe to run on every delta.
  */
 const STREAM_PREVIEW_MAX_CHARS = 32_000;
+const STREAM_PREVIEW_SLIDE_PAD = 4_096;
 
-/** Only the newest part of a long streaming answer can be visible; bound the per-delta parse. */
+/**
+ * Only the newest part of a long streaming answer can be visible; bound the
+ * parse. The window slides only after it grows past the pad, so most deltas
+ * append to the text the incremental parser already processed instead of
+ * changing the front on every token.
+ */
 function streamPreviewTail(text: string): string {
-	if (text.length <= STREAM_PREVIEW_MAX_CHARS) return text;
-	let start = text.length - STREAM_PREVIEW_MAX_CHARS;
+	if (text.length <= STREAM_PREVIEW_MAX_CHARS + STREAM_PREVIEW_SLIDE_PAD) return text;
+	let start = text.length - (STREAM_PREVIEW_MAX_CHARS + STREAM_PREVIEW_SLIDE_PAD);
 	const newline = text.indexOf("\n", start);
 	if (newline !== -1 && newline < text.length - 1) start = newline + 1;
 	return text.slice(start);
@@ -1004,7 +1010,15 @@ export function StreamingPreview({ text }: { text: string; thinking?: string }) 
 		entries: Map<string, { signature: string; node: ReactNode }>;
 	}>({ theme, entries: new Map() });
 	const sanitized = useMemo(() => (text ? stripAnsi(streamPreviewTail(text)) : ""), [text]);
-	const blocks = useMemo(() => (sanitized ? parseBlocks(sanitized) : []), [sanitized]);
+	const parserRef = useRef<IncrementalBlockParser | null>(null);
+	const blocks = useMemo(() => {
+		if (!sanitized) {
+			parserRef.current?.reset();
+			return [];
+		}
+		if (!parserRef.current) parserRef.current = new IncrementalBlockParser();
+		return parserRef.current.update(sanitized);
+	}, [sanitized]);
 	// Only the newest blocks that fit the live area are drawn: the full answer
 	// still lives in the transcript entry at turn end, but laying out every
 	// block on every delta grew unbounded and crossed Ink's 30 fps budget on a

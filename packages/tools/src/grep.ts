@@ -218,14 +218,14 @@ export function createGrepTool(cwd: string, ops: Operations): AnyTool {
 			let skippedBinaryFiles = 0;
 			let safetyCapped = false;
 			const deadline = Date.now() + REGEX_TIMEOUT_MS;
-			// Read small batches of files concurrently (bounded memory: at most eight
+			// Read small batches of files concurrently (bounded memory: at most sixteen
 			// files under the 1 MB cap), then scan them in deterministic order.
 			type LoadedFile =
 				| { kind: "text"; file: string; text: string }
 				| { kind: "large" }
 				| { kind: "unreadable" }
 				| { kind: "binary" };
-			const READ_BATCH = 8;
+			const READ_BATCH = 16;
 			outer: for (let base = 0; base < files.length; base += READ_BATCH) {
 				const batch = files.slice(base, base + READ_BATCH);
 				const loaded = await Promise.all(

@@ -289,3 +289,69 @@ export function parseBlocks(text: string): Block[] {
 	if (fence) out.push({ kind: "code", language: fence.language, lines: fence.lines });
 	return out;
 }
+
+const FENCE_OPEN_RE = /^\s*(`{3,}|~{3,})\s*(\S*)/;
+
+/**
+ * Incremental block parser for streaming text.
+ *
+ * Completed blocks are frozen at blank lines outside a code fence — a line
+ * boundary where parseBlocks carries no state into the next line (fences are
+ * closed, tables end at a blank line). Each update therefore reparses only the
+ * still-changing tail, unless the caller's window moved and no longer starts
+ * with the previous text, in which case it falls back to a full parse.
+ */
+export class IncrementalBlockParser {
+	#text = "";
+	#safeLineCount = 0;
+	#prefixBlocks: Block[] = [];
+	#blocks: Block[] = [];
+
+	reset(): void {
+		this.#text = "";
+		this.#safeLineCount = 0;
+		this.#prefixBlocks = [];
+		this.#blocks = [];
+	}
+
+	update(text: string): Block[] {
+		if (text === "") {
+			this.reset();
+			return [];
+		}
+		if (text === this.#text) return this.#blocks;
+		if (!this.#text || !text.startsWith(this.#text)) {
+			this.#safeLineCount = 0;
+			this.#prefixBlocks = [];
+		}
+		this.#text = text;
+		const lines = text.split("\n");
+		const pending = lines.slice(this.#safeLineCount);
+		// Find the last blank line outside an open fence, excluding the final
+		// line: appending to the text replaces that line, so a trailing empty
+		// line is not yet stable even when it looks blank.
+		let fence: { marker: string; length: number } | null = null;
+		let safeAdditional = 0;
+		for (let i = 0; i < pending.length; i++) {
+			const line = pending[i] ?? "";
+			const fenceMatch = FENCE_OPEN_RE.exec(line);
+			if (fence) {
+				if (fenceMatch && fenceMatch[1]?.[0] === fence.marker && (fenceMatch[1]?.length ?? 0) >= fence.length) {
+					fence = null;
+				}
+			} else if (fenceMatch) {
+				const marker = fenceMatch[1]?.[0] ?? "`";
+				fence = { marker, length: fenceMatch[1]?.length ?? 3 };
+			}
+			if (i < pending.length - 1 && fence === null && line.trim() === "") safeAdditional = i + 1;
+		}
+		if (safeAdditional > 0) {
+			this.#prefixBlocks.push(...parseBlocks(pending.slice(0, safeAdditional).join("\n")));
+			this.#safeLineCount += safeAdditional;
+		}
+		const suffixLines = lines.slice(this.#safeLineCount);
+		const suffixBlocks = suffixLines.length > 0 ? parseBlocks(suffixLines.join("\n")) : [];
+		this.#blocks = this.#prefixBlocks.length > 0 ? [...this.#prefixBlocks, ...suffixBlocks] : suffixBlocks;
+		return this.#blocks;
+	}
+}
