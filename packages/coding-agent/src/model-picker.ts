@@ -62,9 +62,10 @@ export function modelPickerItems(
 	return group.models.map((model) => {
 		const active = current !== undefined && current.provider === model.provider && current.id === model.id;
 		const suffix = unrunnableSuffix(model, signIns);
+		const assumed = model.limitsAssumed ? " (assumed)" : "";
 		return {
 			label: `${active ? "* " : "  "}${model.name}`,
-			description: `${model.provider}/${model.id} · ${Math.round(model.contextWindow / 1000)}k context${suffix ? ` — ${suffix}` : ""}`,
+			description: `${model.provider}/${model.id} · ${Math.round(model.contextWindow / 1000)}k context${assumed}${suffix ? ` — ${suffix}` : ""}`,
 		};
 	});
 }

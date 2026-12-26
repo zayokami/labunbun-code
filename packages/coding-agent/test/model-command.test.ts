@@ -214,6 +214,29 @@ describe("/model with no argument", () => {
 		}
 	});
 
+	test("shows a model the provider's API listed even when it is not in the built-in table", async () => {
+		const h = makeCtx(async () => {
+			// An OpenAI-compatible listing usually returns ids with no limits; the
+			// picker still has to show the id the API answered with.
+			setProviderCatalogue("openai", [{ id: "gpt-7-nova" }], { complete: true });
+			return { checked: ["openai"], dropped: ["openai/gpt-6.1-terra"], added: ["openai/gpt-7-nova"] };
+		});
+		try {
+			h.setCurrentModel(openaiCurrent());
+			h.answer(null);
+			handleAppCommand("/model", h.ctx);
+			const listing = await h.listing(0);
+			const row = listing.items.find((item) => item.description?.startsWith("openai/gpt-7-nova · "));
+			if (row === undefined) throw new Error("the API-listed model was not offered");
+			expect(row.label).toContain("gpt-7-nova");
+			expect(row.description).toContain("(assumed)");
+			expect(resolveModel("openai/gpt-7-nova")?.limitsAssumed).toBe(true);
+			expect(h.info()).toContain("openai/gpt-7-nova added from the provider's listing");
+		} finally {
+			h.clean();
+		}
+	});
+
 	test("lists only the current provider's models, with no provider step and no back row", async () => {
 		const h = makeCtx();
 		const current = resolveModel("anthropic/claude-sonnet-5");

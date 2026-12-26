@@ -2545,21 +2545,30 @@ const liveLimits = new Map<string, { contextWindow?: number; maxOutputTokens?: n
 /** Models discovery added because a vendor serves one the table has never heard of. */
 const discoveredModels = new Map<string, Model>();
 
+/**
+ * Conservative defaults for a model the provider listed without a window or
+ * output cap. The row is still offered because the provider's own listing is
+ * the authority on which ids exist; the picker marks the limits as assumed so
+ * the number is not mistaken for a published fact.
+ */
+export const ASSUMED_DISCOVERED_CONTEXT_WINDOW = 32_768;
+export const ASSUMED_DISCOVERED_MAX_OUTPUT_TOKENS = 8_192;
+
 // Long-form design notes: docs/dev/ai-layer.md
-/** Build a row from what the provider said; both limits needed, and no price. */
+/** Build a row from what the provider said; stated limits win, missing ones are assumed. */
 function synthesizeModel(provider: string, discovered: DiscoveredModel): Model | undefined {
-	const { contextWindow, maxOutputTokens } = discovered;
-	if (contextWindow === undefined || maxOutputTokens === undefined) return undefined;
 	const template =
 		[...BUILT_IN_MODELS, ...customModels.values()].find((model) => model.provider === provider) ??
 		dynamicProviders.get(provider);
 	if (!template) return undefined;
+	const assumed = discovered.contextWindow === undefined || discovered.maxOutputTokens === undefined;
 	return {
 		...template,
 		id: discovered.id,
 		name: discovered.displayName ?? discovered.id,
-		contextWindow,
-		maxOutputTokens,
+		contextWindow: discovered.contextWindow ?? ASSUMED_DISCOVERED_CONTEXT_WINDOW,
+		maxOutputTokens: discovered.maxOutputTokens ?? ASSUMED_DISCOVERED_MAX_OUTPUT_TOKENS,
+		...(assumed ? { limitsAssumed: true as const } : {}),
 		// What the listing itself said about thinking, when it said anything; the
 		// template's own flag stands otherwise, the way its wire and host do.
 		...(discovered.reasoning !== undefined ? { reasoning: discovered.reasoning } : {}),
@@ -2604,11 +2613,15 @@ export function setProviderCatalogue(
 		if (limits.contextWindow !== undefined || limits.maxOutputTokens !== undefined) {
 			liveLimits.set(prefix + model.id, limits);
 		}
-		if (known.has(model.id) || before.has(model.id)) continue;
+		if (known.has(model.id)) continue;
+		// A previously discovered row is rebuilt from this answer rather than
+		// skipped: a refreshing listing can change a model's stated limits or
+		// name, and skipping it would also delete it from the catalog because the
+		// old discovered row was cleared above.
 		const synthesized = synthesizeModel(provider, model);
 		if (!synthesized) continue;
 		discoveredModels.set(prefix + model.id, synthesized);
-		added.push(model.id);
+		if (!before.has(model.id)) added.push(model.id);
 	}
 
 	// Only a complete, non-empty listing may hide anything.

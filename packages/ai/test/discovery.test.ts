@@ -20,6 +20,8 @@ import {
 } from "../src/discovery.ts";
 import { missingApiKey } from "../src/index.ts";
 import {
+	ASSUMED_DISCOVERED_CONTEXT_WINDOW,
+	ASSUMED_DISCOVERED_MAX_OUTPUT_TOKENS,
 	apiKeyEnvNames,
 	clearCustomModels,
 	clearDiscovery,
@@ -376,7 +378,7 @@ describe("what the answer changes", () => {
 		expect(resolveModel("ollama/granite4:7b")?.reasoning).toBe(false);
 	});
 
-	test("an id with no stated limits is not offered at all", async () => {
+	test("an id with no stated limits is still offered, with conservative assumed limits", async () => {
 		const { probe } = answering({
 			provider: "deepseek",
 			models: [{ id: "deepseek-flash" }, { id: "deepseek-v5" }],
@@ -384,13 +386,53 @@ describe("what the answer changes", () => {
 		});
 		const refresh = await refreshModelCatalog({ probe, models: [modelOf("deepseek/deepseek-flash")] });
 
-		// It is named in no list: we could offer it, but we would have to invent a
-		// context window, and that number is what every compaction threshold is
-		// computed from. A wrong one is worse than a missing row.
-		expect(refresh?.added).toEqual([]);
+		// The provider's listing is the authority on which ids exist; the limits
+		// it did not state are conservative defaults and the row says so.
+		expect(refresh?.added).toEqual(["deepseek/deepseek-v5"]);
 		expect(refresh?.dropped).toEqual(["deepseek/deepseek-v4-pro"]);
-		expect(listModels().some((m) => m.id === "deepseek-v5")).toBe(false);
-		expect(resolveModel("deepseek/deepseek-v5")).toBeUndefined();
+		const row = listModels().find((m) => m.id === "deepseek-v5");
+		expect(row).toMatchObject({
+			provider: "deepseek",
+			api: "openai-completions",
+			contextWindow: ASSUMED_DISCOVERED_CONTEXT_WINDOW,
+			maxOutputTokens: ASSUMED_DISCOVERED_MAX_OUTPUT_TOKENS,
+			limitsAssumed: true,
+			pricing: undefined,
+		});
+		expect(resolveModel("deepseek/deepseek-v5")?.id).toBe("deepseek-v5");
+	});
+
+	test("a listing that states one limit keeps it and assumes only the other", async () => {
+		const { probe } = answering({
+			provider: "deepseek",
+			models: [{ id: "deepseek-v5", contextWindow: 262_144 }],
+			complete: true,
+		});
+		await refreshModelCatalog({ probe, models: [modelOf("deepseek/deepseek-flash")] });
+
+		const row = resolveModel("deepseek/deepseek-v5");
+		expect(row?.contextWindow).toBe(262_144);
+		expect(row?.maxOutputTokens).toBe(ASSUMED_DISCOVERED_MAX_OUTPUT_TOKENS);
+		expect(row?.limitsAssumed).toBe(true);
+	});
+
+	test("a discovered model survives the next refresh instead of being dropped", async () => {
+		const listing = { provider: "deepseek", models: [{ id: "deepseek-v5" }], complete: true };
+		const first = await refreshModelCatalog({
+			probe: async () => listing,
+			models: [modelOf("deepseek/deepseek-flash")],
+		});
+		expect(first?.added).toEqual(["deepseek/deepseek-v5"]);
+		expect(resolveModel("deepseek/deepseek-v5")).toBeDefined();
+
+		const second = await refreshModelCatalog({
+			probe: async () => listing,
+			models: [modelOf("deepseek/deepseek-flash")],
+		});
+		// Same answer: nothing new to announce, and the row is still offered.
+		expect(second?.added).toEqual([]);
+		expect(second?.dropped).not.toContain("deepseek/deepseek-v5");
+		expect(resolveModel("deepseek/deepseek-v5")?.limitsAssumed).toBe(true);
 	});
 
 	test("a second answer replaces the first rather than adding to it", () => {

@@ -275,6 +275,11 @@ export interface Model<Api extends ApiId = ApiId> {
 	apiKeyEnvFallbacks?: string[];
 	contextWindow: number;
 	maxOutputTokens: number;
+	/**
+	 * True on a discovered row whose provider listing omitted one or both limits:
+	 * the missing values are conservative defaults, not vendor-published facts.
+	 */
+	limitsAssumed?: true;
 	reasoning: boolean;
 	// Long-form design notes: docs/dev/ai-layer.md
 	/** Which thinking shape the model accepts, where the vendor offers a choice or retired one. */

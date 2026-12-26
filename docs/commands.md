@@ -42,7 +42,7 @@ Use these commands in the terminal. Type `?` for the full key list overlay, or `
 | Command | Purpose |
 |---------|---------|
 | `/status` | Show the model, the context use, the cost, and the settings. |
-| `/model [provider/id]` | Show the model, or change it: lists the models under the current API provider (type to filter). Use `/model provider/id` to switch providers explicitly. |
+| `/model [provider/id]` | Show the model, or change it: lists the current API provider's models from its live `/models` listing when discovery is on (type to filter). Use `/model provider/id` to switch providers explicitly. |
 | `/login [claude\|chatgpt\|gemini\|<code#state>]` | Sign in to a subscription. The tool opens a browser. A pasted code completes the Claude or Gemini sign-in. |
 | `/logout [claude\|chatgpt\|gemini]` | Sign out of a subscription. |
 | `/mode [mode]` | Show the permission mode, or change it. |
