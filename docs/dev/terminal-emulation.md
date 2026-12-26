@@ -90,3 +90,6 @@ documented limitation of those terminals.
   under vt220/xterm-r6 and checks ASCII chrome, projected colours and the
   legacy clear sequence.
 - `packages/coding-agent/test/terminal-type.test.ts` — CLI parsing/validation.
+- `scripts/terminal-compat-smoke.py` — real PTY/ConPTY smoke run of the binary
+  for every profile (`python scripts/terminal-compat-smoke.py`; Windows needs
+  `pywinpty`, POSIX uses the standard-library `pty` module).
