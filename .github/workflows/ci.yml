@@ -1,7 +1,8 @@
 name: CI
 
 # The three gates package.json declares, run on every push and every pull
-# request, plus a compile on all three platforms. `bun run lint` is
+# request, plus a compile and a real PTY/ConPTY terminal smoke on all three
+# platforms. `bun run lint` is
 # `biome check --error-on-warnings .`, `bun run typecheck` is `tsc -p
 # tsconfig.check.json`, `bun run test` is `bun test --timeout=30000` — the same
 # three commands a developer runs, not a paraphrase of them. A separate
@@ -224,6 +225,42 @@ jobs:
       - name: bwrap can create a namespace here
         run: bwrap --unshare-user --unshare-pid --ro-bind / / -- /bin/echo ok
       - run: bun run test
+
+  # Real terminal emulation smoke, one profile at a time under an actual
+  # PTY/ConPTY rather than a mocked stream. The script covers all five profiles
+  # (vt100+, vt220, xterm-r6, xterm, auto) on Windows ConPTY and on the POSIX
+  # pty branch; the compiled binary is used so the smoke exercises the same
+  # entry point a user runs.
+  #
+  # Windows needs pywinpty; Linux and macOS use Python's standard-library pty
+  # module. No API keys or network are involved. The job is not gated on build:
+  # each leg compiles its own artifact, so a build matrix failure cannot hide
+  # a terminal regression and vice versa.
+  terminal-smoke:
+    name: terminal smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, outfile: dist/labunbun-Linux, python: python3 }
+          - { os: macos-latest, outfile: dist/labunbun-macOS, python: python3 }
+          - { os: windows-latest, outfile: dist/labunbun-Windows.exe, python: python }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: mkdir -p dist
+      - run: bun build --compile --minify packages/coding-agent/src/main.ts --outfile ${{ matrix.outfile }}
+      - name: install pywinpty
+        if: runner.os == 'Windows'
+        run: python -m pip install --disable-pip-version-check pywinpty
+      # The script fails loudly when a profile cannot start, emits a forbidden
+      # legacy sequence, fails to clear, dies on resize, or will not exit. A
+      # skipped or missing PTY is the failure this leg exists to catch.
+      - name: run real terminal smoke
+        run: ${{ matrix.python }} scripts/terminal-compat-smoke.py --binary "${{ matrix.outfile }}"
 
   # All three, because "this compiles into a standalone binary on each of them"
   # is a claim the repo has only ever verified on Windows: README says the

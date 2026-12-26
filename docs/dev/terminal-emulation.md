@@ -92,4 +92,7 @@ documented limitation of those terminals.
 - `packages/coding-agent/test/terminal-type.test.ts` — CLI parsing/validation.
 - `scripts/terminal-compat-smoke.py` — real PTY/ConPTY smoke run of the binary
   for every profile (`python scripts/terminal-compat-smoke.py`; Windows needs
-  `pywinpty`, POSIX uses the standard-library `pty` module).
+  `pywinpty`, POSIX uses the standard-library `pty` module). CI runs it on
+  `ubuntu-latest`, `macos-latest`, and `windows-latest` in the `terminal-smoke`
+  job, compiling the platform binary first and installing `pywinpty` only on
+  Windows.
