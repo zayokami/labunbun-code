@@ -485,9 +485,10 @@ export interface ContextBreakdown {
  * slice of the total.
  */
 export function contextBreakdown(context: Context): ContextBreakdown {
-	const usedTokens = estimateContextUsage(context);
 	const messageTokens = estimateContextTokens(context.messages);
 	const systemPromptTokens = Math.ceil(context.systemPrompt.length / CHARS_PER_TOKEN);
+	const toolSchemaTokens = Math.ceil(toolSchemaChars(context.tools) / CHARS_PER_TOKEN_JSON);
+	const usedTokens = messageTokens + systemPromptTokens + toolSchemaTokens;
 	let toolResultChars = 0;
 	let toolResultCount = 0;
 	for (const message of context.messages) {
@@ -498,7 +499,7 @@ export function contextBreakdown(context: Context): ContextBreakdown {
 	return {
 		usedTokens,
 		systemPromptTokens,
-		toolSchemaTokens: Math.max(0, usedTokens - messageTokens - systemPromptTokens),
+		toolSchemaTokens,
 		messageTokens,
 		toolResultTokens: Math.ceil(toolResultChars / CHARS_PER_TOKEN),
 		toolResultCount,
@@ -509,12 +510,22 @@ function totalChars(messages: AgentMessage[]): number {
 	return messages.reduce((sum, m) => sum + messageChars(m), 0);
 }
 
+/** Message content is immutable once admitted, so its character count is too. */
+const messageCharsCache = new WeakMap<AgentMessage, number>();
+
 function messageChars(message: AgentMessage): number {
-	if (message.role === "user") {
-		return typeof message.content === "string" ? message.content.length : JSON.stringify(message.content).length;
-	}
-	if (message.role === "assistant") return JSON.stringify(message.content).length;
-	return message.content.reduce((sum, b) => sum + (b.type === "text" ? b.text.length : 100), 0);
+	const cached = messageCharsCache.get(message);
+	if (cached !== undefined) return cached;
+	const chars =
+		message.role === "user"
+			? typeof message.content === "string"
+				? message.content.length
+				: JSON.stringify(message.content).length
+			: message.role === "assistant"
+				? JSON.stringify(message.content).length
+				: message.content.reduce((sum, b) => sum + (b.type === "text" ? b.text.length : 100), 0);
+	messageCharsCache.set(message, chars);
+	return chars;
 }
 
 /**

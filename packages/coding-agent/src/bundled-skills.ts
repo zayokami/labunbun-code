@@ -21,10 +21,9 @@
  * build keeps the same version across edits, and a skill body edited without a
  * version bump must not leave the old copy on disk forever.
  */
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BUNDLED_SKILL_FILES } from "./bundled-skills.generated.ts";
+import { BUNDLED_SKILL_FILES, BUNDLED_SKILLS_DIGEST } from "./bundled-skills.generated.ts";
 import { CODING_AGENT_VERSION } from "./cli-constants.ts";
 
 /** One embedded file: its path under the skills root, and the importable path. */
@@ -41,17 +40,12 @@ export function bundledSkillsRoot(home: string): string {
 	return join(home, ".labunbun", "bundled-skills", CODING_AGENT_VERSION);
 }
 
-/** The digest of every embedded file, so a content edit is seen even without a version bump. */
-function manifestDigest(): string {
-	const hash = createHash("sha256");
-	for (const [path, source] of BUNDLED_SKILL_FILES) {
-		hash.update(path);
-		hash.update("\0");
-		hash.update(readFileSync(source));
-		hash.update("\0");
-	}
-	return hash.digest("hex");
-}
+/**
+ * The digest of every embedded file, compiled into the generated module so a
+ * content edit is seen even without a version bump and startup does not need to
+ * read all embedded files to recompute it.
+ */
+const manifestDigest = (): string => BUNDLED_SKILLS_DIGEST;
 
 /**
  * Write the embedded files to `~/.labunbun/bundled-skills/<version>/`, skipping

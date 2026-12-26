@@ -759,6 +759,9 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// One map service for the session: the RepoMap tool, `/map` and the startup
 	// prompt section all read this cache, so the repository is scanned once.
 	const repoMap = createRepoMapService(cwd, ops, home);
+	// Start the (possibly cold) scan now; it overlaps memory, hooks and tool
+	// setup instead of running serially before the mount.
+	const repoMapSection = repoMapPromptSection(repoMap);
 	// Results too large for the context go here instead of being thrown away, and
 	// Read is allowed back into this directory to fetch them.
 	const tools = createAllTools(cwd, {
@@ -1219,8 +1222,47 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	 * compacts. The denominator is the threshold where the session acts, so the
 	 * line answers "how much room before this conversation changes shape".
 	 */
+	let contextInfoCache: {
+		session: AgentSession;
+		messages: AgentMessage[];
+		messageCount: number;
+		lastMessage: AgentMessage | undefined;
+		systemPrompt: string;
+		tools: unknown;
+		threshold: number;
+		info: { usedTokens: number; threshold: number };
+	} | null = null;
+
 	function contextInfoFor(target: AgentSession): { usedTokens: number; threshold: number } {
-		return { usedTokens: estimateContextUsage(target.currentContext()), threshold: thresholdHolder.current };
+		const context = target.currentContext();
+		const threshold = thresholdHolder.current;
+		const messageCount = context.messages.length;
+		const lastMessage = context.messages[messageCount - 1];
+		const cached = contextInfoCache;
+		if (
+			cached !== null &&
+			cached.session === target &&
+			cached.messages === context.messages &&
+			cached.messageCount === messageCount &&
+			cached.lastMessage === lastMessage &&
+			cached.systemPrompt === context.systemPrompt &&
+			cached.tools === context.tools &&
+			cached.threshold === threshold
+		) {
+			return cached.info;
+		}
+		const info = { usedTokens: estimateContextUsage(context), threshold };
+		contextInfoCache = {
+			session: target,
+			messages: context.messages,
+			messageCount,
+			lastMessage,
+			systemPrompt: context.systemPrompt,
+			tools: context.tools,
+			threshold,
+			info,
+		};
+		return info;
 	}
 
 	/** Republish the indicator. Anything that changes the context calls this. */
@@ -1317,7 +1359,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// `/map-refresh`, so a refresh has to rebuild the prompt rather than only
 	// the screen. A large checkout gets no section — the RepoMap tool answers
 	// there instead, with a budget the model can raise.
-	let repoMapText = await repoMapPromptSection(repoMap);
+	let repoMapText = await repoMapSection;
 	// Started, not awaited: a connect spawns server processes and waits on
 	// their handshakes, and a slow one held the whole window for its startup
 	// (measured: five seconds). The session mounts on the local tools; the
@@ -2044,8 +2086,52 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			steer: (text) => target.steer(text),
 			followUp: (text) => target.followUp(text),
 		});
+		/** The one part of the listener that awaits: Stop/Notification hooks at a natural end. */
+		const handleCompletedEnd = async (): Promise<void> => {
+			let stopHookResumed = false;
+			if (hooksRuntime.has("Notification")) {
+				const notification = await hooksRuntime.run("Notification", {
+					session_id: sessionIdHolder.current,
+					cwd,
+				});
+				reportHookErrors(handle, advisoryHookFailures("Notification", notification));
+			}
+			if (hooksRuntime.has("Stop")) {
+				const outcome = await hooksRuntime.run("Stop", { session_id: sessionIdHolder.current, cwd });
+				reportHookErrors(
+					handle,
+					outcome.errors.map((e) => `Stop hook failed: ${e}`),
+				);
+				if (outcome.blocked) {
+					if (stopHookResumes >= MAX_STOP_HOOK_RESUMES) {
+						pushInfo(
+							handle,
+							`Stop hook asked to continue but the per-session resume limit (${MAX_STOP_HOOK_RESUMES}) is reached.`,
+						);
+					} else if (target.isRunning) {
+						// A prompt landed while the hook was running: the user
+						// already owns the next run. Queuing the finished run's
+						// continuation into it would steer work they just began
+						// with a reason that was about the run before it.
+						pushInfo(handle, "Stop hook asked to continue, but a new run is already in progress; not resuming.");
+					} else {
+						stopHookResumes++;
+						const reason = outcome.reason ?? "Stop hook requested that work continue.";
+						pushInfo(handle, `Continuing: ${reason}`);
+						// Marked before followUp(): that call starts the next
+						// run, and its agent_start resets this per-run gate.
+						taskNudges.onStopHookContinued();
+						target.followUp(reason);
+						stopHookResumed = true;
+					}
+				}
+			}
+			// The board's completion reminder is decided after the Stop hook
+			// has had its say, so a continuation is never talked over.
+			if (!stopHookResumed) taskNudges.onAgentEnd("completed");
+		};
 		detachSessionListeners?.();
-		detachSessionListeners = target.on(async (event) => {
+		detachSessionListeners = target.on((event) => {
 			// The band's setTools rewrite, registered on the main session's own next
 			// turn — the latch explains why it cannot register where the change does.
 			toolChangeLatch.observe(event);
@@ -2110,52 +2196,9 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			// (e.g. "tests still failing"), which followUp() does by design. Only
 			// natural completion is resumable — an abort or error stays stopped.
 			if (event.type === "agent_end") {
-				if (event.reason === "completed") {
-					let stopHookResumed = false;
-					if (hooksRuntime.has("Notification")) {
-						const notification = await hooksRuntime.run("Notification", {
-							session_id: sessionIdHolder.current,
-							cwd,
-						});
-						reportHookErrors(handle, advisoryHookFailures("Notification", notification));
-					}
-					if (hooksRuntime.has("Stop")) {
-						const outcome = await hooksRuntime.run("Stop", { session_id: sessionIdHolder.current, cwd });
-						reportHookErrors(
-							handle,
-							outcome.errors.map((e) => `Stop hook failed: ${e}`),
-						);
-						if (outcome.blocked) {
-							if (stopHookResumes >= MAX_STOP_HOOK_RESUMES) {
-								pushInfo(
-									handle,
-									`Stop hook asked to continue but the per-session resume limit (${MAX_STOP_HOOK_RESUMES}) is reached.`,
-								);
-							} else if (target.isRunning) {
-								// A prompt landed while the hook was running: the user
-								// already owns the next run. Queuing the finished run's
-								// continuation into it would steer work they just began
-								// with a reason that was about the run before it.
-								pushInfo(handle, "Stop hook asked to continue, but a new run is already in progress; not resuming.");
-							} else {
-								stopHookResumes++;
-								const reason = outcome.reason ?? "Stop hook requested that work continue.";
-								pushInfo(handle, `Continuing: ${reason}`);
-								// Marked before followUp(): that call starts the next
-								// run, and its agent_start resets this per-run gate.
-								taskNudges.onStopHookContinued();
-								target.followUp(reason);
-								stopHookResumed = true;
-							}
-						}
-					}
-					// The board's completion reminder is decided after the Stop hook
-					// has had its say, so a continuation is never talked over.
-					if (!stopHookResumed) taskNudges.onAgentEnd("completed");
-				} else {
-					// Abort, error, turn limit: the board waits for the next run.
-					taskNudges.onAgentEnd(event.reason);
-				}
+				if (event.reason === "completed") return handleCompletedEnd();
+				// Abort, error, turn limit: the board waits for the next run.
+				taskNudges.onAgentEnd(event.reason);
 			}
 		});
 	}
@@ -3074,6 +3117,13 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	 * than invented — there is nothing true to say about a session that is not
 	 * there.
 	 */
+	let cachedWatchCacheLine: {
+		length: number;
+		first: unknown;
+		last: unknown;
+		model: unknown;
+		line: string;
+	} | null = null;
 	const publishWatch = () => {
 		// Doubly optional, like publishModeLabel: a hand-built handle that never
 		// learned these methods (a test's, an embedder's) costs itself the watch
@@ -3087,6 +3137,28 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// and two vocabularies for one fact would undercut exactly that.
 		const used = info.threshold > 0 ? ` (${contextPercentUsed(info.usedTokens, info.threshold)}% used)` : "";
 		const fact = (label: string, value: string) => `${label.padEnd(8)} ${value}`;
+		const records = cacheTracker.records();
+		const firstRecord = records[0];
+		const lastRecord = records[records.length - 1];
+		let cacheLine: string;
+		if (
+			cachedWatchCacheLine !== null &&
+			cachedWatchCacheLine.length === records.length &&
+			cachedWatchCacheLine.first === firstRecord &&
+			cachedWatchCacheLine.last === lastRecord &&
+			cachedWatchCacheLine.model === target.model
+		) {
+			cacheLine = cachedWatchCacheLine.line;
+		} else {
+			cacheLine = cacheStatusLine(records, target.model);
+			cachedWatchCacheLine = {
+				length: records.length,
+				first: firstRecord,
+				last: lastRecord,
+				model: target.model,
+				line: cacheLine,
+			};
+		}
 		handle?.setWatchStatus?.([
 			fact("model", `${target.model.provider}/${target.model.id}`),
 			fact(
@@ -3094,7 +3166,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				`$${costTracker.sessionState.totalCostUSD.toFixed(4)} this session · $${costTracker.state.totalCostUSD.toFixed(4)} this project`,
 			),
 			fact("context", `${formatTokens(info.usedTokens)} of ${formatTokens(info.threshold)}${used}`),
-			fact("cache", cacheStatusLine(cacheTracker.records(), target.model)),
+			fact("cache", cacheLine),
 		]);
 	};
 	const watchPoll = setInterval(publishWatch, BACKGROUND_SHELL_POLL_MS);

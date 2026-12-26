@@ -1397,6 +1397,7 @@ export function defaultOperations(exec: ChildProcessExecOperations = new ChildPr
 	const fs = new NodeFileSystemOperations();
 	return {
 		readTextFile: (path, encoding) => fs.readTextFile(path, encoding),
+		readTextChunks: (path, encoding) => fs.readTextChunks(path, encoding),
 		writeTextFile: (path, content) => fs.writeTextFile(path, content),
 		writeTextFileAtomic: (path, content) => fs.writeTextFileAtomic(path, content),
 		exists: (path) => fs.exists(path),

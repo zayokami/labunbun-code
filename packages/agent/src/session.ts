@@ -278,7 +278,14 @@ export class AgentSession {
 	async #emit(event: AgentEvent): Promise<void> {
 		for (const handler of this.#handlers) {
 			try {
-				await handler(event);
+				const result = handler(event);
+				// Sync subscribers are the hot path (every streamed delta reaches
+				// them). Awaiting a non-promise still costs a microtask per handler per
+				// token, so only a thenable is awaited; ordering is unchanged because
+				// a thenable is awaited before the next handler runs.
+				if (result !== undefined && typeof (result as PromiseLike<void>).then === "function") {
+					await result;
+				}
 			} catch (handlerError) {
 				// A subscriber's bug (a UI reducer, a hook, a logger) must never
 				// abort the agent loop or reject prompt() — that turns a rendering

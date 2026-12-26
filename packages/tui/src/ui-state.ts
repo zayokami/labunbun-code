@@ -1020,6 +1020,63 @@ export function reduceEvents(state: UiState, events: AgentEvent[]): UiState {
 	return events.reduce(reduceEvent, state);
 }
 
+/** A streamed delta reduced to the part the UI will apply. */
+export type StreamDelta =
+	| { kind: "text"; delta: string }
+	| { kind: "thinking"; delta: string }
+	| { kind: "tool"; callId: string; partial: unknown };
+
+/**
+ * Apply one buffered burst of streaming deltas without retaining the full
+ * partial message snapshots that `AgentEvent` carries. This is the hot-path
+ * sibling of {@link reduceEvents}: the caller keeps only the delta strings and
+ * the latest tool output, so a fast stream does not hold a dozen full assistant
+ * message copies until the next frame.
+ */
+export function reduceStreamDeltas(state: UiState, deltas: readonly StreamDelta[]): UiState {
+	if (deltas.length === 0) return state;
+	let sawMessage = false;
+	let thinking = "";
+	let text = "";
+	let liveOutputs: Record<string, string> | undefined;
+	for (const delta of deltas) {
+		if (delta.kind === "thinking") {
+			sawMessage = true;
+			thinking += delta.delta;
+			continue;
+		}
+		if (delta.kind === "text") {
+			sawMessage = true;
+			text += delta.delta;
+			continue;
+		}
+		const output = streamedText(delta.partial);
+		if (output === undefined) continue;
+		if (liveOutputs === undefined) liveOutputs = { ...state.liveOutputs };
+		liveOutputs[delta.callId] = output;
+	}
+	let next: UiState | undefined;
+	if (sawMessage) {
+		if (!thinking && !text) {
+			next = state.retry !== undefined ? { ...state, retry: undefined } : undefined;
+		} else {
+			next = { ...state, retry: undefined };
+			if (thinking) {
+				next.thinkingText = state.thinkingText + thinking;
+				next.thinkingStartedAt = state.thinkingStartedAt ?? Date.now();
+			}
+			if (text) {
+				next.streamingText = state.streamingText + text;
+				next.statusPhase = "responding";
+			}
+		}
+	}
+	if (liveOutputs !== undefined) {
+		next = next === undefined ? { ...state, liveOutputs } : { ...next, liveOutputs };
+	}
+	return next ?? state;
+}
+
 /**
  * The transcript a session already has, as renderable rows.
  *

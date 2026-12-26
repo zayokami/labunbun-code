@@ -139,6 +139,19 @@ export function normalizePathSpec(specifier: string): string {
 	return specifier.replace(/\\/g, "/");
 }
 
+const regexCacheLimit = 512;
+const specifierRegexCache = new Map<string, RegExp>();
+const bashWildcardRegexCache = new Map<string, RegExp>();
+
+function rememberPattern(cache: Map<string, RegExp>, key: string, pattern: RegExp): RegExp {
+	if (cache.size >= regexCacheLimit) {
+		const oldest = cache.keys().next().value;
+		if (oldest !== undefined) cache.delete(oldest);
+	}
+	cache.set(key, pattern);
+	return pattern;
+}
+
 /**
  * Glob → RegExp: ** crosses directories, * stays within a segment.
  *
@@ -149,6 +162,8 @@ export function normalizePathSpec(specifier: string): string {
  * way missed every file directly under its prefix.
  */
 export function specifierToRegExp(specifier: string): RegExp {
+	const cached = specifierRegexCache.get(specifier);
+	if (cached !== undefined) return cached;
 	let pattern = "";
 	for (let i = 0; i < specifier.length; i++) {
 		const char = specifier[i];
@@ -170,7 +185,7 @@ export function specifierToRegExp(specifier: string): RegExp {
 			pattern += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
 		}
 	}
-	return new RegExp(`^${pattern}$`);
+	return rememberPattern(specifierRegexCache, specifier, new RegExp(`^${pattern}$`));
 }
 
 /**
@@ -328,13 +343,18 @@ const FILE_WRITE_TOOL_NAMES: ReadonlySet<string> = new Set(["Edit", "Write", "No
  * design (granting a file tool says nothing about the shell), so it is excluded
  * here rather than symmetrically included.
  */
-function bashHitsFileRule(rule: PermissionRule, input: unknown, cwd: string): string | null {
+interface MatchCache {
+	canonical: Map<string, string>;
+	fold: Map<string, boolean>;
+}
+
+function bashHitsFileRule(rule: PermissionRule, input: unknown, cwd: string, cache?: MatchCache): string | null {
 	if (!FILE_TOOL_NAMES.has(rule.toolName) || rule.specifier === undefined) return null;
 	if (typeof input !== "object" || input === null) return null;
 	const command = (input as Record<string, unknown>).command;
 	if (typeof command !== "string") return null;
 	for (const path of extractBashFilePaths(command)) {
-		if (pathMatches(path, rule.specifier, cwd)) return path;
+		if (pathMatches(path, rule.specifier, cwd, cache)) return path;
 	}
 	return null;
 }
@@ -348,8 +368,12 @@ function bashHitsFileRule(rule: PermissionRule, input: unknown, cwd: string): st
 function bashWildcardMatches(specifier: string, command: string): boolean {
 	const pattern = specifier.trim();
 	if (pattern === "*" || pattern === "") return true;
-	const escaped = pattern.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, "[\\s\\S]*");
-	return new RegExp(`^${escaped}$`).test(command);
+	let regex = bashWildcardRegexCache.get(pattern);
+	if (regex === undefined) {
+		const escaped = pattern.replace(/[.+^${}()|[\]\\?]/g, "\\$&").replace(/\*/g, "[\\s\\S]*");
+		regex = rememberPattern(bashWildcardRegexCache, pattern, new RegExp(`^${escaped}$`));
+	}
+	return regex.test(command);
 }
 
 /**
@@ -474,7 +498,13 @@ function bashRuleMatches(behavior: PermissionRule["behavior"], specifier: string
 }
 
 /** Does a tool input match a specifier, per that tool's matching grammar? */
-export function inputMatchesSpecifier(toolName: string, specifier: string, input: unknown, cwd: string): boolean {
+export function inputMatchesSpecifier(
+	toolName: string,
+	specifier: string,
+	input: unknown,
+	cwd: string,
+	cache?: MatchCache,
+): boolean {
 	if (typeof input !== "object" || input === null) return false;
 	const record = input as Record<string, unknown>;
 
@@ -491,7 +521,7 @@ export function inputMatchesSpecifier(toolName: string, specifier: string, input
 		case "NotebookEdit": {
 			const filePath = String(record.file_path ?? record.notebook_path ?? "");
 			if (!filePath) return false;
-			return pathMatches(filePath, specifier, cwd);
+			return pathMatches(filePath, specifier, cwd, cache);
 		}
 		default: {
 			// MCP tools and unknown tools: match against the raw string form.
@@ -603,9 +633,18 @@ function resolveCanonical(filePath: string, cwd: string): string {
 	return normalizePathSpec(resolveExistingPrefix(resolve(cwd, filePath)));
 }
 
-function pathMatches(filePath: string, specifier: string, cwd: string): boolean {
-	const file = resolveCanonical(filePath, cwd);
-	const foldCase = foldsRulePathCase(file);
+function pathMatches(filePath: string, specifier: string, cwd: string, cache?: MatchCache): boolean {
+	const canonicalKey = `${filePath}\0${cwd}`;
+	let file = cache?.canonical.get(canonicalKey);
+	if (file === undefined) {
+		file = resolveCanonical(filePath, cwd);
+		cache?.canonical.set(canonicalKey, file);
+	}
+	let foldCase = cache?.fold.get(file);
+	if (foldCase === undefined) {
+		foldCase = foldsRulePathCase(file);
+		cache?.fold.set(file, foldCase);
+	}
 	const spec = normalizePathSpec(specifier);
 	const candidates = new Set<string>();
 	const addCandidate = (value: string): void => {
@@ -615,7 +654,13 @@ function pathMatches(filePath: string, specifier: string, cwd: string): boolean 
 	addCandidate(file);
 
 	// Workspace-relative form.
-	const normalizedCwd = `${resolveCanonical(cwd, cwd).replace(/\/$/, "")}/`;
+	const cwdKey = `${cwd}\0${cwd}`;
+	let cwdCanonical = cache?.canonical.get(cwdKey);
+	if (cwdCanonical === undefined) {
+		cwdCanonical = resolveCanonical(cwd, cwd);
+		cache?.canonical.set(cwdKey, cwdCanonical);
+	}
+	const normalizedCwd = `${cwdCanonical.replace(/\/$/, "")}/`;
 	const underCwd = foldCase
 		? file.toLowerCase().startsWith(normalizedCwd.toLowerCase())
 		: file.startsWith(normalizedCwd);
@@ -686,16 +731,19 @@ export function evaluatePermissions(
 	input: unknown,
 	config: PermissionEngineConfig,
 ): PermissionResult {
+	// One evaluation resolves the same path and cwd once per call instead of
+	// re-running realpath/stat for every rule that names a file.
+	const matchCache: MatchCache = { canonical: new Map(), fold: new Map() };
 	// 1. Deny rules, across every source. First, and with no mode above it.
 	for (const rule of config.rules) {
 		if (rule.behavior !== "deny") continue;
-		if (ruleMatches(rule, toolName, input, config.cwd)) {
+		if (ruleMatches(rule, toolName, input, config.cwd, matchCache)) {
 			return { behavior: "deny", message: `Denied by ${rule.source} rule: ${formatRule(rule)}` };
 		}
 		// A file deny rule also covers shell commands that read that file —
 		// otherwise Bash is an open bypass around every file deny rule.
 		if (toolName === "Bash") {
-			const path = bashHitsFileRule(rule, input, config.cwd);
+			const path = bashHitsFileRule(rule, input, config.cwd, matchCache);
 			if (path !== null) {
 				return {
 					behavior: "deny",
@@ -815,14 +863,14 @@ export function evaluatePermissions(
 	if (!config.yolo) {
 		for (const rule of config.rules) {
 			if (rule.behavior !== "ask") continue;
-			if (ruleMatches(rule, toolName, input, config.cwd)) {
+			if (ruleMatches(rule, toolName, input, config.cwd, matchCache)) {
 				return { behavior: "ask", message: `Asked by ${rule.source} rule: ${formatRule(rule)}` };
 			}
 			// The deny loop's Bash cross-check, asked of ask rules too: a file the
 			// user wants to be consulted about is one the shell should not reach
 			// silently either.
 			if (toolName === "Bash") {
-				const path = bashHitsFileRule(rule, input, config.cwd);
+				const path = bashHitsFileRule(rule, input, config.cwd, matchCache);
 				if (path !== null) {
 					return {
 						behavior: "ask",
@@ -841,7 +889,7 @@ export function evaluatePermissions(
 	//    widen past one.
 	for (const rule of config.rules) {
 		if (rule.behavior !== "allow") continue;
-		if (ruleMatches(rule, toolName, input, config.cwd)) {
+		if (ruleMatches(rule, toolName, input, config.cwd, matchCache)) {
 			return { behavior: "allow" };
 		}
 	}
@@ -930,7 +978,13 @@ function siblingToolPaths(toolName: string, input: unknown): string[] {
  * `Read` says nothing about `Grep` — so it keeps naming only its own tool, and
  * nothing here makes any allow rule allow more than it did.
  */
-function siblingRuleMatches(rule: PermissionRule, toolName: string, input: unknown, cwd: string): boolean {
+function siblingRuleMatches(
+	rule: PermissionRule,
+	toolName: string,
+	input: unknown,
+	cwd: string,
+	cache?: MatchCache,
+): boolean {
 	const specifier = rule.specifier;
 	if (rule.behavior === "allow" || specifier === undefined) return false;
 	const covered =
@@ -940,19 +994,21 @@ function siblingRuleMatches(rule: PermissionRule, toolName: string, input: unkno
 	if (!covered) return false;
 	return siblingToolPaths(toolName, input).some(
 		(path) =>
-			pathMatches(path, specifier, cwd) ||
-			(DIRECTORY_WALKING_TOOLS.has(toolName) && pathMatches(join(path, "x"), specifier, cwd)),
+			pathMatches(path, specifier, cwd, cache) ||
+			(DIRECTORY_WALKING_TOOLS.has(toolName) && pathMatches(join(path, "x"), specifier, cwd, cache)),
 	);
 }
 
-function ruleMatches(rule: PermissionRule, toolName: string, input: unknown, cwd: string): boolean {
+function ruleMatches(rule: PermissionRule, toolName: string, input: unknown, cwd: string, cache?: MatchCache): boolean {
 	if (rule.specifier === undefined && rule.toolName.startsWith("mcp__")) {
 		return mcpRuleMatches(rule.toolName, toolName);
 	}
-	if (rule.toolName !== toolName && rule.toolName !== "*") return siblingRuleMatches(rule, toolName, input, cwd);
+	if (rule.toolName !== toolName && rule.toolName !== "*") {
+		return siblingRuleMatches(rule, toolName, input, cwd, cache);
+	}
 	if (rule.specifier === undefined) return true; // bare tool rule
 	if (toolName === "Bash") return bashRuleMatches(rule.behavior, rule.specifier, input);
-	return inputMatchesSpecifier(toolName, rule.specifier, input, cwd);
+	return inputMatchesSpecifier(toolName, rule.specifier, input, cwd, cache);
 }
 
 // Long-form design notes: docs/dev/command-classifier.md

@@ -6,7 +6,6 @@ import { type CacheNotice, type CachePolicy, type CacheTtl, resolveCacheTtl } fr
 import { MessageBuilder, parseToolArguments } from "../message-builder.ts";
 import { apiKeyEnvNames, type DiscoveredModel, resolveApiKey } from "../model.ts";
 import { looksLikeContextOverflow, statusCodeOf } from "../retry.ts";
-import { composeSignals } from "../signals.ts";
 import { retryAfterMsOf, SubscriptionGate } from "../subscription-safety.ts";
 import type {
 	AgentMessage,
@@ -740,7 +739,7 @@ export interface AnthropicClientLike {
 	messages: {
 		create(
 			params: Record<string, unknown>,
-			options?: { headers?: Record<string, string> },
+			options?: { headers?: Record<string, string>; signal?: AbortSignal },
 		): Promise<{ [Symbol.asyncIterator](): AsyncIterator<unknown> }>;
 	};
 }
@@ -841,10 +840,13 @@ export function createAnthropicStreamFn(options: AnthropicStreamFnOptions = {}) 
 				};
 
 				let raw: AsyncIterable<AnthropicRawStreamEvent>;
+				const requestOptions: { headers?: Record<string, string>; signal?: AbortSignal } = {};
+				if (Object.keys(headers).length > 0) requestOptions.headers = headers;
+				if (streamOptions?.signal) requestOptions.signal = streamOptions.signal;
 				try {
 					raw = (await client.messages.create(
 						params,
-						Object.keys(headers).length > 0 ? { headers } : undefined,
+						Object.keys(requestOptions).length > 0 ? requestOptions : undefined,
 					)) as unknown as AsyncIterable<AnthropicRawStreamEvent>;
 				} catch (error) {
 					if (oauthActive) gate.noteFailure("claude", statusCodeOf(error), retryAfterMsOf(error));
@@ -942,24 +944,43 @@ export function anthropicClientDefaults(
 	};
 }
 
+const anthropicClientCacheLimit = 16;
+const anthropicClientCache = new Map<string, AnthropicClientLike>();
+
 async function defaultClient(
 	model: Model,
 	options?: StreamOptions,
 	credentials?: ClaudeTokenProvider,
 ): Promise<AnthropicClientLike> {
-	const { default: Anthropic } = await import("@anthropic-ai/sdk");
-	// Both signals must reach the request: the SDK puts its own on the init —
-	// its timeout timer aborts through that one — so replacing it with the
-	// caller's alone would leave the timeout with no listener.
-	const callerSignal = options?.signal;
 	const auth = anthropicAuthOptions(model, options, credentials);
-	return new Anthropic({
+	// Subscription clients are not cached: their bearer is minted by the SDK's
+	// credential callback and stays adapter-owned. API-key clients are stable
+	// for a base URL + key, so reuse them across turns and retries.
+	if (credentials !== undefined) {
+		const { default: Anthropic } = await import("@anthropic-ai/sdk");
+		return new Anthropic({
+			...auth,
+			...anthropicClientDefaults(model, process.env, auth),
+		}) as unknown as AnthropicClientLike;
+	}
+	const cacheKey = `${model.provider}\0${model.baseUrl ?? ""}\0${typeof auth.apiKey === "string" ? auth.apiKey : ""}`;
+	const cached = anthropicClientCache.get(cacheKey);
+	if (cached !== undefined) return cached;
+	const { default: Anthropic } = await import("@anthropic-ai/sdk");
+	const client = new Anthropic({
 		...auth,
 		...anthropicClientDefaults(model, process.env, auth),
-		fetch: callerSignal
-			? (input, init) => fetch(input, { ...init, signal: composeSignals(init?.signal, callerSignal) })
-			: undefined,
+		// Read the global at request time: a cached client must not pin a fetch
+		// implementation captured when it was constructed.
+		fetch: ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+			globalThis.fetch(input, init)) as typeof fetch,
 	}) as unknown as AnthropicClientLike;
+	if (anthropicClientCache.size >= anthropicClientCacheLimit) {
+		const oldest = anthropicClientCache.keys().next().value;
+		if (oldest !== undefined) anthropicClientCache.delete(oldest);
+	}
+	anthropicClientCache.set(cacheKey, client);
+	return client;
 }
 
 // ---------------------------------------------------------------------------

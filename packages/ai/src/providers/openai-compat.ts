@@ -10,7 +10,6 @@ import {
 } from "../cache.ts";
 import { MessageBuilder, parseToolArguments } from "../message-builder.ts";
 import { type DiscoveredModel, resolveApiKey } from "../model.ts";
-import { composeSignals } from "../signals.ts";
 import type { AssistantMessageEvent, Context, Model, StopReason, StreamOptions, WireTool } from "../types.ts";
 
 // ---------------------------------------------------------------------------
@@ -544,7 +543,7 @@ export interface OpenAIClientLike {
 		completions: {
 			create(
 				params: Record<string, unknown>,
-				options?: { headers?: Record<string, string> },
+				options?: { headers?: Record<string, string>; signal?: AbortSignal },
 			): Promise<{ [Symbol.asyncIterator](): AsyncIterator<unknown> }>;
 		};
 	};
@@ -563,11 +562,15 @@ export function createOpenAIStreamFn(settings: OpenAIStreamFnOptions = {}) {
 	): AsyncGenerator<AssistantMessageEvent> {
 		const client = settings.clientFactory ? settings.clientFactory() : await defaultClient(model, options);
 		const params = buildOpenAIRequest(model, context, options, settings.policy);
-		// Caller-supplied headers reach the wire on the SDK's request options,
-		// not in the body.
+		// Caller-supplied headers and the abort signal reach the wire on the SDK's
+		// request options, not in the body, so one cached client serves every
+		// request and each keeps its own cancellation.
+		const requestOptions: { headers?: Record<string, string>; signal?: AbortSignal } = {};
+		if (options?.headers) requestOptions.headers = options.headers;
+		if (options?.signal) requestOptions.signal = options.signal;
 		const raw = (await client.chat.completions.create(
 			params,
-			options?.headers ? { headers: options.headers } : undefined,
+			Object.keys(requestOptions).length > 0 ? requestOptions : undefined,
 		)) as unknown as AsyncIterable<OpenAIRawChunk>;
 		yield* mapOpenAIStream(raw, model.provider, model.id);
 	};
@@ -584,24 +587,30 @@ export function createOpenAIStreamFn(settings: OpenAIStreamFnOptions = {}) {
  */
 const KEYLESS_PLACEHOLDER = "no-key";
 
+const clientCacheLimit = 16;
+const openAIClientCache = new Map<string, OpenAIClientLike>();
+
 async function defaultClient(model: Model, options?: StreamOptions): Promise<OpenAIClientLike> {
-	const { default: OpenAI } = await import("openai");
 	const apiKey = options?.apiKey ?? resolveApiKey(model) ?? KEYLESS_PLACEHOLDER;
-	// Thread the caller's abort signal into every request so Esc cancels
-	// OpenAI-compatible providers the same way it cancels Anthropic.
-	//
-	// Both signals must reach the request: the SDK puts its own on the init —
-	// its timeout timer aborts through that one — so replacing it with the
-	// caller's alone would leave the timeout with no listener.
-	const callerSignal = options?.signal;
-	return new OpenAI({
+	const cacheKey = `${model.provider}\0${model.baseUrl ?? ""}\0${apiKey}`;
+	const cached = openAIClientCache.get(cacheKey);
+	if (cached !== undefined) return cached;
+	const { default: OpenAI } = await import("openai");
+	const client = new OpenAI({
 		apiKey,
 		baseURL: model.baseUrl || undefined,
 		maxRetries: 0, // our retry wrapper owns retry policy
-		fetch: callerSignal
-			? (input, init) => fetch(input, { ...init, signal: composeSignals(init?.signal, callerSignal) })
-			: undefined,
+		// Read the global at request time: a cached client must not pin a fetch
+		// implementation captured when it was constructed.
+		fetch: ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+			globalThis.fetch(input, init)) as typeof fetch,
 	}) as unknown as OpenAIClientLike;
+	if (openAIClientCache.size >= clientCacheLimit) {
+		const oldest = openAIClientCache.keys().next().value;
+		if (oldest !== undefined) openAIClientCache.delete(oldest);
+	}
+	openAIClientCache.set(cacheKey, client);
+	return client;
 }
 
 export { parseToolArguments };

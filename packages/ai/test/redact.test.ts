@@ -129,6 +129,27 @@ describe("redactContext", () => {
 		expect(redacted.messages[0]).toMatchObject({ content: "key is [REDACTED: api key]" });
 	});
 
+	test("caches redacted messages and tools by identity across calls", () => {
+		const secret = "sk-1234567890abcdefghijklmnop";
+		const user = userMessage(`key is ${secret}`);
+		const tool = {
+			name: "Bash",
+			description: `run with ${secret}`,
+			parameters: { type: "object" as const, properties: {} },
+		};
+		const context = { systemPrompt: "sys", messages: [user], tools: [tool] };
+		const first = redactContext(context);
+		const second = redactContext(context);
+		expect(second.messages[0]).toBe(first.messages[0]);
+		expect(second.tools?.[0]).toBe(first.tools?.[0]);
+		expect(second.messages[0]).not.toBe(user);
+		expect(second.tools?.[0]).not.toBe(tool);
+		const clean = userMessage("plain");
+		const cleanTool = { name: "Read", description: "read", parameters: { type: "object" as const, properties: {} } };
+		const cleanContext = { systemPrompt: "sys", messages: [clean], tools: [cleanTool] };
+		expect(redactContext(cleanContext)).toBe(cleanContext);
+	});
+
 	test("redacts unquoted YAML/JS-object credentials", () => {
 		const input = [
 			"password: hunter2",

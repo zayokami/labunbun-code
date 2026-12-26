@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderBundledSkillsModule } from "../../../scripts/bundle-skills.ts";
+import { BUNDLED_SKILLS_DIGEST } from "../src/bundled-skills.generated.ts";
 import { bundledSkillsRoot, materializeBundledSkills } from "../src/bundled-skills.ts";
 import { loadSkills, loadSkillsWithNotes } from "../src/skills.ts";
 
@@ -59,6 +60,7 @@ describe("materializing the built-in skills", () => {
 			// directory; a skill file alone would be a promise with no files behind it.
 			expect(existsSync(join(root, "artifact-investigation", "references", "evidence-ledger.md"))).toBe(true);
 			expect(existsSync(join(root, ".manifest"))).toBe(true);
+			expect(readFileSync(join(root, ".manifest"), "utf8").trim()).toBe(BUNDLED_SKILLS_DIGEST);
 		} finally {
 			rmSync(home, { recursive: true, force: true });
 		}

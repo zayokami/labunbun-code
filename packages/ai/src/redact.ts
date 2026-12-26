@@ -344,6 +344,32 @@ function redactJson(value: unknown): unknown {
 }
 
 /**
+ * Identity caches for messages and wire tools. Outbound context redaction runs
+ * on every request, and everything except the newest turn is immutable once it
+ * has entered the transcript — so a message or tool schema already redacted
+ * needs no second pass. This avoids re-scanning large tool results and Write
+ * arguments on every request when the string cache has evicted or refused them.
+ */
+const redactedMessageCache = new WeakMap<AgentMessage, AgentMessage>();
+const redactedToolCache = new WeakMap<WireTool, WireTool>();
+
+function cachedRedactAgentMessage(message: AgentMessage): AgentMessage {
+	const cached = redactedMessageCache.get(message);
+	if (cached !== undefined) return cached;
+	const redacted = redactAgentMessage(message);
+	redactedMessageCache.set(message, redacted);
+	return redacted;
+}
+
+function cachedRedactWireTool(tool: WireTool): WireTool {
+	const cached = redactedToolCache.get(tool);
+	if (cached !== undefined) return cached;
+	const redacted = redactWireTool(tool);
+	redactedToolCache.set(tool, redacted);
+	return redacted;
+}
+
+/**
  * Redact every text field of an outbound request context. Returns the same
  * object when nothing matched, so callers can compare by identity.
  */
@@ -351,14 +377,14 @@ export function redactContext(context: Context): Context {
 	const systemPrompt = redactSecrets(context.systemPrompt);
 	let changed = systemPrompt !== context.systemPrompt;
 	const messages = context.messages.map((message) => {
-		const redacted = redactAgentMessage(message);
+		const redacted = cachedRedactAgentMessage(message);
 		if (redacted !== message) changed = true;
 		return redacted;
 	});
 	let tools = context.tools;
 	if (context.tools) {
 		const redactedTools = context.tools.map((tool) => {
-			const redacted = redactWireTool(tool);
+			const redacted = cachedRedactWireTool(tool);
 			if (redacted !== tool) changed = true;
 			return redacted;
 		});

@@ -24,7 +24,8 @@ import {
 	entriesFromMessages,
 	type QueuedMessage,
 	reduceEvent,
-	reduceEvents,
+	reduceStreamDeltas,
+	type StreamDelta,
 	type UiEntry,
 	type UiState,
 } from "../ui-state.ts";
@@ -1975,12 +1976,20 @@ function pushInfo(store: Store<UiState>, text: string, help?: ReturnType<typeof 
  */
 const STREAM_FLUSH_MS = 33;
 
-/** Only the two append-only deltas are safe to hold; a start resets a buffer. */
-function isStreamDelta(event: AgentEvent): boolean {
-	if (event.type === "tool_execution_update") return true;
-	if (event.type !== "message_update") return false;
-	const kind = event.assistantMessageEvent.type;
-	return kind === "text_delta" || kind === "thinking_delta";
+/**
+ * Reduce a streaming event to the minimal delta the store needs, or undefined
+ * when the event must flush and apply on its own. The full partial snapshot in
+ * the event is dropped here instead of being retained until the frame timer.
+ */
+function toStreamDelta(event: AgentEvent): StreamDelta | undefined {
+	if (event.type === "tool_execution_update") {
+		return { kind: "tool", callId: event.callId, partial: event.partial };
+	}
+	if (event.type !== "message_update") return undefined;
+	const ae = event.assistantMessageEvent;
+	if (ae.type === "text_delta") return { kind: "text", delta: ae.delta };
+	if (ae.type === "thinking_delta") return { kind: "thinking", delta: ae.delta };
+	return undefined;
 }
 
 /**
@@ -2000,7 +2009,7 @@ export function connectSessionToStore(session: AgentSession, store: Store<UiStat
 	if (history.length > 0) {
 		store.set((state) => ({ ...state, entries: [...state.entries, ...history] }));
 	}
-	let pending: AgentEvent[] = [];
+	let pending: StreamDelta[] = [];
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const flush = (): void => {
 		if (timer !== undefined) {
@@ -2008,13 +2017,14 @@ export function connectSessionToStore(session: AgentSession, store: Store<UiStat
 			timer = undefined;
 		}
 		if (pending.length === 0) return;
-		const events = pending;
+		const deltas = pending;
 		pending = [];
-		store.set((state) => reduceEvents(state, events));
+		store.set((state) => reduceStreamDeltas(state, deltas));
 	};
 	const unsubscribe = session.on((event: AgentEvent) => {
-		if (isStreamDelta(event)) {
-			pending.push(event);
+		const delta = toStreamDelta(event);
+		if (delta !== undefined) {
+			pending.push(delta);
 			if (timer === undefined) {
 				timer = setTimeout(() => {
 					timer = undefined;

@@ -52,6 +52,9 @@ import f42 from "../../../.labunbun/skills/xlsx/scripts/inspect_workbook.py" wit
 import f43 from "../../../.labunbun/skills/xlsx/scripts/recalc.py" with { type: "file" };
 import type { BundledSkillFile } from "./bundled-skills.ts";
 
+/** Content digest of every embedded skill file, fixed at generation time. */
+export const BUNDLED_SKILLS_DIGEST = "5ce641599bcf82e75bf6d05e6f2c5ac0a20d56871e48eeb5831c5585de19b5ef";
+
 /** Every built-in skill file, keyed by its path under the skills root. */
 export const BUNDLED_SKILL_FILES: ReadonlyArray<BundledSkillFile> = [
 	["artifact-investigation/SKILL.md", f0],
