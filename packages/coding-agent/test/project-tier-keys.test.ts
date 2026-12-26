@@ -50,7 +50,7 @@ describe("the project tier's key policy", () => {
 			"roles",
 			"modelDiscovery",
 			"gamepad",
-			"beetle",
+			"swarm",
 			"allowManagedPermissionRulesOnly",
 			"disableBypassPermissionsMode",
 			"language",

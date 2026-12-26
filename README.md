@@ -56,18 +56,20 @@ The first-run wizard shows what the machine already holds, asks how to pay for t
 
 ## Why LaBunbun?
 
-### Zero-LLM Blackboard Multi-Agent (`/beetle`)
+### Swarm Agent Cluster (`/swarm`)
 
-`/beetle <task>` puts John (lead), Paul (implementer), George (research/verification), and Ringo (build/run) on one shared task board. A deterministic dispatcher — no model call for handoffs — claims ready tasks and wakes the owner with a task card, while each worker session is created for the task and destroyed when it reaches a terminal state. Declared `build`/`verify` commands settle tasks from their exit codes (a failure writes a bounded error summary and one fix task), and claims whose `files` overlap are serialized so members do not edit the same files at once. `/beetle status` shows where the savings came from:
+`/swarm <task>` or typing `swarm it` starts a dynamic team led by `[lead]`, with configurable seats (`swarm.agents`, 2–8) and tagged agents (`[w1]`, `[w2]`, …) shown in distinct theme colors. Every seat defaults to the current session model (the default API connection's model); `/swarm models` assigns models per role and `/swarm agents` changes the count. A deterministic dispatcher keeps the shared task board serialized by files and wakes owners with bounded task cards. Agents can message each other directly with `SwarmMessage`, leave lightweight `SwarmNote` reminders that ride into the next request without waking anyone, and the board still closes clean `build`/`verify` runs from exit codes and manages bounded fix/verify loops. `/swarm status` shows seats, board readiness, notes and per-seat cost:
 
 ```text
-Handoffs: 8 by the board — ≈16 model turns a relay would have spent · 2 fixes · 1 auto-verify · 0 escalations
-Seats: john #4 · paul #6 · george idle · ringo idle
-Readiness: 2 ready (#7, #9) · 1 blocked · 0 unassigned
-Board: 9 tasks · in_progress: #4 implement: blackboard dispatcher (john), #6 ... · 3 pending · 4 completed
+Swarm: 4/4 running · 12 turns · $0.1842 · 2 note(s)
+[lead] (lead) · anthropic/claude-sonnet-5 · live · 4 turns · $0.0800
+[w1] (implementer) · live · 5 turns · $0.0710
+[w2] (verifier) · idle · 1 turn · $0.0200
+[w3] (builder) · live · 2 turns · $0.0132
+Board: 6 tasks · in_progress: #4 fix parser ([w1]), #7 build ([w3]) · 1 pending · 4 completed
 ```
 
-Read the full model and invariants in [docs/blackboard.md](docs/blackboard.md).
+Read the full model, protocol and settings in [docs/swarm.md](docs/swarm.md).
 
 ### Transparent Cost & Prompt Cache
 
@@ -88,7 +90,7 @@ Built-in forensic tools — `InspectBinary`, `InspectArtifact`, `InspectWebCaptu
 | [Commands and keyboard](docs/commands.md) | CLI options, slash commands, keyboard shortcuts, headless output, ACP sessions, running from source |
 | [Configuration](docs/configuration.md) | Files and folders, settings tiers and keys, provider JSON, memory files, themes, output styles |
 | [Features and runtime](docs/features.md) | Model providers and subscriptions, sessions, context window, prompt cache, hooks, MCP, subagents, skills, plan mode, task scale |
-| [Blackboard](docs/blackboard.md) | `/beetle` usage, the zero-LLM dispatcher, task record, scheduling invariants, `/beetle status` |
+| [Swarm](docs/swarm.md) | `/swarm` usage, dynamic seats and tags, task board, messages, notes, settings and cost |
 | [Security](docs/security.md) | Permission modes, sandbox backends, `.git/` protection, network proxy, `denyRead` |
 | [Import with yoshi](docs/yoshi.md) | Supported source tools, options, what is copied, credential handling |
 | [Gamepad and editors](docs/gamepad-and-editors.md) | Vim/Emacs editing, the Emacs key map, controller buttons, touchpad, rumble signals |

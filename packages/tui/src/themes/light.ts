@@ -27,6 +27,7 @@ export const LIGHT_THEME: Theme = {
 	permission: "#8250df",
 	pending: "#656d76",
 	agent: "#0550ae",
+	agentTags: ["#0550ae", "#1a7f37", "#8250df", "#9a6700", "#0969da", "#cf222e", "#6639ba", "#116329"],
 
 	diffAdded: "#1a7f37",
 	diffRemoved: "#cf222e",

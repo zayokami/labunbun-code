@@ -34,7 +34,7 @@ Legacy profiles disable terminal queries, kitty keyboard negotiation, synchroniz
 
 Requests on the Claude, ChatGPT, and Gemini subscription wires share conservative account-protection guardrails (`packages/ai/src/subscription-safety.ts`):
 
-- One in-flight request per subscription provider within a process; concurrent turns (subagents, `/beetle` members) queue instead of racing.
+- One in-flight request per subscription provider within a process; concurrent turns (subagents, `/swarm` seats) queue instead of racing.
 - A 429 parks the next request for the server's `Retry-After` (or 30 seconds) and a 529 for 5 seconds, capped at 5 minutes. Other failures such as 401/403 fail fast and do not hold the queue.
 - Subscription retries are capped at three attempts with a 2-second base backoff and jitter, and `Retry-After` is honored. A server asking for a wait longer than the 30-second retry ceiling ends the attempt with `rate_limit` instead of retrying early. Non-subscription providers keep the full retry ladder.
 - Token refreshes are single-flight with a five-minute expiry window, so concurrent callers cannot race a rotated refresh token. Credentials stay in the OS keychain where available, falling back to a `0600` file; tokens are never logged.

@@ -177,72 +177,72 @@ describe("SettingsSchema", () => {
 		expect(SettingsSchema.safeParse({ thinkingLevel: "turbo" }).success).toBe(false);
 	});
 
-	test("a beetle block holds one model ref per member", () => {
+	test("a swarm block holds model refs per seat, role or worker", () => {
 		const parsed = SettingsSchema.parse({
-			beetle: { models: { john: "session", paul: "one/m1", george: "two/m3", ringo: "session" } },
+			swarm: { models: { lead: "session", w1: "one/m1", w2: "two/m3", worker: "session" } },
 		});
-		expect(parsed.beetle?.models).toEqual({ john: "session", paul: "one/m1", george: "two/m3", ringo: "session" });
-		// Absent, and a hand-made empty block, are the same state: the next
-		// `/beetle <task>` reads `models` and asks.
-		expect(SettingsSchema.parse({}).beetle).toBeUndefined();
-		expect(SettingsSchema.parse({ beetle: {} }).beetle?.models).toBeUndefined();
+		expect(parsed.swarm?.models).toEqual({ lead: "session", w1: "one/m1", w2: "two/m3", worker: "session" });
+		// Absent and a hand-made empty block are the same state: seats follow
+		// the session model until overridden.
+		expect(SettingsSchema.parse({}).swarm).toBeUndefined();
+		expect(SettingsSchema.parse({ swarm: {} }).swarm?.models).toBeUndefined();
 		// Refs are strings — a numeric ref is a typo, caught at load time.
-		expect(SettingsSchema.safeParse({ beetle: { models: { john: 4 } } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { models: { lead: 4 } } }).success).toBe(false);
 	});
 
-	test("a beetle block can carry the two budget keys", () => {
-		const parsed = SettingsSchema.parse({ beetle: { maxTurns: 12, maxCostUSD: 2.5 } });
-		expect(parsed.beetle?.maxTurns).toBe(12);
-		expect(parsed.beetle?.maxCostUSD).toBe(2.5);
+	test("a swarm block can carry the two budget keys", () => {
+		const parsed = SettingsSchema.parse({ swarm: { maxTurns: 12, maxCostUSD: 2.5 } });
+		expect(parsed.swarm?.maxTurns).toBe(12);
+		expect(parsed.swarm?.maxCostUSD).toBe(2.5);
 		// Absent means unbounded, not zero: a ceiling of 0 is a way to say "do not
-		// start one", which is what /beetle off is for.
-		expect(SettingsSchema.parse({ beetle: {} }).beetle?.maxTurns).toBeUndefined();
-		expect(SettingsSchema.parse({ beetle: {} }).beetle?.maxCostUSD).toBeUndefined();
+		// start one", which is what /swarm off is for.
+		expect(SettingsSchema.parse({ swarm: {} }).swarm?.maxTurns).toBeUndefined();
+		expect(SettingsSchema.parse({ swarm: {} }).swarm?.maxCostUSD).toBeUndefined();
 		// Zero, negatives and fractions are caught at load time rather than
 		// reaching a band as a budget that stops it immediately or never.
-		expect(SettingsSchema.safeParse({ beetle: { maxTurns: 0 } }).success).toBe(false);
-		expect(SettingsSchema.safeParse({ beetle: { maxTurns: -3 } }).success).toBe(false);
-		expect(SettingsSchema.safeParse({ beetle: { maxTurns: 2.5 } }).success).toBe(false);
-		expect(SettingsSchema.safeParse({ beetle: { maxCostUSD: 0 } }).success).toBe(false);
-		expect(SettingsSchema.safeParse({ beetle: { maxCostUSD: -0.5 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { maxTurns: 0 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { maxTurns: -3 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { maxTurns: 2.5 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { maxCostUSD: 0 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { maxCostUSD: -0.5 } }).success).toBe(false);
 	});
 
-	test("a beetle block can carry the watchdog key, where zero means off", () => {
-		expect(SettingsSchema.parse({ beetle: { stallNoticeMinutes: 5 } }).beetle?.stallNoticeMinutes).toBe(5);
+	test("a swarm block can carry the watchdog key, where zero means off", () => {
+		expect(SettingsSchema.parse({ swarm: { stallNoticeMinutes: 5 } }).swarm?.stallNoticeMinutes).toBe(5);
 		// Zero is a legal value with the opposite polarity of the budget keys:
 		// they refuse it because a zero budget is a trap, while for the watchdog
 		// "never tell me" is a real preference - and unset already means five
 		// minutes, so zero is the only spelling of "off".
-		expect(SettingsSchema.parse({ beetle: { stallNoticeMinutes: 0 } }).beetle?.stallNoticeMinutes).toBe(0);
-		expect(SettingsSchema.parse({ beetle: {} }).beetle?.stallNoticeMinutes).toBeUndefined();
-		expect(SettingsSchema.safeParse({ beetle: { stallNoticeMinutes: -1 } }).success).toBe(false);
-		expect(SettingsSchema.safeParse({ beetle: { stallNoticeMinutes: 2.5 } }).success).toBe(false);
+		expect(SettingsSchema.parse({ swarm: { stallNoticeMinutes: 0 } }).swarm?.stallNoticeMinutes).toBe(0);
+		expect(SettingsSchema.parse({ swarm: {} }).swarm?.stallNoticeMinutes).toBeUndefined();
+		expect(SettingsSchema.safeParse({ swarm: { stallNoticeMinutes: -1 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { stallNoticeMinutes: 2.5 } }).success).toBe(false);
 	});
 
-	test("a beetle block can carry the blackboard budget keys", () => {
-		const parsed = SettingsSchema.parse({ beetle: { maxFixRounds: 2, taskCardChars: 3000, errorSummaryChars: 900 } });
-		expect(parsed.beetle?.maxFixRounds).toBe(2);
-		expect(parsed.beetle?.taskCardChars).toBe(3000);
-		expect(parsed.beetle?.errorSummaryChars).toBe(900);
+	test("a swarm block can carry the blackboard budget keys", () => {
+		const parsed = SettingsSchema.parse({ swarm: { maxFixRounds: 2, taskCardChars: 3000, errorSummaryChars: 900 } });
+		expect(parsed.swarm?.maxFixRounds).toBe(2);
+		expect(parsed.swarm?.taskCardChars).toBe(3000);
+		expect(parsed.swarm?.errorSummaryChars).toBe(900);
 		// Unset is the band's own default, not a zero that would refuse every wake.
-		expect(SettingsSchema.parse({ beetle: {} }).beetle?.maxFixRounds).toBeUndefined();
-		expect(SettingsSchema.parse({ beetle: {} }).beetle?.taskCardChars).toBeUndefined();
-		expect(SettingsSchema.parse({ beetle: {} }).beetle?.errorSummaryChars).toBeUndefined();
+		expect(SettingsSchema.parse({ swarm: {} }).swarm?.maxFixRounds).toBeUndefined();
+		expect(SettingsSchema.parse({ swarm: {} }).swarm?.taskCardChars).toBeUndefined();
+		expect(SettingsSchema.parse({ swarm: {} }).swarm?.errorSummaryChars).toBeUndefined();
 		// All three are counts: zero and fractions are caught rather than reaching
 		// the dispatcher as a card that cannot exist or a loop with no rounds.
 		for (const key of ["maxFixRounds", "taskCardChars", "errorSummaryChars"]) {
-			expect(SettingsSchema.safeParse({ beetle: { [key]: 0 } }).success).toBe(false);
-			expect(SettingsSchema.safeParse({ beetle: { [key]: 1.5 } }).success).toBe(false);
-			expect(SettingsSchema.safeParse({ beetle: { [key]: -1 } }).success).toBe(false);
+			expect(SettingsSchema.safeParse({ swarm: { [key]: 0 } }).success).toBe(false);
+			expect(SettingsSchema.safeParse({ swarm: { [key]: 1.5 } }).success).toBe(false);
+			expect(SettingsSchema.safeParse({ swarm: { [key]: -1 } }).success).toBe(false);
 		}
 	});
 
 	test("autoFix is a switch, not a budget", () => {
-		expect(SettingsSchema.parse({ beetle: { autoFix: false } }).beetle?.autoFix).toBe(false);
-		expect(SettingsSchema.parse({ beetle: { autoFix: true } }).beetle?.autoFix).toBe(true);
+		expect(SettingsSchema.parse({ swarm: { autoFix: false } }).swarm?.autoFix).toBe(false);
+		expect(SettingsSchema.parse({ swarm: { autoFix: true } }).swarm?.autoFix).toBe(true);
 		// Unset leaves the dispatcher's default, which is on.
-		expect(SettingsSchema.parse({ beetle: {} }).beetle?.autoFix).toBeUndefined();
-		expect(SettingsSchema.safeParse({ beetle: { autoFix: "off" } }).success).toBe(false);
+		expect(SettingsSchema.parse({ swarm: {} }).swarm?.autoFix).toBeUndefined();
+		expect(SettingsSchema.safeParse({ swarm: { autoFix: "off" } }).success).toBe(false);
 	});
 
 	test("prices can be declared for a whole catalog, per provider or as an override", () => {

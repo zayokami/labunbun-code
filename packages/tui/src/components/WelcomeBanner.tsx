@@ -58,7 +58,7 @@ export const MASCOT_WIDTH = MASCOT[0]?.length ?? 0;
 export const WELCOME_TIPS: ReadonlyArray<readonly [string, string]> = [
 	["/model", "switch model"],
 	["/yoshi", "import setup"],
-	["/beetle", "four-agent band"],
+	["/swarm", "agent cluster"],
 	["shift+tab", "change mode"],
 ];
 

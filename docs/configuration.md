@@ -43,7 +43,7 @@ The tool reads the settings files in this order. A later file has a higher prior
 
 A project file is controlled by its repository. The tool does not read these keys from a project file:
 
-`model`, `fallbackModels`, `roles`, `thinkingLevel`, `permissionMode`, `sandbox`, `networkAccess`, `networkDomains`, `env`, `providers`, `hooks`, `mcpServers`, `pricing`, `cache`, `trimOldToolResults`, `compaction`, `modelDiscovery`, `deepseekWebTools`, `backgroundShellNotifications`, `gamepad`, `beetle`, `allowManagedPermissionRulesOnly`, `disableBypassPermissionsMode`, `language`, `outputStyle`, `permissions.allow`, `permissions.additionalDirectories`.
+`model`, `fallbackModels`, `roles`, `thinkingLevel`, `permissionMode`, `sandbox`, `networkAccess`, `networkDomains`, `env`, `providers`, `hooks`, `mcpServers`, `pricing`, `cache`, `trimOldToolResults`, `compaction`, `modelDiscovery`, `deepseekWebTools`, `backgroundShellNotifications`, `gamepad`, `swarm`, `allowManagedPermissionRulesOnly`, `disableBypassPermissionsMode`, `language`, `outputStyle`, `permissions.allow`, `permissions.additionalDirectories`.
 
 A repository must not choose its own model. A repository must not choose its own confinement. A repository must not approve its own tool calls. A repository must not turn the network off.
 
@@ -81,7 +81,7 @@ A headless run has no dialog. The tool does not load the definitions of an unapp
 | `providers` | An object of providers you define | User |
 | `pricing` | An object of model prices | User |
 | `cache` | An object of cache settings | User |
-| `beetle` | An object with the keys `models`, `maxTurns`, `maxCostUSD`, and `stallNoticeMinutes` | User |
+| `swarm` | An object with `enabled`, `agents`, `models`, `context`, `maxTurns`, `maxCostUSD`, `stallNoticeMinutes`, `maxFixRounds`, `autoFix`, `taskCardChars`, `errorSummaryChars`, `maxMessagesPerRun`, `maxMessageChars`, `maxNotesPerRun`, `maxNotes`, `maxNoteChars`, `noteTtlMinutes` | User |
 | `language` | The language of the answers, as free text. For example `Chinese` or `zh-CN`. | User |
 | `outputStyle` | The name of an output style file, without `.md`. | User |
 | `mcpServers` | An object of MCP servers | User |

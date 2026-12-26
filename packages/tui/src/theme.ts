@@ -37,3 +37,4 @@ export {
 	TRITANOPIA_DARK,
 	themeForAppearance,
 } from "./themes/index.ts";
+export { agentTagColor } from "./themes/tokens.ts";

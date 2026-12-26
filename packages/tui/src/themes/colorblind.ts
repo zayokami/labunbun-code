@@ -25,6 +25,7 @@ import { deriveTheme, type Theme } from "./tokens.ts";
  */
 export const DEUTERANOPIA_DARK: Theme = deriveTheme(DARK_THEME, {
 	name: "deuteranopia-dark",
+	agentTags: ["#56b4e9", "#e69f00", "#009e73", "#cc79a7", "#f0e442", "#d55e00", "#0072b2", "#ffffff"],
 
 	text: "#ffffff",
 	textMuted: "#a0a0a0",
@@ -81,6 +82,7 @@ export const DEUTERANOPIA_DARK: Theme = deriveTheme(DARK_THEME, {
  */
 export const TRITANOPIA_DARK: Theme = deriveTheme(DARK_THEME, {
 	name: "tritanopia-dark",
+	agentTags: ["#d55e00", "#009e73", "#cc79a7", "#56b4e9", "#e69f00", "#0072b2", "#f0e442", "#ffffff"],
 
 	text: "#ffffff",
 	textMuted: "#a0a0a0",

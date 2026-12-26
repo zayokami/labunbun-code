@@ -1,0 +1,73 @@
+# Swarm
+
+`/swarm` runs a dynamic team of agents led by one lead. It keeps the blackboard's durable task board and deterministic dispatcher, restores direct agent-to-agent messaging, and adds a lightweight note layer for reminders and ideas.
+
+## Starting a swarm
+
+- `/swarm <task>` starts a cluster, or sends a follow-up task to the lead when one is already running.
+- Type `swarm it` or `swarm it <task>` in the prompt to trigger the same workflow without a model turn. A bare `swarm it` uses the most recent user prompt as the task.
+- The first seat is always `[lead]`; the rest are `[w1]`, `[w2]`, … with a default role ring: `implementer`, `verifier`, `builder`, `researcher`, then `worker`.
+- All seats default to the current session model (`"session"`), i.e. the default API connection's active model. Override per role or per seat with `swarm.models`.
+
+Every seat has a tag and a color slot from the theme's `agentTags` palette. Tags always appear as visible text (`[lead]`, `[w1]`, …) beside the color, including in transcript notices, message envelopes, task cards, notes and `/swarm status`; legacy terminals keep the plain tag.
+
+## Commands
+
+| Command | Purpose |
+|---------|---------|
+| `/swarm <task>` | Start a swarm, or deliver a follow-up task to the lead |
+| `/swarm status` | Seats, models, states, turns, cost, board summary and notes |
+| `/swarm off` | Stop all seats and write the final tally |
+| `/swarm models` | Pick a model per role (default: follow the session model) |
+| `/swarm agents <2-8>` | Set the total seat count (including lead); applies next start |
+| `/swarm say <tag\|all> <text>` | Message a seat or everyone |
+| `/swarm note [<tag>\|all] <text>` | Leave a lightweight note (default target: lead) |
+| `/swarm notes [clear]` | List notes with read state, or clear them |
+
+Typing `@lead <text>` or `@w1 <text>` in the prompt while a swarm is active routes the line to that seat. `swarm it` also works while the main session is busy.
+
+## Three communication channels
+
+| Channel | Purpose | Wake | Storage |
+|---------|---------|------|---------|
+| **Task board** | Durable work: owner tag, dependencies, files, acceptance, command evidence | Dispatcher wakes the owner | Shared `TaskStore`, session snapshot |
+| **SwarmMessage** | Direct agent-to-agent text | `wake: true` (default) wakes an idle recipient; `wake: false` holds for the next wake-up | Transcript envelope on the recipient; held mailbox for wake-less messages |
+| **SwarmNote** | Temporary ideas, reminders, suggestions | `wake: false` by default; opt-in urgent wake | Bounded `SwarmNoteStore`; delivered once per target in an ephemeral notes block on its next request |
+
+`SwarmMessage` and `SwarmNote` are available to every seat, and the main session gets both tools while a swarm is active. Messages are budgeted (`maxMessagesPerRun`, default 6 per member run, and `maxMessageChars`, default 4000; a broadcast costs one unit per recipient) and cannot be sent to oneself; peer traffic is marked `[swarm message — relayed from [tag], automated; not from the user]`.
+
+Notes do not enter the transcript as turns. They are bounded by `maxNotes` (default 30), `maxNoteChars` (default 500) and optional `noteTtlMinutes`, and are drained through the session's context transform, so a note costs no extra request unless it explicitly wakes someone.
+
+## Blackboard
+
+The task board is unchanged underneath: a deterministic dispatcher claims ready tasks (pending, owned by a seat, dependencies completed), wakes the owner with a rendered card, serializes tasks whose `files` overlap, auto-creates a verifier for completed `implement` tasks, creates one fix task for a failed `build`/`verify`, and escalates to the lead after `maxFixRounds`. Worker sessions are task-scoped by default (`swarm.context: "task"`), while the lead keeps its conversation for the swarm's lifetime.
+
+The board is shared with the main session's existing task tools, so progress is visible through the task strip and `/swarm status`. Swarm seats get guarded board tools (the main session receives the same guarded set while a swarm is active): `TaskCreate` stamps the calling seat as creator and validates owner/parent/dependencies, a worker may update only its own unfinished task and cannot edit acceptance/commands/kind/files/owner/dependencies/errorSummary, and once any task starts those fields are immutable to every seat. `TaskUpdate` never accepts `verdict`; a command-based `build`/`verify` task completes only after the deterministic command-evidence recorder writes `verdict: "passed"`.
+
+## Settings
+
+Only the user tier may set `swarm`.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `swarm.enabled` | `true` | Enable `/swarm`, the `@tag` routing and the `swarm it` trigger |
+| `swarm.agents` | `4` | Total seats including lead, 2..8 |
+| `swarm.models` | `{}` | Model refs by seat id, role, or `worker`; unset/`"session"` follows the session model |
+| `swarm.context` | `"task"` | `"task"` destroys a worker session at task completion; `"session"` keeps it |
+| `swarm.maxTurns` | unset | Turn cap per seat run |
+| `swarm.maxCostUSD` | unset | Whole-swarm spend ceiling (priced turns; unpriced seats are marked in status) |
+| `swarm.stallNoticeMinutes` | `5` | Quiet-seat notice threshold; `0` disables |
+| `swarm.maxFixRounds` | `3` | Repair rounds before escalation to the lead |
+| `swarm.autoFix` | `true` | Dispatcher repairs failed build/verify runs |
+| `swarm.taskCardChars` | `4000` | Rendered task-card bound |
+| `swarm.errorSummaryChars` | `1200` | Failing-run summary bound |
+| `swarm.maxMessagesPerRun` | `6` | Member message budget per run |
+| `swarm.maxMessageChars` | `4000` | Single message cap |
+| `swarm.maxNotesPerRun` | `12` | Note writes per member run |
+| `swarm.maxNotes` | `30` | Notes kept; oldest dropped past the cap |
+| `swarm.maxNoteChars` | `500` | Single note cap |
+| `swarm.noteTtlMinutes` | unset | Note expiry |
+
+## Cost
+
+Pricing comes from the model catalog and `settings.pricing` overrides (`computeCost` with input, output, cache read/write and 1h cache-write rates). Each seat's spend appears in `/swarm status`, `swarm.maxCostUSD` stops the whole swarm when crossed, and the ledger `~/.labunbun/swarm-state.json` records the last swarm and lifetime totals. A model with no price is marked `unpriced` and contributes zero to the displayed total. Task-scoped worker sessions and stable system prompts keep context small and prompt-cache friendly.

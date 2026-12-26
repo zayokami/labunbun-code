@@ -227,7 +227,7 @@ describe("budgetVerdict", () => {
 	});
 
 	test("spending under the budget is ok, and spending exactly it is not over it", () => {
-		// The comparison is strict, the rule beetle's maxCostUSD uses: a run that
+		// The comparison is strict, the rule swarm's maxCostUSD uses: a run that
 		// has spent exactly its limit has not crossed anything, and cutting it off
 		// a hair under the number its user wrote is the failure this avoids.
 		expect(budgetVerdict(1, { role: "main", budgetUSD: 2 })).toEqual({ action: "ok" });

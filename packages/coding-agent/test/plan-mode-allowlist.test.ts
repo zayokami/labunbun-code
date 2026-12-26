@@ -37,9 +37,9 @@ import {
 } from "@labunbun/agent";
 import { createAllTools, defaultOperations, TaskStore } from "@labunbun/tools";
 import { createAskUserQuestionTool } from "../src/ask-user.ts";
-import { createBandMessageTool } from "../src/beetle.ts";
 import { createPlanModeTools, type PlanModeCallbacks } from "../src/plan-mode.ts";
 import { createSkillTool } from "../src/skill-tool.ts";
+import { createSwarmMessageTool, createSwarmNoteTool } from "../src/swarm.ts";
 
 const CWD = process.cwd();
 
@@ -59,10 +59,11 @@ function appTools(): AnyTool[] {
 		// is about, so it is built the same way the app builds it (no skills
 		// load; the walk asks what the tool is, never runs it).
 		createSkillTool([]),
-		// Built only while a band is active, but it is the same tool object the
-		// band hands out then — and the mode's list admits it by name, so the
-		// walk has to see it. The send is never invoked here.
-		createBandMessageTool(() => ({ ok: true, receipts: [] }), true),
+		// Built only while a swarm is active, but they are the same tool objects
+		// the swarm hands out then — and the mode's list admits them by name, so
+		// the walk has to see them. Neither send/note callback is invoked here.
+		createSwarmMessageTool(() => ({ ok: true, receipts: [] }), ["lead", "w1"], { maxChars: 4000 }),
+		createSwarmNoteTool(() => ({ ok: true, message: "noted" }), ["lead", "w1"], 500),
 	];
 }
 

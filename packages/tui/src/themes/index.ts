@@ -51,6 +51,7 @@ export function themeForAppearance(appearance: "dark" | "light"): Theme {
 }
 
 export {
+	agentTagColor,
 	deriveTheme,
 	THEME_TOKEN_KEYS,
 	type Theme,

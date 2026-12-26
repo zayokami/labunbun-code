@@ -157,8 +157,6 @@ import {
 	shellStallNotice,
 	shellTerminationLine,
 } from "./background-notifications.ts";
-import { beetleUsage, parseBeetleCommand } from "./beetle.ts";
-import { type BeetleSurface, createBeetleSurface, createToolChangeLatch } from "./beetle-commands.ts";
 import { cacheStatusLine, formatCacheReport } from "./cache-report.ts";
 import { createChatGptCredentialStore, createChatGptCredentials } from "./chatgpt-auth.ts";
 import {
@@ -367,6 +365,8 @@ import {
 	type SubagentControl,
 	withheldProjectAgents,
 } from "./subagents.ts";
+import { parseSwarmCommand, swarmUsage } from "./swarm.ts";
+import { createSwarmSurface, createToolChangeLatch, type SwarmSurface } from "./swarm-commands.ts";
 import { buildSubagentContext, buildSystemPrompt } from "./system-prompt.ts";
 import { createTaskNudges } from "./task-nudges.ts";
 import { bindTaskStore, restoreTasks, saveTasks } from "./task-snapshot.ts";
@@ -1785,6 +1785,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			skills: skillsBlock,
 			model: activeModel,
 			repoMap: repoMapText,
+			swarm: settings.swarm?.enabled !== false,
 		});
 	};
 	const systemPrompt = buildPrompt(memoryText);
@@ -1850,7 +1851,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			// rather than from the engine's static name list — see
 			// `collectReadOnlyToolNames`. Read per call, not snapshotted at startup,
 			// because the session's tools change under it: `/mcp approve` appends the
-			// server's tools, and a band starting appends `BandMessage`, which
+			// server's tools, and a swarm starting appends `SwarmMessage`/`SwarmNote`, which
 			// declares itself read-only and must stay admitted in plan mode.
 			const readOnlyToolNames = collectReadOnlyToolNames(sessionRef?.tools ?? allTools);
 			const decision = evaluatePermissions(toolName, input, {
@@ -2457,13 +2458,27 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		pushInfo(handle, `Autonomy: ${level} — takes effect on the next request${shadowed ? ` (${shadowed})` : ""}`);
 	}
 
-	// ---- the band (/beetle) ----
-	// The band's setTools rewrites go through the latch (see its doc in
-	// beetle-commands.ts): armed where the change happens, registered on the
+	// ---- the swarm (/swarm) ----
+	// The swarm's setTools rewrites go through the latch (see its doc in
+	// swarm-commands.ts): armed where the change happens, registered on the
 	// main session's own next turn_start.
 	const toolChangeLatch = createToolChangeLatch((cause) => cacheTracker.note(cause));
-	const beetleSurface = createBeetleSurface({
+	const swarmSurface = createSwarmSurface({
 		notify: (line) => pushInfo(handle, line),
+		notifyTagged: (tag, colorIndex, line) => {
+			if (!handle) return;
+			handle.store.set((s) => ({
+				...s,
+				entries: [
+					...s.entries,
+					{
+						kind: "info",
+						text: line,
+						...(tag !== undefined && colorIndex !== undefined ? { tag: { label: tag, colorIndex } } : {}),
+					},
+				],
+			}));
+		},
 		pushUserEntry: (text) => {
 			handle?.store.set((s) => ({ ...s, entries: [...s.entries, { kind: "user", text }] }));
 		},
@@ -2475,11 +2490,11 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// The picker's annotation asks the same question `/model` does, and the
 		// answer is read per opening because `/login` may have landed in between.
 		signIns: () => detectSubscriptionSignIns({ home }),
-		// The worker table, MCP apart — the split BeetleBandOptions documents; a
+		// The worker table, MCP apart — the split SwarmBandOptions documents; a
 		// table that included MCP and the separate list both would hand every
 		// seat its MCP tools twice.
 		allTools: tools,
-		// Read when the band is built (the `/beetle` command), not here at REPL
+		// Read when the swarm is built (the `/swarm` command), not here at REPL
 		// startup: a tool the connections gained in between has to reach the seats.
 		mcpTools: () => mcpConnections.flatMap((c) => c.tools),
 		streamFn,
@@ -2513,15 +2528,23 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// The dispatcher routes over that same board; with it connected the band
 		// defaults to task-scoped worker sessions.
 		taskStore,
-		context: settings.beetle?.context ?? "task",
-		initialModels: settings.beetle?.models ?? null,
-		maxTurns: settings.beetle?.maxTurns,
-		maxCostUSD: settings.beetle?.maxCostUSD,
-		stallNoticeMinutes: settings.beetle?.stallNoticeMinutes,
-		maxFixRounds: settings.beetle?.maxFixRounds,
-		autoFix: settings.beetle?.autoFix,
-		taskCardChars: settings.beetle?.taskCardChars,
-		errorSummaryChars: settings.beetle?.errorSummaryChars,
+		enabled: settings.swarm?.enabled !== false,
+		context: settings.swarm?.context ?? "task",
+		initialModels: settings.swarm?.models ?? null,
+		initialAgents: settings.swarm?.agents,
+		maxTurns: settings.swarm?.maxTurns,
+		maxCostUSD: settings.swarm?.maxCostUSD,
+		stallNoticeMinutes: settings.swarm?.stallNoticeMinutes,
+		maxFixRounds: settings.swarm?.maxFixRounds,
+		autoFix: settings.swarm?.autoFix,
+		taskCardChars: settings.swarm?.taskCardChars,
+		errorSummaryChars: settings.swarm?.errorSummaryChars,
+		maxMessagesPerRun: settings.swarm?.maxMessagesPerRun,
+		maxMessageChars: settings.swarm?.maxMessageChars,
+		maxNotesPerRun: settings.swarm?.maxNotesPerRun,
+		maxNotes: settings.swarm?.maxNotes,
+		maxNoteChars: settings.swarm?.maxNoteChars,
+		noteTtlMinutes: settings.swarm?.noteTtlMinutes,
 	});
 
 	attachSessionListeners(session);
@@ -2726,7 +2749,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			// surface pushes the user's own line (a handled verdict suppresses the
 			// REPL's push) and delivers; hooks do not run for it, because it is not
 			// a prompt to this session. Nothing intercepts when no band is active.
-			if (beetleSurface.handleMention(text)) return { handled: true };
+			if (swarmSurface.handleInput(text)) return { handled: true };
 			// A save made outside the session since the last prompt refreshes the
 			// repository section here, before the request is built: the model sees
 			// what is on disk now, and a burst of saves costs one scan rather than
@@ -2755,7 +2778,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// path never reaches onSubmitText, so an @-mention would otherwise be
 		// steered or queued into the main session. No band or no mention: false,
 		// and the line queues exactly as before.
-		onMidRunText: (text) => beetleSurface.handleMention(text),
+		onMidRunText: (text) => swarmSurface.handleInput(text, true),
 		onMemoryShortcut: (note) => {
 			if (!note) return;
 			try {
@@ -2899,7 +2922,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				// builds, so one rebuild after the flip is what makes the next
 				// check obey the report the command just printed. Mutated in place
 				// because the struct is shared with the subagent context and the
-				// beetle band — a replaced object would leave them on the old
+				// swarm band — a replaced object would leave them on the old
 				// answer at their next spawn.
 				applyCompactionSettings: (patch) => {
 					if (!compactionTuning) compactionTuning = {};
@@ -2941,7 +2964,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				setThinkingLevel,
 				autonomy: () => autonomyLevel,
 				setAutonomy: setAutonomyLevel,
-				beetle: beetleSurface,
+				swarm: swarmSurface,
 			}),
 		// Every exit request the REPL serves -- /exit, /quit, the idle double
 		// Ctrl+C -- comes through the guard first, so the question about what
@@ -3331,9 +3354,9 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// still in flight — is an in-flight request nothing is waiting for.
 	abortIdleSummary = null;
 	idleSummary.stop();
-	// A band member mid-request is an in-flight request like any other, and
+	// A swarm member mid-request is an in-flight request like any other, and
 	// nothing is waiting for its answer once the user has quit.
-	beetleSurface.shutdown();
+	swarmSurface.shutdown();
 	// Same reason, and one more: an open HID handle outlives the event loop's
 	// interest in it, so a pad left open would keep the process from exiting.
 	padWatch.stop();
@@ -4013,11 +4036,11 @@ interface AppCommandContext {
 	/** Set it (/think): the holder the session reads, and the user file. */
 	setThinkingLevel(level: ThinkingLevel): void;
 	/**
-	 * The /beetle surface. Optional because a context built by hand — a test, an
-	 * embedder without the REPL — has no band behind it, and `/beetle` has to
+	 * The /swarm surface. Optional because a context built by hand — a test, an
+	 * embedder without the REPL — has no swarm behind it, and `/swarm` has to
 	 * answer rather than throw.
 	 */
-	beetle?: BeetleSurface;
+	swarm?: SwarmSurface;
 	/**
 	 * The Claude subscription surface, for `/login` and `/logout`. Optional
 	 * because a context built by hand — a test, an embedder — has to be able
@@ -4191,7 +4214,6 @@ export function appCommandTable(): Array<[string, string]> {
 		["/agents", "List or load agents: /agents [approve]"],
 		["/autocompact", "Auto-compaction: /autocompact [on|off|<percent>]"],
 		["/autonomy", "Agent autonomy: /autonomy [guided|balanced|autonomous]"],
-		["/beetle", "Four-agent band: /beetle [<task>|status|off|models|say <member> <text>]"],
 		["/cache", "Prompt-cache stats"],
 		["/checkpoint", "Tool ledger and files touched"],
 		["/config", "Providers, keys, and endpoints"],
@@ -4218,6 +4240,7 @@ export function appCommandTable(): Array<[string, string]> {
 		["/status", "Session overview"],
 		["/stop", "Stop background shell: /stop [id]"],
 		["/subagents", "Subagents: /subagents [stop|retry|log] [id]"],
+		["/swarm", "Agent cluster: /swarm [<task>|status|off|models|agents <n>|say <tag> <text>|note <tag> <text>|notes]"],
 		["/tasks", "Task tree"],
 		["/theme", "Theme: /theme [name|auto]"],
 		["/think", `Thinking depth: /think [${THINKING_LEVELS.join("|")}]`],
@@ -4478,15 +4501,19 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 			pushInfo(ctx.handle, `Agent definitions:\n${lines.join("\n")}`);
 			return true;
 		}
-		case "/beetle": {
-			const surface = ctx.beetle;
+		case "/swarm": {
+			const surface = ctx.swarm;
 			if (!surface) {
-				pushInfo(ctx.handle, "No band in this context — /beetle lives in the interactive REPL.");
+				pushInfo(ctx.handle, "No swarm in this context — /swarm lives in the interactive REPL.");
 				return true;
 			}
-			const command = parseBeetleCommand(text.split(/\s+/).slice(1).join(" "));
+			if (!surface.enabled()) {
+				pushInfo(ctx.handle, "Swarm is disabled — set swarm.enabled to true in settings.json to use /swarm.");
+				return true;
+			}
+			const command = parseSwarmCommand(text.split(/\s+/).slice(1).join(" "), surface.seatIds());
 			if (command.kind === "usage") {
-				pushInfo(ctx.handle, beetleUsage());
+				pushInfo(ctx.handle, swarmUsage(surface.seatIds()));
 			} else if (command.kind === "start") {
 				surface.start(command.task);
 			} else if (command.kind === "off") {
@@ -4495,8 +4522,18 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 				surface.status();
 			} else if (command.kind === "models") {
 				surface.configure();
-			} else {
+			} else if (command.kind === "agents") {
+				if (command.count === undefined) {
+					pushInfo(ctx.handle, `Swarm agents: ${surface.seatIds().length} (configured with /swarm agents <2-8>).`);
+				} else {
+					surface.setAgents(command.count);
+				}
+			} else if (command.kind === "say") {
 				surface.say(command.target, command.text);
+			} else if (command.kind === "note") {
+				surface.note(command.target, command.text);
+			} else if (command.kind === "notes") {
+				surface.notes(command.clear);
 			}
 			return true;
 		}

@@ -114,6 +114,11 @@ export interface Theme {
 	 * running agent is not a success.
 	 */
 	agent: string;
+	/**
+	 * Per-seat colors for swarm agent tags, indexed by the seat's colorIndex.
+	 * Always paired with the visible tag text — color is never the only channel.
+	 */
+	agentTags: readonly string[];
 
 	// ---- diff and code ----
 	/** Added lines (`+`). */
@@ -167,6 +172,13 @@ export interface Theme {
 	bold: ThemeBold;
 }
 
+/** The palette color for a swarm seat tag; falls back to the single agent token. */
+export function agentTagColor(theme: Theme, colorIndex: number): string {
+	const palette = theme.agentTags;
+	if (palette.length === 0) return theme.agent;
+	return palette[((colorIndex % palette.length) + palette.length) % palette.length] ?? theme.agent;
+}
+
 /** Overrides accepted by `deriveTheme`: any token, with partial nested groups. */
 export type ThemeOverrides = Partial<Omit<Theme, "marks" | "bold" | "syntax">> & {
 	marks?: Partial<ThemeMarks>;
@@ -207,6 +219,7 @@ export const THEME_TOKEN_KEYS: ReadonlyArray<keyof Theme> = [
 	"permission",
 	"pending",
 	"agent",
+	"agentTags",
 	"diffAdded",
 	"diffRemoved",
 	"diffHeader",

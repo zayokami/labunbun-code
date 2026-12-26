@@ -26,6 +26,7 @@ export const DARK_THEME: Theme = {
 	permission: "magenta",
 	pending: "gray",
 	agent: "blue",
+	agentTags: ["blue", "green", "magenta", "yellow", "cyan", "red", "brightBlue", "brightMagenta"],
 
 	diffAdded: "green",
 	diffRemoved: "red",

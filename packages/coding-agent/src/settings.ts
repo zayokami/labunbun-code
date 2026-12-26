@@ -435,27 +435,30 @@ export const SettingsSchema = z.object({
 			local: RoleEntrySchema.optional(),
 		})
 		.optional(),
-	/** The /beetle band: models, worker lifecycle, budgets and blackboard bounds. */
-	beetle: z
+	/** The /swarm cluster: seats, models, worker lifecycle, budgets and communication bounds. */
+	swarm: z
 		.object({
+			/** Default true: /swarm and the dialog `swarm it` trigger are available. */
+			enabled: z.boolean().optional(),
+			/** Total agents including the lead; 2..8. */
+			agents: z.number().int().min(2).max(8).optional(),
+			/** Model refs keyed by seat id, role, or "worker"; default "session". */
 			models: z.record(z.string(), z.string()).optional(),
-			/**
-			 * How long a worker's conversation lives. `"task"` is the blackboard
-			 * default — the session is created when a task is claimed and destroyed
-			 * when it completes; `"session"` keeps the old long-lived conversation.
-			 */
+			/** Worker conversation lifetime; "task" creates/destroys around a task. */
 			context: z.enum(["task", "session"]).optional(),
 			maxTurns: z.number().int().positive().optional(),
 			maxCostUSD: z.number().positive().optional(),
 			stallNoticeMinutes: z.number().int().nonnegative().optional(),
-			/** Repair rounds a failing build/verify gets before the dispatcher escalates it. */
 			maxFixRounds: z.number().int().positive().optional(),
-			/** Let the dispatcher repair failed build/verify runs; false leaves them to John. */
 			autoFix: z.boolean().optional(),
-			/** Bound on a rendered task card, in characters. */
 			taskCardChars: z.number().int().positive().optional(),
-			/** Bound on a failing run's summary on the board, in characters. */
 			errorSummaryChars: z.number().int().positive().optional(),
+			maxMessagesPerRun: z.number().int().positive().optional(),
+			maxMessageChars: z.number().int().positive().optional(),
+			maxNotesPerRun: z.number().int().positive().optional(),
+			maxNotes: z.number().int().positive().optional(),
+			maxNoteChars: z.number().int().positive().optional(),
+			noteTtlMinutes: z.number().int().nonnegative().optional(),
 		})
 		.optional(),
 	pricing: z.record(z.string(), ModelPricingSchema).optional(),
@@ -585,7 +588,7 @@ export const PROJECT_TIER_KEY_POLICY: Record<keyof Settings, "denied" | "repo"> 
 	gamepad: "denied",
 	// The same money question as `model`: the band's four members spend the
 	// user's budget per request, and which models they run is the user's call.
-	beetle: "denied",
+	swarm: "denied",
 	allowManagedPermissionRulesOnly: "denied",
 	disableBypassPermissionsMode: "denied",
 	// How often the agent stops to ask is the user's posture toward this

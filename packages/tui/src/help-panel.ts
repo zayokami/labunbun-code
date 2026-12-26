@@ -165,7 +165,7 @@ const GROUP_BY_COMMAND: Record<string, HelpGroupTitle> = {
 	"/ps": "Workspace & tools",
 	"/stop": "Workspace & tools",
 	"/activity": "Workspace & tools",
-	"/beetle": "Workspace & tools",
+	"/swarm": "Workspace & tools",
 	"/gamepad": "Workspace & tools",
 
 	"/theme": "Interface",

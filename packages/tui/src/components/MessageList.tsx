@@ -11,7 +11,7 @@ import { displayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle, dotGlyph, resultIndent, resultLead } from "../terminal-glyphs.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
-import { type Theme, useTheme } from "../theme.ts";
+import { agentTagColor, type Theme, useTheme } from "../theme.ts";
 import { type CacheChannels, RESULT_TEXT_CAP, type UiEntry } from "../ui-state.ts";
 import { HelpView } from "./HelpView.tsx";
 
@@ -770,13 +770,26 @@ function ErrorView({ text }: { text: string }) {
 	);
 }
 
-function InfoView({ text, spaced = true, help }: { text: string; spaced?: boolean; help?: HelpPanelData }) {
+function InfoView({
+	text,
+	spaced = true,
+	help,
+	tag,
+}: {
+	text: string;
+	spaced?: boolean;
+	help?: HelpPanelData;
+	tag?: { label: string; colorIndex: number };
+}) {
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	if (help) return <HelpView data={help} />;
 	return (
 		<Box marginBottom={spaced ? 1 : 0}>
-			<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{text}</Text>
+			<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>
+				{tag ? <Text bold color={agentTagColor(theme, tag.colorIndex)}>{`[${tag.label}] `}</Text> : null}
+				{text}
+			</Text>
 		</Box>
 	);
 }
@@ -833,7 +846,7 @@ export const EntryView = memo(function EntryView({
 		case "error":
 			return <ErrorView text={entry.text} />;
 		case "info":
-			return <InfoView text={entry.text} spaced={spaced} help={entry.help} />;
+			return <InfoView text={entry.text} spaced={spaced} help={entry.help} tag={entry.tag} />;
 	}
 });
 

@@ -125,7 +125,7 @@ const YOLO: PhraseConfirmState = {
 		"Tool validation and MCP server approvals",
 	],
 	sandbox: "workspace-write",
-	note: "Running subagents and band members adopt YOLO from their next permission decision.",
+	note: "Running subagents and swarm members adopt YOLO from their next permission decision.",
 	resolve: () => {},
 };
 
@@ -133,7 +133,7 @@ const CATALOG: Array<[string, string]> = [
 	["/activity", "Show a heatmap of the days you used this, and the streak: /activity [7d|30d|all]"],
 	["/agents", "List agent definitions, and load this project's: /agents [approve]"],
 	["/autocompact", "Switch the automatic compaction passes and their trigger line: /autocompact [on|off|<percent>]"],
-	["/beetle", "Run a four-agent band that works until stopped: /beetle [<task>|status|off|models|say <member> <text>]"],
+	["/swarm", "Agent cluster: /swarm [<task>|status|off|models|agents <n>|say <tag> <text>|note <tag> <text>|notes]"],
 	["/cache", "Show prompt-cache hit rate, its ceiling, and any prefix rewinds"],
 	["/clear", "Clear the conversation"],
 	["/compact", "Summarize the conversation to free context; optional focus instructions"],

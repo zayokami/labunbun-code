@@ -83,10 +83,10 @@ describe("the MCP tool-refresh handler", () => {
 	});
 
 	test("a non-MCP tool the session gained mid-run survives the rebuild", () => {
-		// BandMessage is appended to the main session when a band starts (and
+		// SwarmMessage is appended to the main session when a swarm starts (and
 		// removed when it ends). It is not in the startup list this handler could
 		// have captured, and the session's own array is the only place it lives.
-		const { session, names } = fakeSession(["Read", "BandMessage", "mcp__alpha__a"]);
+		const { session, names } = fakeSession(["Read", "SwarmMessage", "mcp__alpha__a"]);
 		const alpha = connection("alpha", ["mcp__alpha__a", "mcp__alpha__b"]);
 		createMcpToolRefreshHandler({
 			getSession: () => session,
@@ -94,7 +94,7 @@ describe("the MCP tool-refresh handler", () => {
 			noteCacheChange: () => {},
 		})();
 
-		expect(names()).toEqual(["Read", "BandMessage", "mcp__alpha__a", "mcp__alpha__b"]);
+		expect(names()).toEqual(["Read", "SwarmMessage", "mcp__alpha__a", "mcp__alpha__b"]);
 	});
 
 	test("a connection added after the handler was built counts at the call", () => {

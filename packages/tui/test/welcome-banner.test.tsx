@@ -114,8 +114,8 @@ describe("the first screen's orientation lines", () => {
 	test("drops the quick references before the mascot when the terminal is narrower", () => {
 		const full = flat(renderBanner(70).lastFrame());
 		expect(full).toContain("LaBunbun Code");
-		expect(full).not.toContain("/beetle");
-		expect(full).not.toContain("four-agent band");
+		expect(full).not.toContain("/swarm");
+		expect(full).not.toContain("agent cluster");
 	});
 
 	test("drops the mascot on a narrow terminal but keeps the name, version and model", () => {

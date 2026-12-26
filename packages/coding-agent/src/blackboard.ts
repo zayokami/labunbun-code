@@ -160,6 +160,10 @@ export interface BlackboardDispatcherOptions {
 	fixer?: string;
 	/** The seat the automatic verifier goes to. */
 	verifier?: string;
+	/** The seat escalations go to; defaults to the old lead name for callers that predate swarms. */
+	escalateTo?: string;
+	/** Display names for notices, keyed by seat id; absent falls back to the seat id. */
+	displayNames?: Readonly<Record<string, string>>;
 }
 
 interface Claim {
@@ -175,8 +179,8 @@ const DISPLAY: Record<string, string> = {
 	ringo: "Ringo",
 };
 
-function displaySeat(seat: string): string {
-	return DISPLAY[seat] ?? seat;
+function displaySeat(options: Pick<BlackboardDispatcherOptions, "displayNames">, seat: string): string {
+	return options.displayNames?.[seat] ?? DISPLAY[seat] ?? seat;
 }
 
 /**
@@ -302,7 +306,7 @@ export class BlackboardDispatcher {
 				if (this.#leftToJohn.has(key)) continue;
 				this.#leftToJohn.add(key);
 				this.#options.notice?.(
-					`[blackboard] #${task.id} failed — autoFix is off; the failure stays on the board for John.`,
+					`[blackboard] #${task.id} failed — autoFix is off; the failure stays on the board for ${displaySeat(this.#options, this.#options.escalateTo ?? "john")}.`,
 				);
 				continue;
 			}
@@ -343,25 +347,26 @@ export class BlackboardDispatcher {
 		store.update(task.id, { status: "pending", verdict: null, attempts: attempts + 1, addBlockedBy: [fix.id] });
 		this.#report.fixes += 1;
 		this.#options.notice?.(
-			`[blackboard] #${task.id} failed at attempt ${attempts + 1} — fix #${fix.id} created for ${displaySeat(fixer)}.`,
+			`[blackboard] #${task.id} failed at attempt ${attempts + 1} — fix #${fix.id} created for ${displaySeat(this.#options, fixer)}.`,
 		);
 	}
 
 	/** The ceiling: one escalation for John, and no further repair attempts. */
 	#escalate(task: AgentTask, attempts: number): void {
 		const { store } = this.#options;
+		const lead = this.#options.escalateTo ?? "john";
 		const escalation = store.create(
 			`escalate: ${task.subject}`,
 			`#${task.id} (${task.kind}) is still failing after ${attempts} repair round(s) — the ceiling. Decide the next move: change what done means, take it yourself, or stop the band. Its failure is recorded on the board.`,
 			undefined,
-			"john",
+			lead,
 			[],
 			{ kind: "escalate", acceptance: task.acceptance, files: task.files, parent: task.id, createdBy: "dispatcher" },
 		);
 		store.update(task.id, { status: "pending", verdict: null, addBlockedBy: [escalation.id] });
 		this.#report.escalations += 1;
 		this.#options.notice?.(
-			`[blackboard] #${task.id} still failing after ${attempts} round(s) — escalation #${escalation.id} is John's.`,
+			`[blackboard] #${task.id} still failing after ${attempts} round(s) — escalation #${escalation.id} is ${displaySeat(this.#options, lead)}'s.`,
 		);
 	}
 
@@ -399,7 +404,7 @@ export class BlackboardDispatcher {
 		);
 		this.#report.verifications += 1;
 		this.#options.notice?.(
-			`[blackboard] #${task.id} completed unverified — verify #${verify.id} created for ${displaySeat(verifier)}.`,
+			`[blackboard] #${task.id} completed unverified — verify #${verify.id} created for ${displaySeat(this.#options, verifier)}.`,
 		);
 	}
 
@@ -443,7 +448,7 @@ export class BlackboardDispatcher {
 				if (!this.#exhausted.has(task.id)) {
 					this.#exhausted.add(task.id);
 					this.#options.notice?.(
-						`[blackboard] #${task.id} ${task.subject} has used ${attempts} attempt(s) — left open, not woken again. John can edit it.`,
+						`[blackboard] #${task.id} ${task.subject} has used ${attempts} attempt(s) — left open, not woken again. ${displaySeat(this.#options, this.#options.escalateTo ?? "john")} can edit it.`,
 					);
 				}
 				continue;
@@ -484,7 +489,9 @@ export class BlackboardDispatcher {
 			this.#claims.set(seat, { taskId: claimed.id, rev: claimed.rev ?? 0 });
 			this.#report.wakes += 1;
 			this.#report.claims += 1;
-			this.#options.notice?.(`[blackboard] ${displaySeat(seat)} claimed #${claimed.id} ${claimed.subject}`);
+			this.#options.notice?.(
+				`[blackboard] ${displaySeat(this.#options, seat)} claimed #${claimed.id} ${claimed.subject}`,
+			);
 			this.#wake(seat, claimed, "claimed");
 		}
 	}
@@ -505,12 +512,14 @@ export class BlackboardDispatcher {
 			this.#options.wake(seat, card, task);
 			if (reason !== "claimed") {
 				this.#options.notice?.(
-					`[blackboard] ${displaySeat(seat)} woken again on #${task.id} — the board changed (rev ${task.rev ?? 0}).`,
+					`[blackboard] ${displaySeat(this.#options, seat)} woken again on #${task.id} — the board changed (rev ${task.rev ?? 0}).`,
 				);
 			}
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			this.#options.notice?.(`[blackboard] could not wake ${displaySeat(seat)} on #${task.id}: ${message}`);
+			this.#options.notice?.(
+				`[blackboard] could not wake ${displaySeat(this.#options, seat)} on #${task.id}: ${message}`,
+			);
 		}
 	}
 }

@@ -60,11 +60,22 @@ describe("token completeness", () => {
 	test("every color token is a non-empty string", () => {
 		for (const theme of ALL) {
 			for (const key of THEME_TOKEN_KEYS) {
-				// The three grouped tokens are objects; they get their own assertions.
-				if (key === "marks" || key === "bold" || key === "syntax") continue;
+				// The grouped tokens are objects/arrays; they get their own assertions.
+				if (key === "marks" || key === "bold" || key === "syntax" || key === "agentTags") continue;
 				const value = theme[key];
 				expect(typeof value).toBe("string");
 				expect((value as string).trim()).not.toBe("");
+			}
+		}
+	});
+
+	test("every theme carries a non-empty agent tag palette", () => {
+		for (const theme of ALL) {
+			expect(Array.isArray(theme.agentTags)).toBe(true);
+			expect(theme.agentTags.length).toBeGreaterThanOrEqual(2);
+			for (const color of theme.agentTags) {
+				expect(typeof color, theme.name).toBe("string");
+				expect(color.trim()).not.toBe("");
 			}
 		}
 	});

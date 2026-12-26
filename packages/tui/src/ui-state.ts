@@ -71,7 +71,13 @@ export type UiEntry =
 	 * estimates read it), while `help` carries the grouped rows the main view
 	 * draws as a card.
 	 */
-	| { kind: "info"; text: string; help?: HelpPanelData };
+	| {
+			kind: "info";
+			text: string;
+			help?: HelpPanelData;
+			/** Swarm seat tag to draw in front of the line in its palette color. */
+			tag?: { label: string; colorIndex: number };
+	  };
 
 /**
  * A startup fact the first screen folds into one line.

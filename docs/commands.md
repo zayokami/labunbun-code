@@ -83,7 +83,7 @@ Use these commands in the terminal. Type `?` for the full key list overlay, or `
 | `/vim [on\|off]` | Turn vim editing on or off. |
 | `/emacs [on\|off]` | Turn Emacs editing on or off. |
 | `/gamepad [...]` | Set the controller. See [Controllers](./gamepad-and-editors.md#controllers). |
-| `/beetle [...]` | Run the four-agent band. See [The four-agent band](./blackboard.md#using-the-band). |
+| `/swarm [...]` | Run the agent cluster. See [Swarm](./swarm.md). `swarm it` in the prompt starts it with the current task. |
 | `/yoshi [...]` | Import from another agent tool. See [Import with yoshi](./yoshi.md). |
 | `/init` | Make a `LABUNBUN.md` file for this project. |
 | `/btw [question]` | Ask a side question about the conversation. The answer appears on screen and is not added to the history; the next request is unchanged. Runs on `roles.local` when that seat resolves, otherwise on the session model. |
