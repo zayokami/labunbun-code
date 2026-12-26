@@ -1695,11 +1695,23 @@ const BUILT_IN_MODELS: Model[] = [
 	// stays on the China host; the prices are the vendor's published USD list
 	// rates for the international host (the China host bills in CNY, and a
 	// declared pricing override pins the exchange rate actually paid). The
-	// OpenAI-compatible wire exposes a thinking switch, but the vendor does not
-	// state that it accepts our low/medium/high effort vocabulary, so every row
-	// leaves `reasoning` false and sends nothing by default; `/think` still sends
-	// a level the user names. The family table owns the prompt profile by model
-	// id, and the provider fallback is `qwen` for rows whose id carries no word.
+	// list covers the current Qwen 3.5 through Qwen 4 chat, coder and VL rows.
+	// The OpenAI-compatible wire exposes a thinking switch, but the vendor does
+	// not state that it accepts our low/medium/high effort vocabulary, so every
+	// row leaves `reasoning` false and sends nothing by default; `/think` still
+	// sends a level the user names. The family table owns the prompt profile by
+	// model id, and the provider fallback is `qwen` for rows whose id carries no
+	// word.
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen4-max", "Qwen4 Max", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 262_144,
+		pricing: { input: 1.413, output: 4.24, cacheRead: 0.071, cacheWrite: 1.767 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen4-35b-a3b", "Qwen4 35B-A3B", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 262_144,
+		pricing: { input: 0.06, output: 0.36, cacheRead: 0.003, cacheWrite: 0.075 },
+	}),
 	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.8-max", "Qwen3.8 Max", {
 		contextWindow: 1_000_000,
 		maxOutputTokens: 131_072,
@@ -1709,6 +1721,11 @@ const BUILT_IN_MODELS: Model[] = [
 		contextWindow: 1_000_000,
 		maxOutputTokens: 131_072,
 		pricing: { input: 0.113, output: 0.382, cacheRead: 0.014, cacheWrite: 0.177 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.8-omni-flash", "Qwen3.8 Omni Flash", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 131_072,
+		pricing: { input: 0.15, output: 0.47, cacheRead: 0.016, cacheWrite: 0 },
 	}),
 	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.7-max", "Qwen3.7 Max", {
 		contextWindow: 1_000_000,
@@ -1730,14 +1747,90 @@ const BUILT_IN_MODELS: Model[] = [
 		maxOutputTokens: 65_536,
 		pricing: { input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0.625 },
 	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.6-flash", "Qwen3.6 Flash", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.25, output: 1.5, cacheRead: 0.025, cacheWrite: 0.3125 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.6-27b", "Qwen3.6 27B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.6, output: 3.6, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.6-35b-a3b", "Qwen3.6 35B-A3B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.375, output: 2.25, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.5-plus", "Qwen3.5 Plus", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.4, output: 2.4, cacheRead: 0, cacheWrite: 0.5 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.5-flash", "Qwen3.5 Flash", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.1, output: 0.4, cacheRead: 0.01, cacheWrite: 0.125 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.5-27b", "Qwen3.5 27B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.3, output: 2.4, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.5-35b-a3b", "Qwen3.5 35B-A3B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.25, output: 2, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.5-397b-a17b", "Qwen3.5 397B-A17B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.6, output: 3.6, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.5-122b-a10b", "Qwen3.5 122B-A10B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.4, output: 3.2, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3-coder-flash", "Qwen3 Coder Flash", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.3, output: 1.5, cacheRead: 0.06, cacheWrite: 0.375 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3-vl-plus", "Qwen3-VL Plus", {
+		contextWindow: 262_144,
+		maxOutputTokens: 32_768,
+		pricing: { input: 0.2, output: 1.6, cacheRead: 0.04, cacheWrite: 0.25 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen-plus", "Qwen Plus", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 32_768,
+		pricing: { input: 0.4, output: 1.2, cacheRead: 0.08, cacheWrite: 0.5 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen-flash", "Qwen Flash", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 32_768,
+		pricing: { input: 0.05, output: 0.4, cacheRead: 0.01, cacheWrite: 0.0625 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen-max", "Qwen Max", {
+		contextWindow: 32_768,
+		maxOutputTokens: 8_192,
+		pricing: { input: 1.6, output: 6.4, cacheRead: 0.32, cacheWrite: 0 },
+	}),
 	// Volcengine Ark (火山方舟). The rows are ByteDance's own Seed/Doubao models;
-	// Ark also resells DeepSeek, Kimi and GLM, but a first-party provider id means
-	// the vendor's own family here, as TokenHub does. `ARK_API_KEY` is the name
-	// the Ark SDKs use; `VOLCENGINE_API_KEY` is accepted as the second spelling.
-	// `doubao-seed-2-1-turbo` and the dated snapshots are model ids the Ark API
-	// takes directly. The vendor exposes thinking controls but does not document
-	// our effort vocabulary on this wire, so `reasoning` stays false.
+	// Ark also resells DeepSeek, Kimi and GLM, but a first-party provider id
+	// means the vendor's own family here, as TokenHub does. `ARK_API_KEY` is the
+	// name the Ark SDKs use; `VOLCENGINE_API_KEY` is accepted as the second
+	// spelling. The dated snapshots are model ids the Ark API takes directly.
+	// The vendor exposes thinking controls but does not document our effort
+	// vocabulary on this wire, so `reasoning` stays false.
 	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-2-2-turbo-261215", "Seed 2.2 Turbo", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 262_144,
+		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
+		pricing: { input: 0.4477, output: 2.2382, cacheRead: 0.0224, cacheWrite: 0 },
+	}),
+	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-evolving", "Seed Evolving", {
 		contextWindow: 1_048_576,
 		maxOutputTokens: 262_144,
 		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
@@ -1755,12 +1848,43 @@ const BUILT_IN_MODELS: Model[] = [
 		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
 		pricing: { input: 0.1198, output: 0.4042, cacheRead: 0.024, cacheWrite: 0 },
 	}),
+	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-2-0-pro-260215", "Seed 2.0 Pro", {
+		contextWindow: 262_144,
+		maxOutputTokens: 131_072,
+		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
+		pricing: { input: 0.475, output: 2.3749, cacheRead: 0.095, cacheWrite: 0 },
+	}),
+	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-2-0-lite-260428", "Seed 2.0 Lite", {
+		contextWindow: 262_144,
+		maxOutputTokens: 131_072,
+		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
+		pricing: { input: 0.0891, output: 0.5344, cacheRead: 0.0178, cacheWrite: 0 },
+	}),
 	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-2-0-mini-260428", "Seed 2.0 Mini", {
 		contextWindow: 262_144,
 		maxOutputTokens: 131_072,
 		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
 		pricing: { input: 0.0297, output: 0.2969, cacheRead: 0.0059, cacheWrite: 0 },
 	}),
+	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-character-260628", "Seed Character", {
+		contextWindow: 131_072,
+		maxOutputTokens: 32_768,
+		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
+		pricing: { input: 0.1188, output: 0.2969, cacheRead: 0.0238, cacheWrite: 0 },
+	}),
+	openAICompatModel(
+		"volcengine",
+		VOLCENGINE_BASE,
+		"ARK_API_KEY",
+		"doubao-seed-character-251128",
+		"Seed Character 251128",
+		{
+			contextWindow: 131_072,
+			maxOutputTokens: 32_768,
+			apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
+			pricing: { input: 0.1192, output: 0.2979, cacheRead: 0.0238, cacheWrite: 0 },
+		},
+	),
 	// SiliconFlow (硅基流动). A hosted open-weights catalog rather than a model
 	// vendor: the ids keep the upstream organization prefix (`Qwen/...`,
 	// `deepseek-ai/...`, `zai-org/...`) because that is the id on SiliconFlow's
@@ -1808,6 +1932,12 @@ const BUILT_IN_MODELS: Model[] = [
 		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
 		pricing: { input: 0.1199, output: 0.4198, cacheRead: 0.0345, cacheWrite: 0 },
 	}),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "zai-org/GLM-5.2", "GLM-5.2", {
+		contextWindow: 1_049_000,
+		maxOutputTokens: 262_000,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 1.1956, output: 4.1845, cacheRead: 0.2989, cacheWrite: 0 },
+	}),
 	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "Qwen/Qwen3.8-27B", "Qwen3.8 27B", {
 		contextWindow: 262_144,
 		maxOutputTokens: 131_072,
@@ -1826,6 +1956,43 @@ const BUILT_IN_MODELS: Model[] = [
 		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
 		pricing: { input: 0.269, output: 1.614, cacheRead: 0, cacheWrite: 0 },
 	}),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "Qwen/Qwen3.5-27B", "Qwen3.5 27B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 0.0897, output: 0.7173, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "Qwen/Qwen3.5-35B-A3B", "Qwen3.5 35B-A3B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 0.0598, output: 0.4782, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "Qwen/Qwen3.5-9B", "Qwen3.5 9B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 0.0747, output: 0.5978, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "Qwen/Qwen3.5-4B", "Qwen3.5 4B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel(
+		"siliconflow",
+		SILICONFLOW_BASE,
+		"SILICONFLOW_API_KEY",
+		"meituan-longcat/LongCat-2.0",
+		"LongCat-2.0",
+		{
+			contextWindow: 1_048_576,
+			maxOutputTokens: 131_072,
+			apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+			pricing: { input: 0.7497, output: 2.9987, cacheRead: 0.015, cacheWrite: 0 },
+		},
+	),
 	// Ollama Cloud, in the host's own listing order — the one order its `tags`
 	// page states, so the picker reads the way `ollama list` does. Every row is
 	// priced at zero for the reason big-pickle is: the plan is a subscription,

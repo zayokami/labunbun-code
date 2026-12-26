@@ -7,7 +7,7 @@ commands, and SHA-256 checksums.
 
 ### Added
 
-- **Alibaba Cloud Model Studio (Bailian), Volcengine Ark, and SiliconFlow.** New built-in providers: `alibaba/` serves Qwen 3.6–3.8 through DashScope's OpenAI-compatible endpoint with `DASHSCOPE_API_KEY`; `volcengine/` serves Seed/Doubao models through Ark's `/api/v3` endpoint with `ARK_API_KEY` (or `VOLCENGINE_API_KEY`); `siliconflow/` serves hosted DeepSeek, Qwen and GLM models through SiliconFlow China with `SILICONFLOW_API_KEY` (or `SILICONFLOW_CN_API_KEY`). Each provider accepts `<PROVIDER>_BASE_URL` for a regional or proxy host, appears in model discovery, `/config`, and the model picker, and has a prompt family profile for Qwen and Doubao.
+- **Alibaba Cloud Model Studio (Bailian), Volcengine Ark, and SiliconFlow.** New built-in providers: `alibaba/` serves Qwen 3.5–4 (Max/Plus/Flash, Coder, VL, Omni and 27B–397B rows) through DashScope's OpenAI-compatible endpoint with `DASHSCOPE_API_KEY`; `volcengine/` serves nine Seed/Doubao rows through Ark's `/api/v3` endpoint with `ARK_API_KEY` (or `VOLCENGINE_API_KEY`); `siliconflow/` serves thirteen hosted DeepSeek, Qwen, GLM and LongCat models through SiliconFlow China with `SILICONFLOW_API_KEY` (or `SILICONFLOW_CN_API_KEY`). Each provider accepts `<PROVIDER>_BASE_URL` for a regional or proxy host, appears in model discovery, `/config`, and the model picker, and has a prompt family profile for Qwen and Doubao.
 
 ## 0.1.0.6 (Alpha) — 2026-12-24
 
