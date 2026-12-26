@@ -765,7 +765,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 		console.error("--output-last-message works in headless mode only; a one-shot run has one final answer");
 		return 2;
 	}
-	// These two were parsed and then never read on this path: the REPL renders
+	// These flags were parsed and then never read on this path: the REPL renders
 	// its own way and a user watching it is the one stopping the run.
 	if (args.terminalType !== null && parseTerminalProfileId(args.terminalType) === undefined) {
 		console.error(`Invalid terminal type: ${args.terminalType} (${TERMINAL_PROFILE_HELP})`);

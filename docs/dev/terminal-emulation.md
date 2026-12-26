@@ -86,4 +86,7 @@ documented limitation of those terminals.
   filtering, DEC 47 translation, chunk boundaries, and stream wrapper behavior.
 - `packages/tui/test/terminal-compat.test.ts` — cell-grid renderer capabilities,
   legacy input normalization, clear-screen/notification fallbacks, query skip.
+- `packages/tui/test/terminal-emulation-repl.test.tsx` — mounts the real REPL
+  under vt220/xterm-r6 and checks ASCII chrome, projected colours and the
+  legacy clear sequence.
 - `packages/coding-agent/test/terminal-type.test.ts` — CLI parsing/validation.
