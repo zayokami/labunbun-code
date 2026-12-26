@@ -308,7 +308,10 @@ def run_profile(profile: str, argv: list[str]) -> None:
         if not cleared:
             raise AssertionError(f"{profile}: Ctrl+L did not emit a screen clear")
         clear_output = screen.since(clear_mark)
-        if "\x1b[3J" in clear_output:
+        # Legacy terminals lack 3J and some print it literally; the modern
+        # auto profile intentionally clears scrollback on non-ConPTY terminals
+        # (Windows ConPTY omits it there), so only legacy profiles forbid it.
+        if profile in LEGACY and "\x1b[3J" in clear_output:
             raise AssertionError(f"{profile}: Ctrl+L emitted the scrollback erase 3J")
         # A resize must keep the session alive and repaint.
         resize_mark = screen.mark()
