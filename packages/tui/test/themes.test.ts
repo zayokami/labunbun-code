@@ -215,3 +215,86 @@ describe("deriveTheme", () => {
 		expect(DARK_THEME).toEqual(before);
 	});
 });
+
+describe("text contrast", () => {
+	// Approximate xterm named colors (base and bright slots). Explicit hex values
+	// are used directly. The dark themes are measured against a near-black canvas
+	// and the light themes against white, so a dim named "blue" or "magenta"
+	// cannot slip back in as body text.
+	const NAMED: Record<string, string> = {
+		black: "#000000",
+		red: "#800000",
+		green: "#008000",
+		yellow: "#808000",
+		blue: "#000080",
+		magenta: "#800080",
+		cyan: "#008080",
+		white: "#c0c0c0",
+		gray: "#808080",
+		grey: "#808080",
+		redBright: "#ff5555",
+		greenBright: "#55ff55",
+		yellowBright: "#ffff55",
+		blueBright: "#5555ff",
+		magentaBright: "#ff55ff",
+		cyanBright: "#55ffff",
+		whiteBright: "#ffffff",
+	};
+	const toRgb = (value: string): [number, number, number] | null => {
+		const hex = NAMED[value] ?? value;
+		const match = /^#([0-9a-f]{6})$/i.exec(hex);
+		if (!match) return null;
+		const digits = match[1] ?? "";
+		return [parseInt(digits.slice(0, 2), 16), parseInt(digits.slice(2, 4), 16), parseInt(digits.slice(4, 6), 16)];
+	};
+	const luminance = ([r, g, b]: [number, number, number]): number => {
+		const channel = (value: number) => {
+			const normalized = value / 255;
+			return normalized <= 0.03928 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+		};
+		return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+	};
+	const contrast = (a: [number, number, number], b: [number, number, number]): number => {
+		const l1 = luminance(a);
+		const l2 = luminance(b);
+		return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+	};
+	const canvas: [number, number, number] = [11, 14, 20];
+	const paper: [number, number, number] = [255, 255, 255];
+	const TEXT_TOKENS = [
+		"text",
+		"textMuted",
+		"userInput",
+		"thinking",
+		"toolName",
+		"toolArgs",
+		"toolOutput",
+		"success",
+		"warning",
+		"error",
+		"permission",
+		"pending",
+		"agent",
+		"accent",
+		"selection",
+		"codeText",
+		"tableHeader",
+		"path",
+		"link",
+	] as const;
+	const MIN_CONTRAST = 4.5;
+
+	test("every readable text token meets 4.5:1 contrast on its canvas", () => {
+		for (const theme of ALL) {
+			const background = theme.appearance === "light" ? paper : canvas;
+			const check = (name: string, value: string) => {
+				const rgb = toRgb(value);
+				expect(rgb, `${theme.name}.${name}: unparseable color ${value}`).not.toBeNull();
+				if (!rgb) return;
+				expect(contrast(rgb, background), `${theme.name}.${name} (${value})`).toBeGreaterThanOrEqual(MIN_CONTRAST);
+			};
+			for (const token of TEXT_TOKENS) check(token, theme[token]);
+			for (const [kind, color] of Object.entries(theme.syntax)) check(`syntax.${kind}`, color);
+		}
+	});
+});

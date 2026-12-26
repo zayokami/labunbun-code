@@ -28,43 +28,44 @@ export const DEUTERANOPIA_DARK: Theme = deriveTheme(DARK_THEME, {
 	agentTags: ["#56b4e9", "#e69f00", "#009e73", "#cc79a7", "#f0e442", "#d55e00", "#0072b2", "#ffffff"],
 
 	text: "#ffffff",
-	textMuted: "#a0a0a0",
+	textMuted: "#c0c0c0",
 	userInput: "#56b4e9",
-	thinking: "#a0a0a0",
+	thinking: "#c0c0c0",
 
 	toolName: "#cc79a7",
-	toolArgs: "#a0a0a0",
+	toolArgs: "#c0c0c0",
 	toolOutput: "#d0d0d0",
-	toolBorder: "#a0a0a0",
+	toolBorder: "#c0c0c0",
 
-	success: "#0072b2",
+	success: "#3c9be0",
 	warning: "#f0e442",
 	error: "#d55e00",
 	permission: "#cc79a7",
-	pending: "#a0a0a0",
+	pending: "#c0c0c0",
+	agent: "#e69f00",
 
-	diffAdded: "#0072b2",
+	diffAdded: "#3c9be0",
 	diffRemoved: "#d55e00",
 	diffHeader: "#56b4e9",
 	codeText: "#d0d0d0",
-	codeBorder: "#a0a0a0",
+	codeBorder: "#c0c0c0",
 	// Strings move off green for the same reason `success` did: under
 	// deuteranopia a green string and an orange-red comment converge.
 	syntax: {
 		keyword: "#cc79a7",
 		string: "#56b4e9",
-		comment: "#a0a0a0",
+		comment: "#c0c0c0",
 		number: "#f0e442",
-		function: "#0072b2",
+		function: "#3c9be0",
 	},
 
 	tableHeader: "#56b4e9",
-	tableBorder: "#a0a0a0",
+	tableBorder: "#c0c0c0",
 
 	path: "#56b4e9",
 	link: "#56b4e9",
 	selection: "#56b4e9",
-	border: "#a0a0a0",
+	border: "#c0c0c0",
 	accent: "#56b4e9",
 
 	bold: { error: true, warning: true, success: true },
@@ -85,43 +86,44 @@ export const TRITANOPIA_DARK: Theme = deriveTheme(DARK_THEME, {
 	agentTags: ["#d55e00", "#009e73", "#cc79a7", "#56b4e9", "#e69f00", "#0072b2", "#f0e442", "#ffffff"],
 
 	text: "#ffffff",
-	textMuted: "#a0a0a0",
+	textMuted: "#c0c0c0",
 	userInput: "#7fdbd0",
-	thinking: "#a0a0a0",
+	thinking: "#c0c0c0",
 
 	toolName: "#ff9ecb",
-	toolArgs: "#a0a0a0",
+	toolArgs: "#c0c0c0",
 	toolOutput: "#d0d0d0",
-	toolBorder: "#a0a0a0",
+	toolBorder: "#c0c0c0",
 
 	success: "#00a86b",
 	warning: "#ff9ecb",
-	error: "#e02020",
+	error: "#ff4d4d",
 	permission: "#ff8a80",
-	pending: "#a0a0a0",
+	pending: "#c0c0c0",
+	agent: "#f0e442",
 
 	diffAdded: "#00a86b",
 	diffRemoved: "#e02020",
 	diffHeader: "#7fdbd0",
 	codeText: "#d0d0d0",
-	codeBorder: "#a0a0a0",
+	codeBorder: "#c0c0c0",
 	// No blue and no yellow: both converge with the greens here. Numbers take
 	// the pink that `warning` uses, which never appears beside them in code.
 	syntax: {
 		keyword: "#ff9ecb",
 		string: "#00a86b",
-		comment: "#a0a0a0",
+		comment: "#c0c0c0",
 		number: "#ff8a80",
 		function: "#7fdbd0",
 	},
 
 	tableHeader: "#7fdbd0",
-	tableBorder: "#a0a0a0",
+	tableBorder: "#c0c0c0",
 
 	path: "#7fdbd0",
 	link: "#7fdbd0",
 	selection: "#7fdbd0",
-	border: "#a0a0a0",
+	border: "#c0c0c0",
 	accent: "#7fdbd0",
 
 	bold: { error: true, warning: true, success: true },

@@ -15,20 +15,20 @@ export const CHRISTMAS: Theme = deriveTheme(DARK_THEME, {
 	name: "christmas",
 
 	text: "#f7f3e8",
-	textMuted: "#9aa79c",
+	textMuted: "#bcc9be",
 	userInput: "#ff8a80",
-	thinking: "#9aa79c",
+	thinking: "#bcc9be",
 
 	toolName: "#ff8787",
-	toolArgs: "#9aa79c",
+	toolArgs: "#bcc9be",
 	toolOutput: "#e8e4d9",
-	toolBorder: "#2f6b4f",
+	toolBorder: "#4a9a73",
 
 	success: "#2ecc71",
 	warning: "#ff9f1c",
 	error: "#e63946",
 	permission: "#e84393",
-	pending: "#9aa79c",
+	pending: "#bcc9be",
 	agent: "#7dd3fc",
 
 	diffAdded: "#2ecc71",
@@ -39,18 +39,18 @@ export const CHRISTMAS: Theme = deriveTheme(DARK_THEME, {
 	syntax: {
 		keyword: "#f5c542",
 		string: "#7ee787",
-		comment: "#9aa79c",
+		comment: "#bcc9be",
 		number: "#ff9f1c",
 		function: "#ff8787",
 	},
 
 	tableHeader: "#f5c542",
-	tableBorder: "#2f6b4f",
+	tableBorder: "#4a9a73",
 
 	path: "#7dd3fc",
 	link: "#7dd3fc",
 	selection: "#f5c542",
-	border: "#2f6b4f",
+	border: "#4a9a73",
 	accent: "#f5c542",
 
 	marks: { success: "✓", warning: "!", error: "✗", pending: "·", selected: "❯", tableColumn: "│" },

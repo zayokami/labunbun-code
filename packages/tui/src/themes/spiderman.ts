@@ -16,20 +16,20 @@ export const SPIDERMAN: Theme = deriveTheme(DARK_THEME, {
 	name: "spiderman",
 
 	text: "#f5f5f5",
-	textMuted: "#9aa0b5",
+	textMuted: "#c3c8d8",
 	userInput: "#ff4d52",
-	thinking: "#9aa0b5",
+	thinking: "#c3c8d8",
 
 	toolName: "#f5a3a6",
-	toolArgs: "#9aa0b5",
+	toolArgs: "#c3c8d8",
 	toolOutput: "#d5d8e5",
-	toolBorder: "#3b4a8f",
+	toolBorder: "#6f80d6",
 
 	success: "#00b74a",
 	warning: "#ffb300",
-	error: "#e62429",
+	error: "#ff4b50",
 	permission: "#c77dff",
-	pending: "#9aa0b5",
+	pending: "#c3c8d8",
 
 	diffAdded: "#00b74a",
 	diffRemoved: "#e62429",
@@ -41,19 +41,20 @@ export const SPIDERMAN: Theme = deriveTheme(DARK_THEME, {
 	syntax: {
 		keyword: "#8ea2ff",
 		string: "#00b74a",
-		comment: "#9aa0b5",
+		comment: "#c3c8d8",
 		number: "#ffb300",
 		function: "#f5a3a6",
 	},
 
 	tableHeader: "#8ea2ff",
-	tableBorder: "#3b4a8f",
+	tableBorder: "#6f80d6",
 
 	path: "#8ea2ff",
 	link: "#8ea2ff",
 	selection: "#8ea2ff",
-	border: "#3b4a8f",
-	accent: "#4d61c4",
+	border: "#6f80d6",
+	accent: "#8ea2ff",
+	agent: "#56b4e9",
 
 	marks: { success: "✓", warning: "!", error: "✗", pending: "·", selected: "❯", tableColumn: "│" },
 	bold: { error: true, warning: false, success: false },

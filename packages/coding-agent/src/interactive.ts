@@ -367,6 +367,7 @@ import {
 } from "./subagents.ts";
 import { parseSwarmCommand, swarmUsage } from "./swarm.ts";
 import { createSwarmSurface, createToolChangeLatch, type SwarmSurface } from "./swarm-commands.ts";
+import { SWARM_MAX_AGENTS, SWARM_MIN_AGENTS } from "./swarm-config.ts";
 import { buildSubagentContext, buildSystemPrompt } from "./system-prompt.ts";
 import { createTaskNudges } from "./task-nudges.ts";
 import { bindTaskStore, restoreTasks, saveTasks } from "./task-snapshot.ts";
@@ -4519,12 +4520,15 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 			} else if (command.kind === "off") {
 				surface.stop();
 			} else if (command.kind === "status") {
-				surface.status();
+				surface.status(command.full);
 			} else if (command.kind === "models") {
 				surface.configure();
 			} else if (command.kind === "agents") {
 				if (command.count === undefined) {
-					pushInfo(ctx.handle, `Swarm agents: ${surface.seatIds().length} (configured with /swarm agents <2-8>).`);
+					pushInfo(
+						ctx.handle,
+						`Swarm agents: ${surface.seatIds().length} (configured with /swarm agents <${SWARM_MIN_AGENTS}-${SWARM_MAX_AGENTS}>).`,
+					);
 				} else {
 					surface.setAgents(command.count);
 				}

@@ -9,17 +9,18 @@
 - The first seat is always `[lead]`; the rest are `[w1]`, `[w2]`, … with a default role ring: `implementer`, `verifier`, `builder`, `researcher`, then `worker`.
 - All seats default to the current session model (`"session"`), i.e. the default API connection's active model. Override per role or per seat with `swarm.models`.
 
-Every seat has a tag and a color slot from the theme's `agentTags` palette. Tags always appear as visible text (`[lead]`, `[w1]`, …) beside the color, including in transcript notices, message envelopes, task cards, notes and `/swarm status`; legacy terminals keep the plain tag.
+Up to 30 seats can run at once. Every seat has a tag and a color slot from the theme's `agentTags` palette (16 slots in the default dark and light themes; palettes with fewer slots cycle by modulo). Tags always appear as visible text (`[lead]`, `[w1]`, …) beside the color, including in transcript notices, message envelopes, task cards, notes and `/swarm status`; legacy terminals keep the plain tag.
 
 ## Commands
 
 | Command | Purpose |
 |---------|---------|
 | `/swarm <task>` | Start a swarm, or deliver a follow-up task to the lead |
-| `/swarm status` | Seats, models, states, turns, cost, board summary and notes |
+| `/swarm status` | Compact card (lead and busy seats, capped at 10 rows for large swarms), board summary, statistics and notes |
+| `/swarm status full` | Summary plus one line per seat for every seat, in seat order |
 | `/swarm off` | Stop all seats and write the final tally |
 | `/swarm models` | Pick a model per role (default: follow the session model) |
-| `/swarm agents <2-8>` | Set the total seat count (including lead); applies next start |
+| `/swarm agents <2-30>` | Set the total seat count (including lead); applies next start |
 | `/swarm say <tag\|all> <text>` | Message a seat or everyone |
 | `/swarm note [<tag>\|all] <text>` | Leave a lightweight note (default target: lead) |
 | `/swarm notes [clear]` | List notes with read state, or clear them |
@@ -34,9 +35,9 @@ Typing `@lead <text>` or `@w1 <text>` in the prompt while a swarm is active rout
 | **SwarmMessage** | Direct agent-to-agent text | `wake: true` (default) wakes an idle recipient; `wake: false` holds for the next wake-up | Transcript envelope on the recipient; held mailbox for wake-less messages |
 | **SwarmNote** | Temporary ideas, reminders, suggestions | `wake: false` by default; opt-in urgent wake | Bounded `SwarmNoteStore`; delivered once per target in an ephemeral notes block on its next request |
 
-`SwarmMessage` and `SwarmNote` are available to every seat, and the main session gets both tools while a swarm is active. Messages are budgeted (`maxMessagesPerRun`, default 6 per member run, and `maxMessageChars`, default 4000; a broadcast costs one unit per recipient) and cannot be sent to oneself; peer traffic is marked `[swarm message — relayed from [tag], automated; not from the user]`.
+`SwarmMessage` and `SwarmNote` are available to every seat, and the main session gets both tools while a swarm is active. Messages are budgeted (`maxMessagesPerRun`, default 6 per member run, and `maxMessageChars`, default 4000; a broadcast costs one unit per recipient, capped at `maxMessagesPerRun` so a 30-seat broadcast always spends a full run's budget) and cannot be sent to oneself; peer traffic is marked `[swarm message — relayed from [tag], automated; not from the user]`.
 
-Notes do not enter the transcript as turns. They are bounded by `maxNotes` (default 30), `maxNoteChars` (default 500) and optional `noteTtlMinutes`, and are drained through the session's context transform, so a note costs no extra request unless it explicitly wakes someone.
+Notes do not enter the transcript as turns. They are bounded by `maxNotes` (default 30, or 4× the seat count when that is larger — 120 at 30 seats), `maxNoteChars` (default 500) and optional `noteTtlMinutes`, and are drained through the session's context transform, so a note costs no extra request unless it explicitly wakes someone.
 
 ## Blackboard
 
@@ -51,7 +52,7 @@ Only the user tier may set `swarm`.
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `swarm.enabled` | `true` | Enable `/swarm`, the `@tag` routing and the `swarm it` trigger |
-| `swarm.agents` | `4` | Total seats including lead, 2..8 |
+| `swarm.agents` | `4` | Total seats including lead, 2..30 |
 | `swarm.models` | `{}` | Model refs by seat id, role, or `worker`; unset/`"session"` follows the session model |
 | `swarm.context` | `"task"` | `"task"` destroys a worker session at task completion; `"session"` keeps it |
 | `swarm.maxTurns` | unset | Turn cap per seat run |
@@ -64,10 +65,18 @@ Only the user tier may set `swarm`.
 | `swarm.maxMessagesPerRun` | `6` | Member message budget per run |
 | `swarm.maxMessageChars` | `4000` | Single message cap |
 | `swarm.maxNotesPerRun` | `12` | Note writes per member run |
-| `swarm.maxNotes` | `30` | Notes kept; oldest dropped past the cap |
+| `swarm.maxNotes` | `max(30, 4 × seats)` | Notes kept; oldest dropped past the cap |
 | `swarm.maxNoteChars` | `500` | Single note cap |
 | `swarm.noteTtlMinutes` | unset | Note expiry |
 
 ## Cost
 
 Pricing comes from the model catalog and `settings.pricing` overrides (`computeCost` with input, output, cache read/write and 1h cache-write rates). Each seat's spend appears in `/swarm status`, `swarm.maxCostUSD` stops the whole swarm when crossed, and the ledger `~/.labunbun/swarm-state.json` records the last swarm and lifetime totals. A model with no price is marked `unpriced` and contributes zero to the displayed total. Task-scoped worker sessions and stable system prompts keep context small and prompt-cache friendly.
+
+## Scaling to 30 seats
+
+- Seats share one read-only board-tool set (`TaskGet`/`TaskList`) per band instead of rebuilding tools per seat, and the main session's guarded board tools reuse the same set.
+- Live cost accounting prices only newly appended messages per session, and the budget ceiling sums cached per-member cost instead of re-pricing every transcript on each turn.
+- Status snapshots to the TUI/ledger are coalesced to at most four per second; start and stop flush immediately, and the coalescing timer is unref'd so it never holds the process open.
+- `/swarm status` keeps the card bounded: at most 10 detail rows (lead and busy seats first) plus a `/swarm status full` hint, while the full view writes all seat lines to the transcript.
+- Broadcast budget cost is capped at `maxMessagesPerRun`, and the note board capacity scales with the seat count.

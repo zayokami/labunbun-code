@@ -237,6 +237,15 @@ describe("SettingsSchema", () => {
 		}
 	});
 
+	test("a swarm block accepts up to 30 agents and refuses counts outside 2..30", () => {
+		expect(SettingsSchema.parse({ swarm: { agents: 30 } }).swarm?.agents).toBe(30);
+		expect(SettingsSchema.parse({ swarm: { agents: 2 } }).swarm?.agents).toBe(2);
+		expect(SettingsSchema.safeParse({ swarm: { agents: 31 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { agents: 1 } }).success).toBe(false);
+		expect(SettingsSchema.safeParse({ swarm: { agents: 2.5 } }).success).toBe(false);
+		expect(SettingsSchema.parse({ swarm: {} }).swarm?.agents).toBeUndefined();
+	});
+
 	test("autoFix is a switch, not a budget", () => {
 		expect(SettingsSchema.parse({ swarm: { autoFix: false } }).swarm?.autoFix).toBe(false);
 		expect(SettingsSchema.parse({ swarm: { autoFix: true } }).swarm?.autoFix).toBe(true);

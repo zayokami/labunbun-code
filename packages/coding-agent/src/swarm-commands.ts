@@ -48,6 +48,7 @@ import {
 	SwarmBand,
 	type SwarmContext,
 	type SwarmPickOption,
+	type SwarmSeatStatus,
 	type SwarmStateSnapshot,
 } from "./swarm.ts";
 import {
@@ -197,7 +198,7 @@ export interface SwarmSurface {
 	say(target: string, text: string): void;
 	note(target: string, text: string): void;
 	notes(clear?: boolean): void;
-	status(): void;
+	status(full?: boolean): void;
 	seatIds(): string[];
 	seats(): readonly SwarmSeat[];
 	/** True when the line was a `swarm it` trigger or an @-mention this surface took. */
@@ -252,6 +253,44 @@ function formatStamp(iso: string): string {
 function lastSwarmLine(record: SwarmBandRecord): string {
 	const end = record.stoppedAt ? `stopped ${formatStamp(record.stoppedAt)}` : "no stop recorded";
 	return `Last swarm: "${oneLine(record.task)}" — started ${formatStamp(record.startedAt)}, ${end} · ${record.turns} turns · $${record.costUSD.toFixed(4)}`;
+}
+
+/** Cap on per-seat rows in the status card; larger swarms get a compact view. */
+const STATUS_CARD_MAX_ROWS = 10;
+
+export function seatStatusRow(entry: SwarmSeatStatus): [string, string] {
+	return [
+		`[${entry.tag}] (${entry.role})`,
+		`${entry.model}${entry.pendingRef ? ` — waiting on ${entry.pendingRef}` : ""} · ${entry.state} · ${entry.turns} turns · $${entry.costUSD.toFixed(4)}${entry.unpriced ? " unpriced" : ""}${
+			entry.lastActivity ? ` · ${entry.lastActivity}` : ""
+		}`,
+	];
+}
+
+/**
+ * Pick the seats shown in the compact card: the lead first, then busy seats,
+ * then stopped ones, preserving seat order inside each group. Returns the
+ * visible entries and how many were hidden behind `/swarm status full`.
+ */
+export function compactStatusRows(
+	members: readonly SwarmSeatStatus[],
+	maxRows = STATUS_CARD_MAX_ROWS,
+): { rows: [string, string][]; hidden: number } {
+	if (members.length <= maxRows) return { rows: members.map(seatStatusRow), hidden: 0 };
+	const budget = Math.max(1, maxRows - 1);
+	const lead = members.find((entry) => entry.role === "lead");
+	const rest = members.filter((entry) => entry !== lead);
+	const busy = rest.filter((entry) => entry.state === "live");
+	const idle = rest.filter((entry) => entry.state !== "live");
+	const chosen = new Set<SwarmSeatStatus>();
+	if (lead) chosen.add(lead);
+	for (const entry of [...busy, ...idle]) {
+		if (chosen.size >= budget) break;
+		chosen.add(entry);
+	}
+	const rows = members.filter((entry) => chosen.has(entry)).map(seatStatusRow);
+	rows.push(["…", `${members.length - rows.length} more seat(s) — /swarm status full`]);
+	return { rows, hidden: members.length - chosen.size };
 }
 
 export function createSwarmSurface(deps: SwarmSurfaceDeps): SwarmSurface {
@@ -576,7 +615,7 @@ export function createSwarmSurface(deps: SwarmSurfaceDeps): SwarmSurface {
 			deps.notify(`Swarm notes (${notes.length}):\n${lines.join("\n")}`);
 		},
 
-		status() {
+		status(full = false) {
 			const current = band;
 			if (!current) {
 				deps.notify("No swarm yet — start one with /swarm <task> or swarm it.");
@@ -584,15 +623,22 @@ export function createSwarmSurface(deps: SwarmSurfaceDeps): SwarmSurface {
 				return;
 			}
 			const members = current.status();
-			deps.setStatusCard?.({
-				title: current.active ? "Swarm" : "Swarm (stopped)",
-				details: members.map((entry) => [
-					`[${entry.tag}] (${entry.role})`,
-					`${entry.model}${entry.pendingRef ? ` — waiting on ${entry.pendingRef}` : ""} · ${entry.state} · ${entry.turns} turns · $${entry.costUSD.toFixed(4)}${entry.unpriced ? " unpriced" : ""}${
-						entry.lastActivity ? ` · ${entry.lastActivity}` : ""
-					}`,
-				]),
-			});
+			if (full) {
+				deps.notify(
+					`Swarm seats (${members.length}):\n${members.map((entry) => `  ${seatStatusRow(entry).join(" ")}`).join("\n")}`,
+				);
+			} else {
+				const compact = compactStatusRows(members);
+				deps.setStatusCard?.({
+					title: current.active ? "Swarm" : "Swarm (stopped)",
+					details: compact.rows,
+				});
+				if (compact.hidden > 0) {
+					deps.notify(
+						`Status card shows ${members.length - compact.hidden}/${members.length} seats — /swarm status full lists them all.`,
+					);
+				}
+			}
 			const running = members.filter((entry) => entry.state === "live").length;
 			const turns = members.reduce((sum, entry) => sum + entry.turns, 0);
 			const cost = members.reduce((sum, entry) => sum + entry.costUSD, 0);

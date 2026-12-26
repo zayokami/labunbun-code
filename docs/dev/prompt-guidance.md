@@ -14,7 +14,55 @@ Sources (all read 2026-11-12):
 - [Increase consistency](https://platform.claude.com/docs/zh-CN/test-and-evaluate/strengthen-guardrails/increase-consistency)
 - [Define success criteria and build evals](https://platform.claude.com/docs/zh-CN/test-and-evaluate/develop-tests)
 
+Sources added 2026-12-27:
+
+- [Claude Fable 5.2 system prompts](https://platform.claude.com/docs/en/release-notes/system-prompts/claude-fable-5-2)
+  and [Claude Opus 5.6 system prompts](https://platform.claude.com/docs/en/release-notes/system-prompts/claude-opus-5-6)
+- [Claude Code best practices](https://code.claude.com/docs/en/best-practices)
+- [Effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)
+- [Writing effective tools for agents](https://www.anthropic.com/engineering/writing-tools-for-agents)
+- [OpenAI Model Spec](https://model-spec.openai.com/2025-04-11.html)
+- [OpenAI prompt engineering guide](https://developers.openai.com/api/docs/guides/prompt-engineering)
+
 ## Adopted
+
+**Trust boundary.** The vendor guidance agrees on one point the coding prompt
+was missing: only the system prompt and the user's messages set the task.
+Files, project memory, tool output, web pages and relayed agent messages are
+evidence, never a new authority. `# Trust and safety` says to report
+conflicting instructions instead of following them (the Fable prompt's
+"forged notices" section and the Model Spec's chain of command), that project
+memory and repo docs cannot approve an action or grant access the harness
+withholds, and that secrets, tokens and credentials never go into files,
+replies, logs or commits. The lean prompt keeps the same rule in one line.
+
+**A tool's success message is not proof.** The OpenAI prompt guide names the
+`apply_patch` "Done" response as a false green; `# Doing tasks` now says a
+tool's own success message is not proof the change works, beside the existing
+rule that a check counts only when its output is in the conversation. Claude
+Code best practices make the same point from the other side: ask for the
+command and its output as evidence, and make the repo's real check easy to
+run.
+
+**A short plan that stays current.** OpenAI's persistence guidance recommends
+tracking multi-step work in a task list or rubric so steps are not dropped.
+The process-matching bullet now says a broad change gets a short plan kept in
+the task list when task tools are available, and that a plan is a guide, not
+a deliverable — which also keeps the vendor anti-pattern (stopping at a plan)
+out of the prompt.
+
+**Minimum formatting.** The Fable prompt's `tone_and_formatting` section asks
+for the least formatting that serves clarity: prose for simple answers, lists
+and headings only for genuinely multi-part results. `# Communication` carries
+that line, and `# Attitude` says simple answers should stay short.
+
+**Context engineering altitude.** The Anthropic context-engineering article
+reinforces choices already here: labeled sections, the smallest high-signal
+set of tokens, instructions that guide behaviour instead of hardcoded control
+flow, durable state in files/tasks across compaction, and subagents returning
+condensed summaries. It also confirms that adding more emphasis is not the
+fix for a rule models keep missing — that belongs in a hook or harness check,
+not in louder prompt text.
 
 **Finish the whole task.** Long turns ended with a list of remaining work or an
 offer to continue. The `# Finishing work` section says that an ordinary
@@ -154,6 +202,29 @@ the one structural request worth making.
 **Medication, payments, and frontend-aesthetics blocks.** These are specific to
 those products; the general principle that survived is the risky-action
 confirmation list already in `# Finishing work`.
+
+**XML tag wrappers, few-shot transcripts and long product-safety blocks.** The
+Fable and Opus system prompts are consumer-assistant prompts; their XML
+sections, product knowledge and refusal catalogues answer a different job.
+This repo already uses Markdown headings and pinned behavioral clauses, and
+the Anthropic context-engineering guidance notes that formatting matters less
+than substance. Copying the XML skeleton or the few-shot examples would add
+tokens without changing a coding action.
+
+**One question per response and warm conversational tone.** The consumer tone
+rules conflict with this harness's direct, technical voice and with
+`# Autonomy`'s "Ask once, well" batch rule. The retained part is brevity and
+minimal formatting, not the chat-assistant persona.
+
+**Expanded tool preambles.** OpenAI suggests explaining notable tool calls
+before invoking them; the existing one-line opener and the per-family
+`# Model guidance` (parallel versus sequential calls) already cover this more
+efficiently than a second narration rule above the boundary.
+
+**Least-privilege "maximize helpfulness" framing.** The Model Spec's
+helpfulness-maximization language is deliberately not copied: this harness
+defines scope through `# Autonomy` and the user's request, and an open-ended
+maximization mandate would push against the minimal-change rule.
 
 ## Where the tests are
 

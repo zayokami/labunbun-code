@@ -22,6 +22,7 @@ export const HIGH_CONTRAST_DARK: Theme = deriveTheme(DARK_THEME, {
 
 	toolName: "#ff8cff",
 	toolArgs: "#d0d0d0",
+	agent: "#7fd4ff",
 	toolOutput: "#e8e8e8",
 	toolBorder: "#ffffff",
 

@@ -15,20 +15,21 @@ export const HALLOWEEN: Theme = deriveTheme(DARK_THEME, {
 	name: "halloween",
 
 	text: "#f3e9dc",
-	textMuted: "#a89bb5",
+	textMuted: "#c9bfd4",
 	userInput: "#ffb347",
-	thinking: "#a89bb5",
+	thinking: "#c9bfd4",
 
 	toolName: "#b583ff",
-	toolArgs: "#a89bb5",
+	toolArgs: "#c9bfd4",
 	toolOutput: "#e6dccb",
-	toolBorder: "#5a3a7a",
+	toolBorder: "#a678cc",
 
 	success: "#8ee04b",
 	warning: "#ffd23f",
 	error: "#ff3b3b",
 	permission: "#a56bff",
-	pending: "#a89bb5",
+	pending: "#c9bfd4",
+	agent: "#5ee6d0",
 
 	diffAdded: "#8ee04b",
 	diffRemoved: "#ff3b3b",
@@ -38,18 +39,18 @@ export const HALLOWEEN: Theme = deriveTheme(DARK_THEME, {
 	syntax: {
 		keyword: "#ff7a1a",
 		string: "#8ee04b",
-		comment: "#a89bb5",
+		comment: "#c9bfd4",
 		number: "#ffd23f",
 		function: "#b583ff",
 	},
 
 	tableHeader: "#ff7a1a",
-	tableBorder: "#5a3a7a",
+	tableBorder: "#a678cc",
 
 	path: "#5ee6d0",
 	link: "#5ee6d0",
 	selection: "#ff7a1a",
-	border: "#5a3a7a",
+	border: "#a678cc",
 	accent: "#ff7a1a",
 
 	marks: { success: "✓", warning: "!", error: "✗", pending: "·", selected: "❯", tableColumn: "│" },

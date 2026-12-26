@@ -16,7 +16,7 @@ import {
 	swarmEnvelope,
 	swarmLine,
 } from "../src/swarm.ts";
-import { createSwarmSurface, parseSwarmIt } from "../src/swarm-commands.ts";
+import { compactStatusRows, createSwarmSurface, parseSwarmIt } from "../src/swarm-commands.ts";
 import {
 	buildSwarmSeats,
 	clampSwarmAgents,
@@ -187,6 +187,8 @@ describe("swarm messages, notes and prompts", () => {
 		expect(parseSwarmCommand("", seats).kind).toBe("usage");
 		expect(parseSwarmCommand("fix it", seats)).toEqual({ kind: "start", task: "fix it" });
 		expect(parseSwarmCommand("off", seats)).toEqual({ kind: "off" });
+		expect(parseSwarmCommand("status", seats)).toEqual({ kind: "status" });
+		expect(parseSwarmCommand("status full", seats)).toEqual({ kind: "status", full: true });
 		expect(parseSwarmCommand("agents 6", seats)).toEqual({ kind: "agents", count: 6 });
 		expect(parseSwarmCommand("say w2 hello", seats)).toEqual({ kind: "say", target: "w2", text: "hello" });
 		expect(parseSwarmCommand("say outsider hello", seats).kind).toBe("usage");
@@ -355,7 +357,7 @@ describe("SwarmBand", () => {
 		}
 	});
 
-	test("a broadcast costs one budget unit per recipient and notes have a per-run cap", () => {
+	test("a broadcast costs recipient-count budget capped at the per-run limit, and notes have a per-run cap", () => {
 		const dir = mkdtempSync(join(tmpdir(), "lbb-swarm-broadcast-"));
 		try {
 			const band = new SwarmBand({
@@ -370,16 +372,50 @@ describe("SwarmBand", () => {
 				maxMessagesPerRun: 2,
 				maxNotesPerRun: 1,
 			});
+			// Two recipients (lead + w2) cost 2, consuming the whole run budget.
 			const all = band.deliver({ kind: "member", id: "w1" }, "all", "broadcast");
-			expect(all.ok).toBe(false);
-			expect(all.receipts[0]?.reason).toContain("costs 3");
+			expect(all.ok).toBe(true);
 			const direct = band.deliver({ kind: "member", id: "w1" }, "w2", "direct");
-			expect(direct.ok).toBe(true);
+			expect(direct.ok).toBe(false);
+			expect(direct.receipts[0]?.reason).toContain("costs 1");
 			const firstNote = band.addNote({ kind: "member", id: "w1" }, "w2", "reminder", "one", false);
 			expect(firstNote.ok).toBe(true);
 			const secondNote = band.addNote({ kind: "member", id: "w1" }, "w2", "reminder", "two", false);
 			expect(secondNote.ok).toBe(false);
 			expect(secondNote.message).toContain("note budget reached");
+			band.off();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("30-seat swarms cap broadcast cost at the full run budget and scale notes and tags", () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-swarm-scale-"));
+		try {
+			expect(SWARM_MAX_AGENTS).toBe(30);
+			const seats = buildSwarmSeats(30);
+			expect(seats).toHaveLength(30);
+			expect(new Set(seats.map((seat) => seat.id)).size).toBe(30);
+			expect(seats.map((seat) => seat.tag)).toEqual(seats.map((seat) => seat.id));
+			expect(seats.every((seat) => seat.colorIndex >= 0 && seat.colorIndex < 16)).toBe(true);
+			expect(seats[0]?.colorIndex).toBe(0);
+			expect(seats[16]?.colorIndex).toBe(0);
+			const band = new SwarmBand({
+				seats,
+				models: {},
+				cwd: dir,
+				streamFn: fakeStream,
+				allTools: [],
+				model: () => MODEL,
+				resolveModel: () => MODEL,
+				canRunModel: () => true,
+				maxMessagesPerRun: 4,
+			});
+			expect(band.noteStore.maxNotes).toBe(120);
+			expect(band.deliver({ kind: "member", id: "w1" }, "lead", "direct").ok).toBe(true);
+			const receipt = band.deliver({ kind: "member", id: "w1" }, "all", "broadcast").receipts[0];
+			expect(receipt?.status).toBe("refused");
+			expect(receipt?.reason).toContain("costs 4");
 			band.off();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
@@ -597,6 +633,44 @@ describe("SwarmBand", () => {
 	});
 });
 
+describe("swarm status card", () => {
+	function statusOf(index: number, state: "idle" | "live" | "stopped" = "idle") {
+		return {
+			id: index === 0 ? "lead" : `w${index}`,
+			tag: index === 0 ? "lead" : `w${index}`,
+			role: index === 0 ? ("lead" as const) : ("implementer" as const),
+			colorIndex: index % 16,
+			modelRef: "session",
+			model: "test/model",
+			pendingRef: undefined,
+			state,
+			turns: 0,
+			costUSD: 0,
+			unpriced: false,
+			lastActivity: null,
+			messages: 0,
+		};
+	}
+
+	test("a 30-seat card caps rows at ten, keeps the lead and busy seats, and points to status full", () => {
+		const members = Array.from({ length: 30 }, (_, index) => statusOf(index, index === 27 ? "live" : "idle"));
+		const compact = compactStatusRows(members);
+		expect(compact.rows.length).toBe(10);
+		expect(compact.hidden).toBe(21);
+		expect(compact.rows[0]?.[0]).toContain("[lead]");
+		expect(compact.rows.some((row) => row[0].includes("[w27]"))).toBe(true);
+		expect(compact.rows[9]?.[1]).toContain("21 more seat(s)");
+		expect(compact.rows[9]?.[1]).toContain("/swarm status full");
+	});
+
+	test("small swarms show every seat in order with no more row", () => {
+		const members = Array.from({ length: 10 }, (_, index) => statusOf(index));
+		const compact = compactStatusRows(members);
+		expect(compact.hidden).toBe(0);
+		expect(compact.rows.map((row) => row[0])).toEqual(members.map((entry) => `[${entry.tag}] (${entry.role})`));
+	});
+});
+
 describe("createSwarmSurface", () => {
 	test("swaps guarded board tools into main and restores the stock tools on stop", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "lbb-swarm-mainboard-"));
@@ -641,6 +715,11 @@ describe("createSwarmSurface", () => {
 				initialAgents: 2,
 			});
 			surface.start("fix the parser");
+			surface.status(true);
+			expect(lines.some((line) => line.includes("Swarm seats (2):"))).toBe(true);
+			expect(lines.some((line) => line.includes("[w1]"))).toBe(true);
+			surface.status();
+			expect(lines.some((line) => line.includes("[lead]"))).toBe(true);
 			expect(tools.map((tool) => tool.name)).toEqual([
 				"Read",
 				"SwarmMessage",

@@ -56,6 +56,10 @@ export class SwarmNoteStore {
 		return this.#maxNoteChars;
 	}
 
+	get maxNotes(): number {
+		return this.#maxNotes;
+	}
+
 	get size(): number {
 		return this.#notes.length;
 	}

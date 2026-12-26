@@ -15,20 +15,20 @@ export const SPLATOON: Theme = deriveTheme(DARK_THEME, {
 	name: "splatoon",
 
 	text: "#f2f2f2",
-	textMuted: "#9b9bad",
+	textMuted: "#c4c4d4",
 	userInput: "#19d719",
-	thinking: "#9b9bad",
+	thinking: "#c4c4d4",
 
 	toolName: "#fa4d95",
-	toolArgs: "#9b9bad",
+	toolArgs: "#c4c4d4",
 	toolOutput: "#dcdce4",
-	toolBorder: "#7a2f52",
+	toolBorder: "#d56a9a",
 
 	success: "#19d719",
 	warning: "#ffe600",
 	error: "#ff2d2d",
-	permission: "#8a4dff",
-	pending: "#9b9bad",
+	permission: "#c084fc",
+	pending: "#c4c4d4",
 
 	diffAdded: "#19d719",
 	diffRemoved: "#ff2d2d",
@@ -40,19 +40,20 @@ export const SPLATOON: Theme = deriveTheme(DARK_THEME, {
 	syntax: {
 		keyword: "#fa4d95",
 		string: "#00e5ff",
-		comment: "#9b9bad",
+		comment: "#c4c4d4",
 		number: "#ffe600",
-		function: "#8a4dff",
+		function: "#c084fc",
 	},
 
 	tableHeader: "#fa4d95",
-	tableBorder: "#7a2f52",
+	tableBorder: "#d56a9a",
 
 	path: "#00e5ff",
 	link: "#00e5ff",
 	selection: "#fa4d95",
-	border: "#7a2f52",
+	border: "#d56a9a",
 	accent: "#fa4d95",
+	agent: "#00e5ff",
 
 	marks: { success: "✓", warning: "!", error: "✗", pending: "·", selected: "❯", tableColumn: "│" },
 	bold: { error: true, warning: false, success: false },

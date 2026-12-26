@@ -440,8 +440,8 @@ export const SettingsSchema = z.object({
 		.object({
 			/** Default true: /swarm and the dialog `swarm it` trigger are available. */
 			enabled: z.boolean().optional(),
-			/** Total agents including the lead; 2..8. */
-			agents: z.number().int().min(2).max(8).optional(),
+			/** Total agents including the lead; 2..30. */
+			agents: z.number().int().min(2).max(30).optional(),
 			/** Model refs keyed by seat id, role, or "worker"; default "session". */
 			models: z.record(z.string(), z.string()).optional(),
 			/** Worker conversation lifetime; "task" creates/destroys around a task. */

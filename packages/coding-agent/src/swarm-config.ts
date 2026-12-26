@@ -10,9 +10,9 @@
 
 export const SESSION_MODEL_REF = "session";
 export const SWARM_MIN_AGENTS = 2;
-export const SWARM_MAX_AGENTS = 8;
+export const SWARM_MAX_AGENTS = 30;
 export const DEFAULT_SWARM_AGENTS = 4;
-export const SWARM_TAG_COLOR_SLOTS = 8;
+export const SWARM_TAG_COLOR_SLOTS = 16;
 
 export const SWARM_ROLES = ["lead", "implementer", "verifier", "builder", "researcher", "worker"] as const;
 export type SwarmRole = (typeof SWARM_ROLES)[number];

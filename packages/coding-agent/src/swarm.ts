@@ -250,11 +250,27 @@ export function createSwarmNoteTool(
  * the deterministic pheromone recorder already wrote `verdict: "passed"`.
  * `TaskGet` and `TaskList` stay the stock read-only tools.
  */
-function createSwarmBoardTools(store: TaskStore, seat: SwarmSeat, seats: readonly SwarmSeat[]): AnyTool[] {
+interface BoardReadTools {
+	get: AnyTool;
+	list: AnyTool;
+}
+
+/** The stateless read-only board tools, built once and shared by every seat. */
+function swarmBoardReadTools(store: TaskStore): BoardReadTools {
 	const stock = createTaskTools(store);
 	const get = stock.find((tool) => tool.name === "TaskGet");
 	const list = stock.find((tool) => tool.name === "TaskList");
 	if (!get || !list) throw new Error("task tools are missing TaskGet or TaskList");
+	return { get, list };
+}
+
+function createSwarmBoardTools(
+	store: TaskStore,
+	seat: SwarmSeat,
+	seats: readonly SwarmSeat[],
+	readTools?: BoardReadTools,
+): AnyTool[] {
+	const { get, list } = readTools ?? swarmBoardReadTools(store);
 	const seatIds = seats.map((entry) => entry.id);
 	const lead = seat.role === "lead";
 	const failure = (text: string) => ({ content: [textContent(text)], isError: true });
@@ -563,6 +579,7 @@ export class SwarmBand {
 	readonly #members = new Map<string, MemberRuntime>();
 	readonly #mainTools: AnyTool[];
 	readonly #mainBoardTools: AnyTool[];
+	readonly #boardReadTools: BoardReadTools | undefined;
 	readonly #noteStore: SwarmNoteStore;
 	readonly #maxMessagesPerRun: number;
 	readonly #maxMessageChars: number;
@@ -571,6 +588,9 @@ export class SwarmBand {
 	#task = "";
 	#held = new Map<string, string[]>();
 	#watchdog: ReturnType<typeof setInterval> | undefined;
+	#lastStateAt = 0;
+	#stateTimer: ReturnType<typeof setTimeout> | undefined;
+	static readonly #STATE_INTERVAL_MS = 250;
 	readonly #context: SwarmContext;
 	#dispatcher: BlackboardDispatcher | undefined;
 	#pheromone: TaskPheromoneRecorder | undefined;
@@ -578,13 +598,16 @@ export class SwarmBand {
 	constructor(options: SwarmBandOptions) {
 		this.#options = options;
 		this.#seats = options.seats && options.seats.length > 0 ? options.seats : buildSwarmSeats(DEFAULT_SWARM_AGENTS);
+		this.#boardReadTools = options.taskStore ? swarmBoardReadTools(options.taskStore) : undefined;
 		this.#maxMessagesPerRun = Math.max(1, options.maxMessagesPerRun ?? DEFAULT_MAX_MESSAGES_PER_RUN);
 		this.#maxMessageChars = Math.max(1, options.maxMessageChars ?? DEFAULT_MAX_MESSAGE_CHARS);
 		this.#maxNotesPerRun = Math.max(1, options.maxNotesPerRun ?? DEFAULT_MAX_NOTES_PER_RUN);
 		this.#noteStore =
 			options.noteStore ??
 			new SwarmNoteStore({
-				maxNotes: options.maxNotes ?? DEFAULT_MAX_NOTES,
+				// A note board sized for a few seats would overwrite itself immediately
+				// in a 30-seat swarm; scale with the roster, with the old 30 as floor.
+				maxNotes: options.maxNotes ?? Math.max(DEFAULT_MAX_NOTES, this.#seats.length * 4),
 				maxNoteChars: options.maxNoteChars ?? DEFAULT_MAX_NOTE_CHARS,
 			});
 		this.#context = options.taskStore ? (options.context ?? "task") : "session";
@@ -614,9 +637,15 @@ export class SwarmBand {
 		// by the same guarded set seats use: the user-facing agent may still manage
 		// tasks, but cannot forge a verdict, edit dispatcher checks or bypass
 		// command evidence.
-		this.#mainBoardTools = options.taskStore
-			? createSwarmBoardTools(options.taskStore, { id: "main", tag: "main", role: "lead", colorIndex: 0 }, this.#seats)
-			: [];
+		this.#mainBoardTools =
+			options.taskStore && this.#boardReadTools
+				? createSwarmBoardTools(
+						options.taskStore,
+						{ id: "main", tag: "main", role: "lead", colorIndex: 0 },
+						this.#seats,
+						this.#boardReadTools,
+					)
+				: [];
 		this.#watchdog = this.#startWatchdog();
 		if (this.#context === "task" && options.taskStore) {
 			const seatIds = this.#seats.map((seat) => seat.id);
@@ -693,7 +722,7 @@ export class SwarmBand {
 				this.deliver({ kind: "user" }, seat.id, seatBriefing(seat, this.#seats, task));
 			}
 		}
-		this.#emitState();
+		this.#emitState(true);
 	}
 
 	deliver(from: SwarmSender, to: SwarmTarget, text: string, opts?: { wake?: boolean }): DeliveryOutcome {
@@ -780,6 +809,10 @@ export class SwarmBand {
 				clearInterval(this.#watchdog);
 				this.#watchdog = undefined;
 			}
+			if (this.#stateTimer !== undefined) {
+				clearTimeout(this.#stateTimer);
+				this.#stateTimer = undefined;
+			}
 			this.#dispatcher?.dispose();
 			this.#dispatcher = undefined;
 			for (const member of this.#members.values()) {
@@ -805,7 +838,7 @@ export class SwarmBand {
 			} catch {
 				// Stopping is not negotiable.
 			}
-			this.#emitState();
+			this.#emitState(true);
 		}
 		return this.status();
 	}
@@ -814,7 +847,6 @@ export class SwarmBand {
 		return this.#seats.map((seat) => {
 			const member = this.#members.get(seat.id);
 			if (!member) throw new Error(`swarm member missing at construction: ${seat.id}`);
-			const liveCost = this.#liveCost(member);
 			const model = member.session?.model ?? member.model;
 			return {
 				id: seat.id,
@@ -826,7 +858,7 @@ export class SwarmBand {
 				pendingRef: member.pendingRef,
 				state: member.state,
 				turns: member.turns,
-				costUSD: member.settledCostUSD + liveCost + member.offTranscriptUsage.state.totalCostUSD,
+				costUSD: this.#memberCost(member),
 				unpriced: model.pricing === undefined,
 				lastActivity: member.lastActivity,
 				messages: member.session?.messages.length ?? 0,
@@ -868,23 +900,55 @@ export class SwarmBand {
 		}
 	}
 
-	#emitState(): void {
-		try {
-			this.#options.onState?.({
-				task: this.#task,
-				active: this.#active,
-				at: new Date().toISOString(),
-				members: this.status(),
-			});
-		} catch {
-			// Book-keeping must not leash the swarm.
+	/**
+	 * Publish a state snapshot. Active snapshots are coalesced to 4 per second
+	 * so a 30-seat swarm does not rebuild and rewrite its ledger on every turn;
+	 * start and stop force an immediate snapshot.
+	 */
+	#emitState(force = false): void {
+		const publish = (): void => {
+			this.#stateTimer = undefined;
+			this.#lastStateAt = Date.now();
+			try {
+				this.#options.onState?.({
+					task: this.#task,
+					active: this.#active,
+					at: new Date().toISOString(),
+					members: this.status(),
+				});
+			} catch {
+				// Book-keeping must not leash the swarm.
+			}
+		};
+		if (force) {
+			if (this.#stateTimer !== undefined) {
+				clearTimeout(this.#stateTimer);
+				this.#stateTimer = undefined;
+			}
+			publish();
+			return;
+		}
+		const elapsed = Date.now() - this.#lastStateAt;
+		if (elapsed >= SwarmBand.#STATE_INTERVAL_MS) {
+			if (this.#stateTimer !== undefined) {
+				clearTimeout(this.#stateTimer);
+				this.#stateTimer = undefined;
+			}
+			publish();
+			return;
+		}
+		if (this.#stateTimer === undefined) {
+			this.#stateTimer = setTimeout(publish, SwarmBand.#STATE_INTERVAL_MS - elapsed);
+			this.#stateTimer.unref?.();
 		}
 	}
 
 	/** A broadcast costs one unit per recipient, so `all` is never a cheap way around the budget. */
 	#messageCost(from: SwarmSender, to: SwarmTarget): number {
 		if (to !== "all") return 1;
-		return Math.max(1, this.#recipientsFor(from, to).length);
+		// A broadcast consumes at least one full run's budget at scale, so it can
+		// never be a cheap way around the cap in a 30-seat swarm.
+		return Math.min(this.#maxMessagesPerRun, Math.max(1, this.#recipientsFor(from, to).length));
 	}
 
 	#policyRefusal(from: SwarmSender, to: SwarmTarget, text: string): string | undefined {
@@ -1213,7 +1277,7 @@ export class SwarmBand {
 			// cannot complete or edit another seat's task, change acceptance or
 			// commands, or declare a verdict the command evidence does not support.
 			table = table.filter((tool) => !(TASK_BOARD_TOOL_NAMES as readonly string[]).includes(tool.name));
-			table.push(...createSwarmBoardTools(this.#options.taskStore, seat, this.#seats));
+			table.push(...createSwarmBoardTools(this.#options.taskStore, seat, this.#seats, this.#boardReadTools));
 		}
 		const messageTool = createSwarmMessageTool(
 			(to, message, opts) => this.deliver({ kind: "member", id: seat.id }, to, message, opts),
@@ -1299,10 +1363,20 @@ export class SwarmBand {
 		}
 	}
 
+	#memberCost(member: MemberRuntime): number {
+		return member.settledCostUSD + this.#liveCost(member) + member.offTranscriptUsage.state.totalCostUSD;
+	}
+
+	#totalCost(): number {
+		let total = 0;
+		for (const member of this.#members.values()) total += this.#memberCost(member);
+		return total;
+	}
+
 	#checkBudget(): void {
 		const ceiling = this.#options.maxCostUSD;
 		if (ceiling === undefined || !this.#active) return;
-		const total = this.status().reduce((sum, entry) => sum + entry.costUSD, 0);
+		const total = this.#totalCost();
 		if (total <= ceiling) return;
 		const members = this.off();
 		this.#options.report?.(
@@ -1318,7 +1392,7 @@ export class SwarmBand {
 export type SwarmCommand =
 	| { kind: "start"; task: string }
 	| { kind: "off" }
-	| { kind: "status" }
+	| { kind: "status"; full?: boolean }
 	| { kind: "models" }
 	| { kind: "agents"; count?: number }
 	| { kind: "say"; target: string; text: string }
@@ -1327,7 +1401,7 @@ export type SwarmCommand =
 	| { kind: "usage" };
 
 export function swarmUsage(seats: readonly string[] = ["lead", "w1"]): string {
-	return `Usage: /swarm <task> · /swarm status · /swarm off · /swarm models · /swarm agents <${SWARM_MIN_AGENTS}-${SWARM_MAX_AGENTS}> · /swarm say <${seats.join("|")}|all> <text> · /swarm note [<tag>|all] <text> · /swarm notes [clear]`;
+	return `Usage: /swarm <task> · /swarm status [full] · /swarm off · /swarm models · /swarm agents <${SWARM_MIN_AGENTS}-${SWARM_MAX_AGENTS}> · /swarm say <${seats.join("|")}|all> <text> · /swarm note [<tag>|all] <text> · /swarm notes [clear]`;
 }
 
 export function parseSwarmCommand(arg: string, seatIds: readonly string[] = ["lead", "w1"]): SwarmCommand {
@@ -1335,6 +1409,7 @@ export function parseSwarmCommand(arg: string, seatIds: readonly string[] = ["le
 	if (trimmed === "") return { kind: "usage" };
 	if (trimmed === "off") return { kind: "off" };
 	if (trimmed === "status") return { kind: "status" };
+	if (trimmed === "status full") return { kind: "status", full: true };
 	if (trimmed === "models") return { kind: "models" };
 	if (trimmed === "notes") return { kind: "notes" };
 	if (trimmed === "notes clear") return { kind: "notes", clear: true };
