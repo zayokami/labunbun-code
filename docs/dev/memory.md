@@ -18,7 +18,7 @@ Memory is a prompt section and not a user message for one reason: the model has 
 - A file that does not fit contributes a prefix, cut without splitting a surrogate pair. Every farther file is omitted (`packages/coding-agent/src/memory.ts:353-359`, `:390-404`).
 - The note names the partial files and the omitted files. It names at most eight paths across both lists. A path is shortened relative to the cwd or home, stripped of control characters, and capped at 80 characters (`packages/coding-agent/src/memory.ts:67-70`, `:435-446`, `:461-473`).
 - The note describes the source. It does not ask the model to read the named files (`packages/coding-agent/src/memory.ts:455-460`, `:472`).
-- The loader reports the contributing files, the partial files, the omitted files, and a `truncated` flag (`packages/coding-agent/src/memory.ts:73-91`, `:551-558`).
+- The loader reports the contributing files, the partial files, the omitted files, a per-file expanded character count map (`sizes`), and a `truncated` flag (`packages/coding-agent/src/memory.ts:73-91`, `:551-558`). `MEMORY_TOTAL_CHAR_BUDGET` is the exported name of the 40,000-character cap.
 - A file or rules directory that exists and cannot be read contributes nothing, and is named instead: each failure is a warning beside those fields (`packages/coding-agent/src/memory.ts:83-90`, `:113-128`, `:273-300`). The three hosts say each once at startup as `Memory: <message>` — the REPL through its notice channel, `-p` and ACP on stderr (`packages/coding-agent/src/interactive.ts:932`, `packages/coding-agent/src/headless.ts:638`, `packages/coding-agent/src/acp.ts:1213`). A missing path is the ordinary empty answer and produces nothing.
 - A session with an untrusted project lists the files the gate holds back through a separate, un-gated reading of the same walk. The user tier is subtracted, because it still loads (`packages/coding-agent/src/memory.ts:601-621`).
 
@@ -49,14 +49,14 @@ Memory is a prompt section and not a user message for one reason: the model has 
 ## Quick notes and /memory
 
 - A line typed in the REPL that starts with `#` becomes a memory note. The handler appends it, loads the memory files again, swaps the live system prompt, and reports success (`packages/coding-agent/src/interactive.ts:2263-2281`).
-- The append writes one `- note` line to `<home>/.labunbun/MEMORY.md` (`packages/coding-agent/src/memory.ts:144-187`, `:173`).
+- The append writes one `- note` line to `<home>/.labunbun/MEMORY.md` (`packages/coding-agent/src/memory.ts:144-187`, `:173`). Whitespace is collapsed, an empty note and one over `MAX_MEMORY_NOTE_CHARS` (2,000) are refused, and an exact duplicate bullet already in the file returns `{ added: false }` instead of appending again. The live handler still reports `Already remembered` rather than `Remembered`.
 - The write refuses a symbolic link or a non-directory at `.labunbun`, and a symbolic link or a non-regular file at `MEMORY.md` (`packages/coding-agent/src/memory.ts:145-171`).
 - On POSIX the append also passes `O_NOFOLLOW` to `open` (`packages/coding-agent/src/memory.ts:127-128`, `:181-186`). Windows defines no such flag and its `open` rejects the numeric flags, so there the `lstat` guard is the defense (`packages/coding-agent/src/memory.ts:174-180`).
 - A refused or failed write throws. The REPL shows the error instead of reporting the note as saved (`packages/coding-agent/src/memory.ts:134-142`, `packages/coding-agent/src/interactive.ts:2278-2280`).
 - The re-read uses the same gated loader as startup, so a note cannot make an untrusted project memory file enter the prompt (`packages/coding-agent/src/interactive.ts:2267-2273`).
-- The live swap is `sessionRef?.setSystemPrompt(buildPrompt(memoryText))`. The note reaches the next request, not the next process, and a subagent spawned after it reads the same value (`packages/coding-agent/src/interactive.ts:2273-2277`, `:860-864`).
+- The live swap is `sessionRef?.setSystemPrompt(buildPrompt(memoryText))`. The note reaches the next request, not the next process, and a subagent spawned after it reads the same value (`packages/coding-agent/src/interactive.ts:2273-2277`, `:860-864`). The live `memoryFiles`, `memoryContent` and computed size are refreshed from the same load, so `/memory` and `/context` describe the prompt currently in force.
 - The shortcut exists in the REPL only. A `-p` run loads memory once (`packages/coding-agent/src/headless.ts:560`). An ACP session loads it once (`packages/coding-agent/src/acp.ts:1124`).
-- `/memory` accepts `rules`, `project`, or no argument. Any other argument prints the usage line (`packages/coding-agent/src/interactive.ts:4401-4406`).
+- `/memory` accepts `rules`, `project`, `status`, `reload`, or no argument. Any other argument prints the usage line (`packages/coding-agent/src/interactive.ts:4401-4406`). `status` prints a read-only report from a fresh `loadMemoryFiles` / `loadPathRules`: loaded files with expanded character counts, partial and omitted files, scoped rule globs, quick-note and duplicate counts, and withheld project files. `reload` re-reads memory and path rules into the live session, reseeds the path-rule injector from the current transcript, and swaps the system prompt; it is unavailable in a hand-built context, which says so.
 - With no argument, `/memory` opens `~/.labunbun/MEMORY.md` and creates it with a `# Memory` header when it is missing (`packages/coding-agent/src/interactive.ts:4438-4442`).
 - `/memory rules` opens `~/.labunbun/rules/` and creates the directory when it is missing (`packages/coding-agent/src/interactive.ts:4416-4420`).
 - `/memory project` opens the nearest project file that is in the prompt. `lastProjectMemoryFile` scans the loaded list from the end and skips the user MEMORY.md and the user rules directory (`packages/coding-agent/src/interactive.ts:2932-2940`, `:4419-4420`).
@@ -89,6 +89,8 @@ Memory is a prompt section and not a user message for one reason: the model has 
 - The selection itself is denied to project settings. A repository can ship style files behind the trust gate, but only the user's own settings can name the active style (`packages/coding-agent/src/settings.ts:488-494`).
 - `settings.language` is a free-text string (`packages/coding-agent/src/settings.ts:156-163`). The prompt uses it verbatim as `Answer in <language>.`, in place of the generic language line (`packages/coding-agent/src/system-prompt.ts:128-129`, `:51-59`).
 - The language setting is also denied to project settings (`packages/coding-agent/src/settings.ts:488-494`).
+
+- `/doctor` has a `Memory` row: loaded file count, characters against the budget, scoped-rule count, and warnings for truncation, unreadable files, or a scoped glob Bun cannot compile.
 
 ## Why
 

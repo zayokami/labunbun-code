@@ -259,6 +259,8 @@ import {
 	appendMemoryNoteAt,
 	loadMemoryFiles,
 	loadPathRules,
+	memoryNoteStats,
+	memoryStatusLines,
 	userMemoryPath,
 	userRulesDir,
 	withheldProjectMemoryFiles,
@@ -980,13 +982,15 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// replaces this after a successful append, so a note reaches the next request
 	// (and any subagent spawned afterwards) without a restart; a subagent's
 	// `systemPromptFor` reads it at spawn time.
+	let memoryContent = memory.content;
+	let memoryFiles = memory.files;
 	let memoryText = memory.content;
 	markStartup("memory loaded");
 
 	// Rules with a `paths:` frontmatter are not in `memoryText`: they attach to
 	// the first Read/Edit/Write of a matching file, and again after a compaction
-	// has replaced the result that carried them.
-	const pathRules = createPathRuleInjector({ cwd, home, rules: loadPathRules(cwd, home) });
+	// has replaced the result that carried them. Reassigned by `/memory reload`.
+	let pathRules = createPathRuleInjector({ cwd, home, rules: loadPathRules(cwd, home) });
 
 	// ---- model fallback chain ----
 	// Tracked, so `/cache` can report what the provider actually did with each
@@ -2692,18 +2696,21 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		onMemoryShortcut: (note) => {
 			if (!note) return;
 			try {
-				appendMemoryNoteAt(home, note);
+				const appended = appendMemoryNoteAt(home, note);
 				// Rebuild the prompt now that the note is on disk: the line below says
 				// it was remembered, and a model that only sees it after a restart
 				// would make that a claim about the next process rather than the next
 				// request. The re-read is the same gated loader startup used, so a
 				// project memory file cannot enter through this path without trust,
 				// and the result becomes the live value subagents read at spawn.
-				memoryText = loadMemoryFiles(cwd, home).content;
+				const loaded = loadMemoryFiles(cwd, home);
+				memoryText = loaded.content;
+				memoryContent = loaded.content;
+				memoryFiles = loaded.files;
 				// Before the session exists nothing has a prompt to swap; the note is
 				// still on disk and the startup build sees it.
 				sessionRef?.setSystemPrompt(buildPrompt(memoryText));
-				pushInfo(handle, `Remembered: ${note}`);
+				pushInfo(handle, appended.added ? `Remembered: ${note}` : `Already remembered: ${note}`);
 			} catch (error) {
 				// A refused or failed write is shown rather than reported as saved.
 				pushInfo(handle, `Could not remember: ${error instanceof Error ? error.message : String(error)}`);
@@ -2809,7 +2816,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				withheldStyles,
 				workflowDefinitions,
 				withheldWorkflows,
-				memoryFiles: memory.files,
+				memoryFiles,
 				subagents: subagentRegistry,
 				subagentControl,
 				pad,
@@ -2852,7 +2859,18 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				theme: resolvedTheme,
 				terminal,
 				refreshContextInfo,
-				memory: memory.content,
+				memory: memoryContent,
+				reloadMemory: () => {
+					const loaded = loadMemoryFiles(cwd, home);
+					const rules = loadPathRules(cwd, home);
+					memoryText = loaded.content;
+					memoryContent = loaded.content;
+					memoryFiles = loaded.files;
+					pathRules = createPathRuleInjector({ cwd, home, rules });
+					pathRules.seed(sessionRef?.messages ?? []);
+					sessionRef?.setSystemPrompt(buildPrompt(memoryText));
+					return { ...loaded, scopedRules: rules.length };
+				},
 				hotSwapSession,
 				switchModel,
 				thinkingLevel: () => thinkingLevel,
@@ -3789,6 +3807,19 @@ interface AppCommandContext {
 	 * Optional for the same hand-built-context reason as `withheldMemory`.
 	 */
 	memoryFiles?: string[];
+	/**
+	 * Re-read memory and path-scoped rules into the live session. Only the
+	 * interactive host can do this: it owns the running session and the path
+	 * rule injector. Absent for a hand-built context or a host with no REPL.
+	 */
+	reloadMemory?: () => {
+		content: string;
+		files: string[];
+		partialFiles?: string[];
+		omittedFiles?: string[];
+		warnings: string[];
+		scopedRules: number;
+	};
 	/**
 	 * How `/memory` hands a path to the user's editor. A field so a test can
 	 * watch the call instead of spawning a terminal editor. Optional for the
@@ -5226,14 +5257,48 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 		}
 		case "/memory": {
 			const [, arg] = text.split(/\s+/);
-			if (arg !== undefined && arg !== "rules" && arg !== "project") {
-				pushInfo(ctx.handle, "Usage: /memory [rules|project]");
+			if (arg !== undefined && arg !== "rules" && arg !== "project" && arg !== "status" && arg !== "reload") {
+				pushInfo(ctx.handle, "Usage: /memory [rules|project|status|reload]");
 				return true;
 			}
 			// A hand-built context may not name a home; these are the user's own
 			// files, which live under the real home when none was named — the same
 			// default the other user-owned seams (MCP approvals) take.
 			const home = ctx.home ?? homedir();
+			if (arg === "status") {
+				const cwd = ctx.cwd ?? home;
+				const loaded = loadMemoryFiles(cwd, home);
+				const scopedRules = loadPathRules(cwd, home);
+				pushInfo(
+					ctx.handle,
+					memoryStatusLines({
+						loaded,
+						scopedRules,
+						notes: memoryNoteStats(home),
+						withheld: ctx.withheldMemory,
+						cwd,
+						home,
+					}).join("\n"),
+				);
+				return true;
+			}
+			if (arg === "reload") {
+				if (!ctx.reloadMemory) {
+					pushInfo(ctx.handle, "Memory reload is only available in an interactive session.");
+					return true;
+				}
+				try {
+					const loaded = ctx.reloadMemory();
+					const warnings = loaded.warnings.length > 0 ? ` Warning: ${loaded.warnings.join("; ")}` : "";
+					pushInfo(
+						ctx.handle,
+						`Memory reloaded: ${loaded.files.length} file${loaded.files.length === 1 ? "" : "s"}, ${loaded.scopedRules} scoped rule${loaded.scopedRules === 1 ? "" : "s"}.${warnings}`,
+					);
+				} catch (error) {
+					pushInfo(ctx.handle, `Memory reload failed: ${error instanceof Error ? error.message : String(error)}`);
+				}
+				return true;
+			}
 			// The editor seam: production spawns the user's editor (`openInEditor`),
 			// a hand-built context substitutes one that watches the call.
 			const openEditor = ctx.openEditor ?? openInEditor;

@@ -62,8 +62,11 @@ export function userRulesDir(home: string): string {
 	return join(home, ".labunbun", "rules");
 }
 
-const MAX_TOTAL_CHARS = 40_000;
+export const MEMORY_TOTAL_CHAR_BUDGET = 40_000;
+const MAX_TOTAL_CHARS = MEMORY_TOTAL_CHAR_BUDGET;
 const MAX_INCLUDE_DEPTH = 5;
+/** A single `#` note is a short reminder, not a document to append to memory. */
+export const MAX_MEMORY_NOTE_CHARS = 2_000;
 /** How many paths a completeness note may name, across both lists. */
 const MAX_NOTICE_PATHS = 8;
 /** A displayed path is capped so one pathological name cannot crowd out the note. */
@@ -79,6 +82,8 @@ export interface MemoryLoadResult {
 	partialFiles?: string[];
 	/** Files left out entirely, in render order. */
 	omittedFiles?: string[];
+	/** Expanded characters each rendered file contributed, keyed by its path. */
+	sizes?: Record<string, number>;
 	/**
 	 * Memory or rules files that are present but could not be read.
 	 *
@@ -148,7 +153,12 @@ const O_NOFOLLOW_OR_ZERO: number = constants.O_NOFOLLOW ?? 0;
  * the defense. A refusal throws rather than being swallowed: a note the user
  * believes was saved and was not is worse than an error line.
  */
-export function appendMemoryNoteAt(home: string, note: string): void {
+export function appendMemoryNoteAt(home: string, note: string): { added: boolean } {
+	const normalized = note.replace(/\s+/g, " ").trim();
+	if (normalized.length === 0) throw new Error("Refusing to write an empty memory note.");
+	if (normalized.length > MAX_MEMORY_NOTE_CHARS) {
+		throw new Error(`Refusing to write a memory note longer than ${MAX_MEMORY_NOTE_CHARS} characters.`);
+	}
 	const dir = join(home, ".labunbun");
 	try {
 		const dirStats = lstatSync(dir);
@@ -177,13 +187,20 @@ export function appendMemoryNoteAt(home: string, note: string): void {
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
 
-	const line = `- ${note}\n`;
+	// A note that is already in the user memory is not written again: the `#`
+	// shortcut is easy to repeat, and duplicate bullets only spend budget and
+	// make the memory harder to scan.
+	const existing = readIfExists(path);
+	const line = `- ${normalized}\n`;
+	if (existing?.split(/\r?\n/).some((candidate) => candidate.trim() === `- ${normalized}`)) {
+		return { added: false };
+	}
 	if (O_NOFOLLOW_OR_ZERO === 0) {
 		// Windows: no `O_NOFOLLOW` to pass, and its `open` does not take the
 		// numeric flag set at all (Bun answers EINVAL). The `lstat` guard above
 		// is the defense there; the write itself is the plain append.
 		appendFileSync(path, line, "utf8");
-		return;
+		return { added: true };
 	}
 	const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | O_NOFOLLOW_OR_ZERO, 0o666);
 	try {
@@ -191,6 +208,32 @@ export function appendMemoryNoteAt(home: string, note: string): void {
 	} finally {
 		closeSync(fd);
 	}
+	return { added: true };
+}
+
+export interface MemoryNoteStats {
+	/** Bullet lines in the user's MEMORY.md, duplicates included. */
+	notes: number;
+	/** Repeated bullet lines beyond the first. */
+	duplicates: number;
+}
+
+/** Count the user's `#` note lines, including repeated bullets. */
+export function memoryNoteStats(home: string): MemoryNoteStats {
+	const text = readIfExists(userMemoryPath(home)) ?? "";
+	const seen = new Set<string>();
+	let notes = 0;
+	let duplicates = 0;
+	for (const raw of text.split(/\r?\n/)) {
+		const line = raw.trim();
+		if (!line.startsWith("- ")) continue;
+		const note = line.slice(2).trim();
+		if (note.length === 0) continue;
+		notes++;
+		if (seen.has(note)) duplicates++;
+		else seen.add(note);
+	}
+	return { notes, duplicates };
 }
 
 /**
@@ -557,8 +600,56 @@ export function loadMemoryFiles(cwd: string, home = homedir()): MemoryLoadResult
 		truncated,
 		partialFiles: partialRender,
 		omittedFiles: omittedRender,
+		sizes: Object.fromEntries(rendered.map((part) => [part.path, part.content.length])),
 		warnings,
 	};
+}
+
+/**
+ * One `/memory status` report: what is loaded, what was cut or withheld, which
+ * rules are scoped, and whether the quick-note list has grown duplicates.
+ * Read-only and formatted from the loader's own answer, so the screen cannot
+ * disagree with the prompt about what made it in.
+ */
+export function memoryStatusLines(input: {
+	loaded: MemoryLoadResult;
+	scopedRules: readonly PathRule[];
+	notes: MemoryNoteStats;
+	withheld?: readonly string[];
+	cwd: string;
+	home: string;
+}): string[] {
+	const { loaded, scopedRules, notes, withheld = [], cwd, home } = input;
+	const lines: string[] = [
+		`Memory: ${loaded.files.length} file${loaded.files.length === 1 ? "" : "s"} loaded, ` +
+			`${loaded.content.length}/${MEMORY_TOTAL_CHAR_BUDGET} chars${loaded.truncated ? " (truncated)" : ""}`,
+	];
+	const partial = new Set(loaded.partialFiles ?? []);
+	for (const file of loaded.files) {
+		const size = loaded.sizes?.[file];
+		lines.push(
+			`  ${displayMemoryPath(file, cwd, home)}${size === undefined ? "" : ` — ${size} chars`}${partial.has(file) ? " (partial)" : ""}`,
+		);
+	}
+	for (const file of loaded.omittedFiles ?? []) lines.push(`  not loaded: ${displayMemoryPath(file, cwd, home)}`);
+	if (scopedRules.length === 0) {
+		lines.push("Scoped rules: none");
+	} else {
+		lines.push(`Scoped rules: ${scopedRules.length} (loaded on matching Read/Edit/Write)`);
+		for (const rule of scopedRules) {
+			lines.push(`  ${displayMemoryPath(rule.file, cwd, home)} — ${rule.patterns.join(", ")}`);
+		}
+	}
+	lines.push(
+		`Quick notes: ${notes.notes}${notes.duplicates > 0 ? ` (${notes.duplicates} duplicate line${notes.duplicates === 1 ? "" : "s"})` : ""}`,
+	);
+	if (withheld.length > 0) {
+		lines.push(
+			`Withheld: ${withheld.length} project memory file${withheld.length === 1 ? "" : "s"} not loaded (trust gate) — /agents approve, then restart`,
+		);
+	}
+	for (const warning of loaded.warnings) lines.push(`Warning: ${warning}`);
+	return lines;
 }
 
 /**

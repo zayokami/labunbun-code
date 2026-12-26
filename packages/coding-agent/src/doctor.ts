@@ -30,6 +30,7 @@ import {
 } from "@labunbun/tui";
 import type { SubscriptionSignIns } from "./credential-presence.ts";
 import { changedBindings, type PadConfig, padConfirmGlyph } from "./gamepad-runtime.ts";
+import { loadMemoryFiles, loadPathRules, MEMORY_TOTAL_CHAR_BUDGET } from "./memory.ts";
 import { loadOutputStyles, resolveOutputStyle } from "./output-styles.ts";
 import { networkAxisFrom, type Settings } from "./settings.ts";
 import { loadThemeFiles, resolveTheme } from "./theme-file.ts";
@@ -236,6 +237,37 @@ export async function runDoctorChecks(
 		name: "Settings",
 		status: found.length > 0 ? "ok" : "warn",
 		detail: found.length > 0 ? found.join(", ") : "no settings files (all defaults)",
+	});
+
+	// Memory and scoped rules: what actually reaches the prompt, and whether
+	// the rules that load lazily have globs Bun can compile. A bad glob is a
+	// rule that will simply never attach; making it visible here beats waiting
+	// for the model to miss an instruction nobody can see is missing.
+	const loadedMemory = loadMemoryFiles(cwd, home);
+	const scopedRules = loadPathRules(cwd, home);
+	const invalidGlobs: string[] = [];
+	for (const rule of scopedRules) {
+		for (const pattern of rule.patterns) {
+			try {
+				new Bun.Glob(pattern);
+			} catch {
+				invalidGlobs.push(`${rule.file} (${pattern})`);
+			}
+		}
+	}
+	const memoryIssues: string[] = [];
+	if (loadedMemory.truncated) memoryIssues.push("truncated at the memory budget");
+	if (loadedMemory.warnings.length > 0) memoryIssues.push(`${loadedMemory.warnings.length} unreadable file(s)`);
+	if (invalidGlobs.length > 0) memoryIssues.push(`${invalidGlobs.length} invalid glob(s)`);
+	const memoryDetail =
+		`${loadedMemory.files.length} file${loadedMemory.files.length === 1 ? "" : "s"}, ` +
+		`${loadedMemory.content.length}/${MEMORY_TOTAL_CHAR_BUDGET} chars · ${scopedRules.length} scoped rule${scopedRules.length === 1 ? "" : "s"}` +
+		(memoryIssues.length > 0 ? ` — ${memoryIssues.join("; ")}` : "") +
+		(invalidGlobs.length > 0 ? `: ${invalidGlobs.slice(0, 3).join(", ")}` : "");
+	checks.push({
+		name: "Memory",
+		status: memoryIssues.length > 0 ? "warn" : "ok",
+		detail: memoryDetail,
 	});
 
 	// Output style: `settings.outputStyle` names a file, so a name that matches

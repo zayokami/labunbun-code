@@ -18,6 +18,9 @@ import {
 	buildTruncationNotice,
 	expandIncludes,
 	loadMemoryFiles,
+	MAX_MEMORY_NOTE_CHARS,
+	MEMORY_TOTAL_CHAR_BUDGET,
+	memoryNoteStats,
 	selectMemoryContent,
 	userMemoryPath,
 	userRulesDir,
@@ -397,6 +400,29 @@ describe("appendMemoryNoteAt", () => {
 		const result = loadMemoryFiles(cwd, home);
 		expect(result.content).toContain("- live note");
 		expect(result.files).toContain(userMemoryPath(home));
+		expect(result.sizes?.[userMemoryPath(home)]).toBeGreaterThan(0);
+	});
+
+	test("collapses whitespace and refuses an exact duplicate instead of appending it again", () => {
+		const home = tempDir("lbb-memnote-dup-");
+		expect(appendMemoryNoteAt(home, "  use   tabs  ")).toEqual({ added: true });
+		expect(appendMemoryNoteAt(home, "use tabs")).toEqual({ added: false });
+		expect(readFileSync(userMemoryPath(home), "utf8")).toBe("- use tabs\n");
+		expect(memoryNoteStats(home)).toEqual({ notes: 1, duplicates: 0 });
+	});
+
+	test("rejects an empty note and one over the single-note cap", () => {
+		const home = tempDir("lbb-memnote-long-");
+		expect(() => appendMemoryNoteAt(home, "   ")).toThrow(/empty memory note/);
+		expect(() => appendMemoryNoteAt(home, "x".repeat(MAX_MEMORY_NOTE_CHARS + 1))).toThrow(/longer than/);
+		expect(existsSync(userMemoryPath(home))).toBe(false);
+	});
+
+	test("stats count repeated bullet lines in an existing memory file", () => {
+		const home = tempDir("lbb-memnote-stats-");
+		mkdirSync(join(home, ".labunbun"), { recursive: true });
+		writeFileSync(userMemoryPath(home), "- one\n- two\n- one\nnot a note\n- two\n");
+		expect(memoryNoteStats(home)).toEqual({ notes: 4, duplicates: 2 });
 	});
 
 	test("the # shortcut writes through the injected home and refreshes the live prompt", () => {
@@ -419,7 +445,7 @@ describe("appendMemoryNoteAt", () => {
 		expect(end).toBeGreaterThan(start);
 		const handler = source.slice(start, end);
 		const appendAt = handler.indexOf("appendMemoryNoteAt(home, note)");
-		const loadAt = handler.indexOf("loadMemoryFiles(cwd, home).content");
+		const loadAt = handler.indexOf("loadMemoryFiles(cwd, home)");
 		const setAt = handler.indexOf("setSystemPrompt(buildPrompt(");
 		const sayAt = handler.indexOf("Remembered:");
 		expect(appendAt).toBeGreaterThan(-1);
@@ -757,6 +783,50 @@ describe("/memory", () => {
 		expect(handleAppCommand("/memory sideways", h.ctx)).toBe(true);
 
 		expect(opened).toEqual([]);
-		expect(h.lines()).toContain("Usage: /memory [rules|project]");
+		expect(h.lines()).toContain("Usage: /memory [rules|project|status|reload]");
+	});
+
+	test("status reports loaded files, scoped rules, notes and withheld memory", () => {
+		const home = tempDir("lbb-memstatus-home-");
+		const cwd = join(home, "project");
+		mkdirSync(join(cwd, ".labunbun", "rules"), { recursive: true });
+		mkdirSync(join(home, ".labunbun", "rules"), { recursive: true });
+		writeFileSync(userMemoryPath(home), "- one\n- one\n");
+		writeFileSync(join(home, ".labunbun", "rules", "global.md"), "GLOBAL");
+		writeFileSync(join(cwd, "AGENTS.md"), "PROJECT");
+		writeFileSync(join(cwd, ".labunbun", "rules", "api.md"), "---\npaths:\n  - src/api/**\n---\nAPI RULE\n");
+		approveProjectDefinitions(cwd, ["memory"], home);
+		const opened: OpenedCall[] = [];
+		const h = memoryCtx(home, opened);
+		h.ctx.cwd = cwd;
+		h.ctx.withheldMemory = [join(cwd, "untrusted.md")];
+
+		expect(handleAppCommand("/memory status", h.ctx)).toBe(true);
+
+		const text = h.lines();
+		expect(text).toContain("Memory: 3 files loaded");
+		expect(text).toContain(`/${MEMORY_TOTAL_CHAR_BUDGET} chars`);
+		expect(text).toContain("Scoped rules: 1 (loaded on matching Read/Edit/Write)");
+		expect(text).toContain("src/api/**");
+		expect(text).toContain("Quick notes: 2 (1 duplicate line)");
+		expect(text).toContain("Withheld: 1 project memory file");
+		expect(opened).toEqual([]);
+	});
+
+	test("reload asks the live host and reports what came back; without one it says so", () => {
+		const home = tempDir("lbb-memreload-home-");
+		const opened: OpenedCall[] = [];
+		const h = memoryCtx(home, opened);
+		expect(handleAppCommand("/memory reload", h.ctx)).toBe(true);
+		expect(h.lines()).toContain("Memory reload is only available in an interactive session");
+
+		h.ctx.reloadMemory = () => ({
+			content: "x",
+			files: [userMemoryPath(home)],
+			warnings: [],
+			scopedRules: 2,
+		});
+		expect(handleAppCommand("/memory reload", h.ctx)).toBe(true);
+		expect(h.lines()).toContain("Memory reloaded: 1 file, 2 scoped rules.");
 	});
 });

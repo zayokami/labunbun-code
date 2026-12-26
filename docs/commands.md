@@ -74,7 +74,7 @@ Use these commands in the terminal. Type `?` for the full key list overlay, or `
 | `/todo` | Show the full task board: every task, its status, owner, blockers, and description. |
 | `/mcp [approve <name>\|prompts <server>\|prompt <server> <name>\|resources <server>\|resource <server> <uri>]` | List the MCP servers, approve one, or read a prompt or a resource. |
 | `/activity [7d\|30d\|all]` | Show the days that you used this, and the current streak. |
-| `/memory [rules\|project]` | Open your memory files in your editor. Without an editor, print their paths. |
+| `/memory [rules\|project\|status\|reload]` | Open your memory files in your editor; `status` prints loaded files, budget, scoped rules and quick notes; `reload` re-reads memory and path rules into the live session. Without an editor, print their paths. |
 | `/config` | Set up providers, API keys, custom endpoints, and model discovery. |
 | `/think [level]` | Set how hard the model thinks. The values are `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
 | `/tokens [k\|mtok]` | Show or change the unit of the token counts. The value `mtok` writes counts of one million and above as `849.9 MTok`. Without an argument, the command toggles the unit. |
