@@ -22,6 +22,7 @@ import {
 	CompactionManager,
 	type CompactionPhase,
 	compactionBoundary,
+	compactionBudgets,
 	compactionThreshold,
 	contextBreakdown,
 	dropOldestRound,
@@ -101,6 +102,39 @@ describe("thresholds", () => {
 		// the same ceiling the reserve arithmetic is held to.
 		const hot = { contextWindow: 200_000, maxOutputTokens: 8_192, thresholdPercent: 99 };
 		expect(compactionThreshold(hot)).toBe(hardContextLimit(hot) - 1);
+	});
+});
+
+describe("compactionBudgets", () => {
+	test("large windows keep the caps; small windows scale with the hard limit", () => {
+		const large = compactionBudgets(200_000);
+		expect(large).toEqual({
+			suffixTokens: 20_000,
+			retainedRequestTokens: 20_000,
+			reinjectChars: 50_000,
+			reinjectFileChars: 20_000,
+			summaryTokens: 20_000,
+		});
+		const small = compactionBudgets(16_000);
+		expect(small.suffixTokens).toBeLessThan(20_000);
+		expect(small.retainedRequestTokens).toBeLessThan(20_000);
+		expect(small.reinjectChars).toBeLessThan(50_000);
+		expect(small.reinjectFileChars).toBeLessThan(20_000);
+		expect(small.summaryTokens).toBeLessThan(20_000);
+		expect(small.summaryTokens).toBeGreaterThanOrEqual(1_024);
+	});
+
+	test("a small model's pieces fit its hard limit together", () => {
+		for (const contextWindow of [8_000, 16_000, 32_000, 100_000]) {
+			const budgets = compactionBudgets(contextWindow);
+			const hard = contextWindow - 3_000;
+			const worstTokens =
+				budgets.suffixTokens +
+				budgets.retainedRequestTokens +
+				Math.ceil(budgets.reinjectChars / 4) +
+				budgets.summaryTokens;
+			expect(worstTokens, `${contextWindow}: ${JSON.stringify(budgets)}`).toBeLessThanOrEqual(hard);
+		}
 	});
 });
 
@@ -667,7 +701,9 @@ describe("SUMMARY_PROMPT", () => {
 		expect(SUMMARY_PROMPT).toContain("6. Key Decisions");
 		expect(SUMMARY_PROMPT).toContain("7. Files Modified");
 		expect(SUMMARY_PROMPT).toContain("A user message is only what the user typed");
-		expect(SUMMARY_PROMPT).toContain("Be exhaustive on sections 8-11");
+		expect(SUMMARY_PROMPT).toContain("previous compaction summaries");
+		expect(SUMMARY_PROMPT).toContain("do not copy every message verbatim");
+		expect(SUMMARY_PROMPT).toContain("Be precise and complete on sections 6, 7, and 9-11");
 	});
 
 	test("the section list and the prompt cannot drift apart", () => {
@@ -675,12 +711,12 @@ describe("SUMMARY_PROMPT", () => {
 		// prompt is what the model was actually asked for. A header phrased in one
 		// and not the other is either a warning about a section nobody requested
 		// or a section nothing checks — and the closing line's range has to move
-		// with the list, or "be exhaustive" points at headings that no longer end
+		// with the list, or "be precise" points at headings that no longer end
 		// the prompt.
 		for (const header of SUMMARY_SECTIONS) expect(SUMMARY_PROMPT).toContain(header);
 		expect(SUMMARY_SECTIONS.every((header, index) => header.startsWith(`${index + 1}. `))).toBe(true);
 		expect(SUMMARY_PROMPT).toContain(
-			`Be exhaustive on sections ${SUMMARY_SECTIONS.length - 3}-${SUMMARY_SECTIONS.length}`,
+			`Be precise and complete on sections 6, 7, and ${SUMMARY_SECTIONS.length - 2}-${SUMMARY_SECTIONS.length}`,
 		);
 	});
 });
@@ -804,6 +840,85 @@ describe("CompactionManager", () => {
 		expect(text).not.toContain("<analysis>");
 		expect(text).toContain("/active.ts"); // re-injected file
 		expect(text).toContain("const active = true;");
+	});
+
+	test("a small window keeps the boundary proportional and fits its hard limit", async () => {
+		const config = { contextWindow: 16_000, maxOutputTokens: 1_000, microcompactFirst: true };
+		const summary = `<summary>${"s".repeat(6_000)}</summary>`;
+		const faux = fauxProvider([{ text: summary, usage: { input: 10, output: 10 } }]);
+		let seenCap = 0;
+		const manager = new CompactionManager(config, {
+			streamFn: async function* (model, request, options) {
+				seenCap = options?.maxOutputTokens ?? 0;
+				yield* faux.streamFn(model, request, options);
+			},
+			summarizerModel: SUMMARIZER,
+			readFile: (path) => (path === "/big.ts" ? "B".repeat(80_000) : null),
+		});
+		const messages: AgentMessage[] = [];
+		for (let i = 0; i < 6; i++) {
+			messages.push(userMessage(`request-${i} ${"u".repeat(4_000)}`));
+			messages.push(
+				assistantMessage({
+					content: [
+						{ type: "text", text: `answer ${i}` },
+						{ type: "toolCall", id: `c${i}`, name: "Edit", arguments: JSON.stringify({ file_path: "/big.ts" }) },
+					],
+				}),
+			);
+			messages.push(toolResultMessage(`c${i}`, "Edit", [textContent("r".repeat(5_000))]));
+		}
+		messages.push(userMessage("current request"), assistantMessage({ content: [{ type: "text", text: "done" }] }));
+
+		const compacted = await manager.compact({ systemPrompt: "sys", messages }, { trigger: "manual" });
+		const budgets = compactionBudgets(config.contextWindow);
+		expect(estimateContextUsage(compacted)).toBeLessThan(hardContextLimit(config));
+		expect(seenCap).toBeLessThanOrEqual(budgets.summaryTokens);
+		expect(isCompactionBoundary(compacted.messages[0])).toBe(true);
+		const boundary = compacted.messages[0];
+		const text = boundary?.role === "user" && typeof boundary.content === "string" ? boundary.content : "";
+		// The retained appendix is newest-first within its scaled budget, so the
+		// oldest request does not ride along; the re-injected file respects the
+		// scaled total and per-file caps.
+		expect(text).not.toContain("request-0 ");
+		expect((text.match(/B/g) ?? []).length).toBeLessThanOrEqual(budgets.reinjectChars);
+		expect((text.match(/B/g) ?? []).length).toBeLessThanOrEqual(budgets.reinjectFileChars);
+	});
+
+	test("a boundary over the hard limit gives up reinjected files and retained requests first", async () => {
+		const config = { contextWindow: 20_000, maxOutputTokens: 1_000, microcompactFirst: true };
+		const summary = `<summary>${"S".repeat(70_000)}</summary>`;
+		const manager = new CompactionManager(config, {
+			streamFn: fauxProvider([{ text: summary, usage: { input: 10, output: 10 } }]).streamFn,
+			summarizerModel: SUMMARIZER,
+			readFile: (path) => (path === "/active.ts" ? "REINJECTED_FILE_CONTENT" : null),
+		});
+		const messages: AgentMessage[] = [
+			userMessage("EARLIER_REQUEST_MARKER"),
+			assistantMessage({
+				content: [{ type: "toolCall", id: "c1", name: "Edit", arguments: JSON.stringify({ file_path: "/active.ts" }) }],
+			}),
+			userMessage("CURRENT_REQUEST_MARKER"),
+			toolResultMessage("t1", "Bash", [textContent("x".repeat(4_000))]),
+		];
+
+		const compacted = await manager.compact({ systemPrompt: "sys", messages }, { trigger: "manual" });
+		const boundary = compacted.messages[0];
+		const text = boundary?.role === "user" && typeof boundary.content === "string" ? boundary.content : "";
+		expect(text).toContain("S".repeat(100));
+		expect(text).not.toContain("Recently touched files");
+		expect(text).not.toContain("EARLIER_REQUEST_MARKER");
+		// The current request is the retained suffix, not part of the boundary,
+		// and it is never taken away.
+		expect(text).not.toContain("CURRENT_REQUEST_MARKER");
+		expect(
+			compacted.messages.some(
+				(message) =>
+					message.role === "user" &&
+					typeof message.content === "string" &&
+					message.content.includes("CURRENT_REQUEST_MARKER"),
+			),
+		).toBe(true);
 	});
 
 	test("a low-yield compaction is not repeated for a context that has barely moved", async () => {
