@@ -263,7 +263,18 @@ def env_for(home: Path, term: str) -> dict[str, str]:
             "TERM": term,
         }
     )
-    for key in ("NO_COLOR", "COLORTERM", "TERM_PROGRAM", "LABUNBUN_TERM"):
+    # The smoke runs under a real PTY, even when the runner sets CI. Ink treats
+    # CI as a request for non-interactive output and would never draw a live
+    # prompt on the pty, so the child must not inherit that signal.
+    for key in (
+        "CI",
+        "CONTINUOUS_INTEGRATION",
+        "GITHUB_ACTIONS",
+        "NO_COLOR",
+        "COLORTERM",
+        "TERM_PROGRAM",
+        "LABUNBUN_TERM",
+    ):
         env.pop(key, None)
     return env
 
