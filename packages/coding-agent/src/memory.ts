@@ -237,6 +237,118 @@ export function memoryNoteStats(home: string): MemoryNoteStats {
 }
 
 /**
+ * Rewrite the user memory with duplicate bullets removed and bullet whitespace
+ * collapsed. Headings and non-bullet lines are left as written; the first
+ * occurrence of a note wins. Returns the original text unchanged when nothing
+ * needed tidying, so the caller can skip a write.
+ */
+export function tidyMemoryContent(content: string): { content: string; removedDuplicates: number } {
+	const seen = new Set<string>();
+	let removedDuplicates = 0;
+	const lines: string[] = [];
+	for (const raw of content.split(/\r?\n/)) {
+		const line = raw.trimEnd();
+		const bullet = /^\s*-\s+(.*)$/.exec(line);
+		if (bullet) {
+			const note = (bullet[1] ?? "").replace(/\s+/g, " ").trim();
+			if (note.length === 0) continue;
+			if (seen.has(note)) {
+				removedDuplicates++;
+				continue;
+			}
+			seen.add(note);
+			lines.push(`- ${note}`);
+			continue;
+		}
+		lines.push(line);
+	}
+	if (removedDuplicates === 0) return { content, removedDuplicates: 0 };
+	return { content: lines.join("\n"), removedDuplicates };
+}
+
+/** Validate and write the user memory file in place (no symlink following). */
+export function writeUserMemoryAt(home: string, content: string): void {
+	const dir = join(home, ".labunbun");
+	try {
+		const dirStats = lstatSync(dir);
+		if (dirStats.isSymbolicLink()) throw new Error(`Refusing to write memory: ${dir} is a symbolic link.`);
+		if (!dirStats.isDirectory()) throw new Error(`Refusing to write memory: ${dir} is not a directory.`);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		mkdirSync(dir, { recursive: true });
+	}
+	const path = join(dir, "MEMORY.md");
+	try {
+		const stats = lstatSync(path);
+		if (stats.isSymbolicLink()) throw new Error(`Refusing to write memory: ${path} is a symbolic link.`);
+		if (!stats.isFile()) throw new Error(`Refusing to write memory: ${path} is not a regular file.`);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	if (O_NOFOLLOW_OR_ZERO === 0) {
+		writeFileSync(path, content, "utf8");
+		return;
+	}
+	const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | O_NOFOLLOW_OR_ZERO, 0o666);
+	try {
+		writeFileSync(fd, content, "utf8");
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** Remove duplicate bullet notes from the user's memory file; returns what changed. */
+export function tidyMemoryFileAt(home: string): { removedDuplicates: number; notes: number } {
+	const path = userMemoryPath(home);
+	const current = readIfExists(path) ?? "";
+	const tidied = tidyMemoryContent(current);
+	if (tidied.removedDuplicates > 0) writeUserMemoryAt(home, tidied.content);
+	return { removedDuplicates: tidied.removedDuplicates, notes: memoryNoteStats(home).notes };
+}
+
+const PROMOTION_SECTIONS = ["Key Decisions", "User Requests and Intent", "Primary Request and Intent"];
+
+/**
+ * Pull durable-looking lines out of the most recent compaction summary, for
+ * `/memory promote` to offer. Only explicit decision/intent sections are read;
+ * pending tasks, next steps and file lists are transient work state. The
+ * result is a proposal, never written without the caller's selection.
+ */
+export function memoryCandidatesFromSummary(summary: string, limit = 8): string[] {
+	const lines = summary.split(/\r?\n/);
+	let section = "";
+	const picked: string[] = [];
+	const seen = new Set<string>();
+	const header = /^\s*\d+\.\s*([^:]+?)\s*:?\s*$/;
+	const flush = (raw: string): void => {
+		if (!PROMOTION_SECTIONS.includes(section)) return;
+		const item = raw
+			.replace(/^\s*(?:[-*]|\d+[.)])\s+/, "")
+			.replace(/\s+/g, " ")
+			.trim();
+		if (item.length < 8 || item.length > MAX_MEMORY_NOTE_CHARS) return;
+		if (/^(?:none|n\/a|nothing)\b/i.test(item)) return;
+		if (seen.has(item)) return;
+		seen.add(item);
+		picked.push(item);
+	};
+	for (const line of lines) {
+		const match = header.exec(line);
+		if (match) {
+			section = (match[1] ?? "").trim();
+			continue;
+		}
+		if (/^\s*<\/?summary>/.test(line)) continue;
+		if (!line.trim()) continue;
+		if (/^\s*(?:[-*]|\d+[.)])\s+/.test(line)) {
+			flush(line);
+			if (picked.length >= limit) break;
+		}
+	}
+	return picked.slice(0, limit);
+}
+
+/**
  * Normalize for path comparison. Windows and macOS compare case-insensitively
  * by default and are folded; a case-sensitive filesystem keeps case, so a
  * differently-cased directory is a different directory rather than the root.

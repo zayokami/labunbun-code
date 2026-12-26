@@ -14,6 +14,8 @@ commands, and SHA-256 checksums.
 
 ### Changed
 
+- **Memory curation and path-rule inheritance completed.** `/memory tidy` confirms and removes duplicate bullet notes, `/memory promote` proposes durable lines from the latest compaction summary for confirmation and saves the chosen one, and summary section validation now treats a heading with no body as missing. A subagent receives path-scoped rules through its own injector (reset on its compactions) and `/memory reload` refreshes the rules for later subagents. Compaction overflow retries keep a leading compaction boundary instead of dropping the prior summary with the oldest round.
+
 - **Memory management now reports, reloads and de-duplicates live.** `/memory status` shows loaded files with expanded sizes, partial/omitted files, scoped rule globs, quick-note duplicates and withheld project files; `/memory reload` re-reads memory and path-scoped rules into the running session and reseeds the rule injector. Quick `#` notes collapse whitespace, reject empty/over-long notes, skip exact duplicates, and keep the live `memoryFiles`/`memoryContent` used by `/memory` and `/context` in sync. `/doctor` gained a `Memory` row covering load size, scoped rules and invalid globs.
 
 - **Compaction now carries a rolling summary and prioritizes modified files for re-injection.** When the summarized prefix already contains a compaction boundary, the summary instruction tells the model to update that prior state, preserving still-valid decisions and constraints instead of starting over. Re-injected files put files modified by Edit/Write ahead of files that were only read, never emit an empty section when none can be read, and the prompt requires all section headers even when a section is `None`.

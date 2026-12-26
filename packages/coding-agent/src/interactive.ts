@@ -259,8 +259,10 @@ import {
 	appendMemoryNoteAt,
 	loadMemoryFiles,
 	loadPathRules,
+	memoryCandidatesFromSummary,
 	memoryNoteStats,
 	memoryStatusLines,
+	tidyMemoryFileAt,
 	userMemoryPath,
 	userRulesDir,
 	withheldProjectMemoryFiles,
@@ -989,8 +991,10 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 
 	// Rules with a `paths:` frontmatter are not in `memoryText`: they attach to
 	// the first Read/Edit/Write of a matching file, and again after a compaction
-	// has replaced the result that carried them. Reassigned by `/memory reload`.
-	let pathRules = createPathRuleInjector({ cwd, home, rules: loadPathRules(cwd, home) });
+	// has replaced the result that carried them. Reassigned by `/memory reload`;
+	// subagents read the same list through their own per-run injector.
+	let pathRuleList = loadPathRules(cwd, home);
+	let pathRules = createPathRuleInjector({ cwd, home, rules: pathRuleList });
 
 	// ---- model fallback chain ----
 	// Tracked, so `/cache` can report what the provider actually did with each
@@ -1461,6 +1465,11 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		toolsForCwd: toolsForWorkspace,
 		worktreesRoot: join(home, ".labunbun", "worktrees"),
 		parentCwd: cwd,
+		// Every subagent gets its own attached set over the same loaded rules,
+		// resolved against the workspace it runs in. The parent's injector stays
+		// with the parent transcript; a compaction in either run resets only its
+		// own set.
+		pathRulesFor: (workspace) => createPathRuleInjector({ cwd: workspace, home, rules: pathRuleList }),
 		definitions: () => agentDefinitions,
 		// The role definition first, then the context every subagent shares with
 		// the session that spawned it: environment, repository map, project memory,
@@ -2866,6 +2875,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 					memoryText = loaded.content;
 					memoryContent = loaded.content;
 					memoryFiles = loaded.files;
+					pathRuleList = rules;
 					pathRules = createPathRuleInjector({ cwd, home, rules });
 					pathRules.seed(sessionRef?.messages ?? []);
 					sessionRef?.setSystemPrompt(buildPrompt(memoryText));
@@ -5257,8 +5267,16 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 		}
 		case "/memory": {
 			const [, arg] = text.split(/\s+/);
-			if (arg !== undefined && arg !== "rules" && arg !== "project" && arg !== "status" && arg !== "reload") {
-				pushInfo(ctx.handle, "Usage: /memory [rules|project|status|reload]");
+			if (
+				arg !== undefined &&
+				arg !== "rules" &&
+				arg !== "project" &&
+				arg !== "status" &&
+				arg !== "reload" &&
+				arg !== "tidy" &&
+				arg !== "promote"
+			) {
+				pushInfo(ctx.handle, "Usage: /memory [rules|project|status|reload|tidy|promote]");
 				return true;
 			}
 			// A hand-built context may not name a home; these are the user's own
@@ -5297,6 +5315,81 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 				} catch (error) {
 					pushInfo(ctx.handle, `Memory reload failed: ${error instanceof Error ? error.message : String(error)}`);
 				}
+				return true;
+			}
+			if (arg === "tidy") {
+				const notes = memoryNoteStats(home);
+				if (notes.duplicates === 0) {
+					pushInfo(ctx.handle, "Memory is already tidy — no duplicate notes to remove.");
+					return true;
+				}
+				const handle = ctx.handle;
+				if (!handle || typeof handle.pickFromList !== "function") {
+					pushInfo(ctx.handle, "Memory tidy needs an interactive picker to confirm the rewrite.");
+					return true;
+				}
+				void (async () => {
+					const choice = await handle.pickFromList(
+						`Tidy memory — remove ${notes.duplicates} duplicate note${notes.duplicates === 1 ? "" : "s"}?`,
+						[
+							{
+								label: `Remove ${notes.duplicates} duplicate note${notes.duplicates === 1 ? "" : "s"}`,
+								description: "rewrites ~/.labunbun/MEMORY.md, keeping the first copy of each note",
+							},
+							{ label: "Cancel", description: "leave memory unchanged" },
+						],
+						{ initialIndex: 1 },
+					);
+					if (choice !== 0) return;
+					try {
+						const result = tidyMemoryFileAt(home);
+						ctx.reloadMemory?.();
+						pushInfo(
+							ctx.handle,
+							`Memory tidied: removed ${result.removedDuplicates} duplicate note${result.removedDuplicates === 1 ? "" : "s"}; ${result.notes} note${result.notes === 1 ? "" : "s"} ${result.notes === 1 ? "remains" : "remain"}.`,
+						);
+					} catch (error) {
+						pushInfo(ctx.handle, `Memory tidy failed: ${error instanceof Error ? error.message : String(error)}`);
+					}
+				})();
+				return true;
+			}
+			if (arg === "promote") {
+				const summary = ctx.sessionStore?.()?.compactions().at(-1)?.summary;
+				if (!summary) {
+					pushInfo(ctx.handle, "No compaction summary in this session — run /compact first.");
+					return true;
+				}
+				const candidates = memoryCandidatesFromSummary(summary);
+				if (candidates.length === 0) {
+					pushInfo(ctx.handle, "No durable memory candidates found in the last compaction summary.");
+					return true;
+				}
+				const handle = ctx.handle;
+				if (!handle || typeof handle.pickFromList !== "function") {
+					pushInfo(ctx.handle, "Memory promotion needs an interactive picker to confirm the note.");
+					return true;
+				}
+				void (async () => {
+					const options = [
+						...candidates.map((candidate) => ({
+							label: candidate,
+							description: "save to user memory (~/.labunbun/MEMORY.md)",
+						})),
+						{ label: "Cancel", description: "leave memory unchanged" },
+					];
+					const choice = await handle.pickFromList("Promote memory from compaction", options, { initialIndex: 0 });
+					if (choice === null || choice < 0 || choice >= candidates.length) return;
+					const candidate = candidates[choice];
+					if (candidate === undefined) return;
+					try {
+						const appended = appendMemoryNoteAt(home, candidate);
+						ctx.reloadMemory?.();
+						pushInfo(ctx.handle, appended.added ? `Saved to memory: ${candidate}` : `Already remembered: ${candidate}`);
+					} catch (error) {
+						pushInfo(ctx.handle, `Could not save to memory: ${error instanceof Error ? error.message : String(error)}`);
+					}
+				})();
 				return true;
 			}
 			// The editor seam: production spawns the user's editor (`openInEditor`),

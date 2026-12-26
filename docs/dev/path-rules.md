@@ -88,21 +88,11 @@ ACP at `acp.ts:1216`. The REPL has its own `afterToolCall`; `-p` and ACP share
 `PostToolUse` hook (`hooks.ts:276`). A user hook therefore sees the tool result
 with the rule attached, and a hook that replaces the result can still drop it.
 
-## What is not built
+## Subagents, visibility and reload
 
-- **Subagents do not receive path rules.** A subagent builds its own system
-  prompt (`subagents.ts:708`) and runs a session with its own hooks; the
-  injector belongs to the parent. A subagent that reads a governed file works
-  without the rule. Fixing this means giving each subagent session its own
-  injector over the same `loadPathRules` output, not sharing the parent's
-  attached set.
-- **Scoped rules are not listed anywhere the user can see them.** `/memory`
-  opens the rules directory, and the startup notice names unreadable files,
-  but no command says "these rules are scoped, to what". The `/doctor` audit
-  sketched in [Claude Code documentation](claude-code-docs.md) would be the
-  natural home for checking that a `paths:` glob matches at least one file.
-- **A rule file edited mid-session is read once.** Like the startup rules, the
-  set is loaded at session start; changing its globs needs a new session.
+- **Subagents receive path rules through their own injector.** `createSubagentTools` takes `pathRulesFor(cwd)`, and every spawn builds a fresh injector over the rules the parent loaded, resolved against the workspace that run uses (including a worktree). Each subagent's `afterToolCall` applies it, and its compaction wiring resets that injector on `onContextReduced` or `onCompactionDone`; the parent's attached set is never shared.
+- **Scoped rules are visible and audited.** `/memory status` lists each scoped rule file with its globs, and the `Memory` row in `/doctor` validates every glob by constructing its `Bun.Glob` (an invalid pattern is reported). A glob that compiles but matches no current file is still accepted: the matched files may be added later.
+- **`/memory reload` re-reads memory and path rules into the live session.** The parent gets a fresh injector seeded from its current transcript, and subagents spawned afterwards read the new rule list; a subagent already running keeps the rules it started with.
 
 ## Where the behaviour is tested
 

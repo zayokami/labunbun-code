@@ -24,7 +24,7 @@ import {
 	type SpillWriter,
 	type ToolResult,
 } from "@labunbun/agent";
-import type { Model, StreamFn, ThinkingLevel, Usage } from "@labunbun/ai";
+import type { Model, StreamFn, ThinkingLevel, ToolResultMessage, Usage } from "@labunbun/ai";
 import { textContent } from "@labunbun/ai";
 import { type PermissionReply, replyAllowed, replyDenyMessage } from "@labunbun/tui";
 import { z } from "zod";
@@ -33,6 +33,7 @@ import type { UsageSeat } from "./cost-tracker.ts";
 import type { RoleName } from "./model-roles.ts";
 import { supportsOutputSchema } from "./output-schema.ts";
 import { isProjectTierTrusted } from "./project-trust.ts";
+import type { PathRuleInjector } from "./rule-paths.ts";
 import { subagentSourceLabel } from "./subagent-commands.ts";
 import { SUBAGENT_END_KIND, SUBAGENT_START_KIND } from "./subagent-ledger.ts";
 import { MAX_RETAINED_SUBAGENTS, type SubagentHandle, SubagentRegistry } from "./subagent-registry.ts";
@@ -211,6 +212,14 @@ export interface TaskToolContext {
 	 * model was retired is a fallback, not a failed spawn.
 	 */
 	resolveModel?: (ref: string) => Model | undefined;
+	/**
+	 * Build a fresh path-rule injector for the directory a subagent runs in.
+	 * Each run gets its own attached set so two workers do not consume each
+	 * other's rules; the host supplies the loaded rules (already gated by its
+	 * own cwd trust), and the injector resolves relative globs against the
+	 * workspace the run actually uses.
+	 */
+	pathRulesFor?: (cwd: string) => PathRuleInjector | undefined;
 	/**
 	 * The worker tool table, read at the call like `model` above: a server that
 	 * gains a tool mid-session, or a server approved after it, has to reach a
@@ -741,6 +750,7 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 				return refused(error instanceof Error ? error.message : String(error));
 			}
 		}
+		const subagentPathRules = ctx.pathRulesFor?.(runCwd);
 		const allTools = ctx.toolsForCwd ? ctx.toolsForCwd(runCwd) : ctx.allTools();
 		const tools = definition.tools ? allTools.filter((t) => definition.tools?.includes(t.name)) : allTools;
 		// The subagent's plan gate reads the same declaration the parent's does.
@@ -787,6 +797,8 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 				notes.push(text);
 				ctx.report?.(`[${definition.agentType}] ${text}`);
 			},
+			onContextReduced: () => subagentPathRules?.reset(),
+			onCompactionDone: () => subagentPathRules?.reset(),
 		});
 
 		const systemPrompt = [
@@ -817,6 +829,14 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 			outputSchema: run?.outputSchema && supportsOutputSchema(model.api) ? run.outputSchema : undefined,
 			deps: {
 				streamFn: ctx.streamFn,
+				...(subagentPathRules
+					? {
+							hooks: {
+								afterToolCall: async (toolName: string, input: unknown, result: ToolResultMessage) =>
+									subagentPathRules.apply(toolName, input, result),
+							},
+						}
+					: {}),
 				// The tool pipeline's own cuts spill too, under the same root: a
 				// result the tool's limit or the round budget truncates is still
 				// recoverable from the preview it shows.

@@ -323,6 +323,12 @@ export interface CompactionWiringOptions {
 	/** Register a rewrite of the prefix with the cache tracker. */
 	noteRewrite?: (cause: string) => void;
 	/**
+	 * The session's transcript was rebuilt at a boundary, so state that mirrored
+	 * the replaced prefix can reset. A subagent's path-rule injector uses this;
+	 * hosts that already handle the `done` phase through `onPhase` may leave it.
+	 */
+	onCompactionDone?: () => void;
+	/**
 	 * Called when the cheap rung (threshold or idle) replaces old tool results
 	 * with previews. The session's read evidence describes bytes the model can no
 	 * longer see, so a host that keeps a `ReadFileState` has to clear it here. A
@@ -439,6 +445,7 @@ export function createCompactionWiring(options: CompactionWiringOptions): Compac
 				}
 			}
 			if (event.kind !== "done") return;
+			options.onCompactionDone?.();
 			// Counted after the record went in, so this includes the pass being
 			// reported — and counted over the whole file rather than the active
 			// chain, which holds at most one. Read from the store rather than

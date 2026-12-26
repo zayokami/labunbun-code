@@ -20,8 +20,11 @@ import {
 	loadMemoryFiles,
 	MAX_MEMORY_NOTE_CHARS,
 	MEMORY_TOTAL_CHAR_BUDGET,
+	memoryCandidatesFromSummary,
 	memoryNoteStats,
 	selectMemoryContent,
+	tidyMemoryContent,
+	tidyMemoryFileAt,
 	userMemoryPath,
 	userRulesDir,
 	withheldProjectMemoryFiles,
@@ -29,6 +32,7 @@ import {
 import { approveProjectDefinitions } from "../src/project-trust.ts";
 
 const roots: string[] = [];
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -425,6 +429,40 @@ describe("appendMemoryNoteAt", () => {
 		expect(memoryNoteStats(home)).toEqual({ notes: 4, duplicates: 2 });
 	});
 
+	test("tidy collapses bullet whitespace and drops duplicate notes while keeping other text", () => {
+		const tidied = tidyMemoryContent("# Memory\n- use  tabs\n- run tests\n- use tabs\nnot a note\n- run tests\n");
+		expect(tidied.removedDuplicates).toBe(2);
+		expect(tidied.content).toBe("# Memory\n- use tabs\n- run tests\nnot a note\n");
+		expect(tidyMemoryContent("# Memory\n- one\n").removedDuplicates).toBe(0);
+	});
+
+	test("tidyMemoryFileAt rewrites only when duplicates were found", () => {
+		const home = tempDir("lbb-memnote-tidy-");
+		mkdirSync(join(home, ".labunbun"), { recursive: true });
+		writeFileSync(userMemoryPath(home), "- one\n- two\n- one\n");
+		expect(tidyMemoryFileAt(home)).toEqual({ removedDuplicates: 1, notes: 2 });
+		expect(readFileSync(userMemoryPath(home), "utf8")).toBe("- one\n- two\n");
+		expect(tidyMemoryFileAt(home)).toEqual({ removedDuplicates: 0, notes: 2 });
+	});
+
+	test("promotion candidates come from decision/intent sections only", () => {
+		const summary = [
+			"6. Key Decisions:",
+			"- Keep the existing API surface unchanged",
+			"- Keep the existing API surface unchanged",
+			"- None",
+			"- short",
+			"8. User Requests and Intent:",
+			"- Prefer Chinese answers for this project",
+			"9. Pending Tasks:",
+			"- This transient task must not become memory",
+		].join("\n");
+		expect(memoryCandidatesFromSummary(summary)).toEqual([
+			"Keep the existing API surface unchanged",
+			"Prefer Chinese answers for this project",
+		]);
+	});
+
 	test("the # shortcut writes through the injected home and refreshes the live prompt", () => {
 		// The write core is covered above; this is the wiring the unit tests
 		// cannot see — the REPL passes the home the session was given, and the
@@ -783,7 +821,7 @@ describe("/memory", () => {
 		expect(handleAppCommand("/memory sideways", h.ctx)).toBe(true);
 
 		expect(opened).toEqual([]);
-		expect(h.lines()).toContain("Usage: /memory [rules|project|status|reload]");
+		expect(h.lines()).toContain("Usage: /memory [rules|project|status|reload|tidy|promote]");
 	});
 
 	test("status reports loaded files, scoped rules, notes and withheld memory", () => {
@@ -828,5 +866,58 @@ describe("/memory", () => {
 		});
 		expect(handleAppCommand("/memory reload", h.ctx)).toBe(true);
 		expect(h.lines()).toContain("Memory reloaded: 1 file, 2 scoped rules.");
+	});
+
+	test("tidy asks for confirmation, rewrites duplicate notes and reloads", async () => {
+		const home = tempDir("lbb-memtidy-home-");
+		mkdirSync(join(home, ".labunbun"), { recursive: true });
+		writeFileSync(userMemoryPath(home), "- one\n- two\n- one\n");
+		const opened: OpenedCall[] = [];
+		const h = memoryCtx(home, opened);
+		let reloaded = 0;
+		h.ctx.reloadMemory = () => {
+			reloaded++;
+			return { content: "", files: [], warnings: [], scopedRules: 0 };
+		};
+		let asked = "";
+		(h.ctx.handle as unknown as { pickFromList: (title: string, items: unknown[]) => Promise<number> }).pickFromList =
+			async (title) => {
+				asked = title;
+				return 0;
+			};
+		expect(handleAppCommand("/memory tidy", h.ctx)).toBe(true);
+		await delay(30);
+		expect(asked).toContain("remove 1 duplicate note");
+		expect(readFileSync(userMemoryPath(home), "utf8")).toBe("- one\n- two\n");
+		expect(reloaded).toBe(1);
+		expect(h.lines()).toContain("Memory tidied: removed 1 duplicate note; 2 notes remain.");
+	});
+
+	test("promote offers candidates from the last compaction summary and saves the chosen one", async () => {
+		const home = tempDir("lbb-mempromote-home-");
+		const opened: OpenedCall[] = [];
+		const h = memoryCtx(home, opened);
+		const summary =
+			"6. Key Decisions:\n- Keep answers concise and technical\n8. User Requests and Intent:\n- Prefer Chinese replies\n";
+		let reloaded = 0;
+		h.ctx.reloadMemory = () => {
+			reloaded++;
+			return { content: "", files: [], warnings: [], scopedRules: 0 };
+		};
+		h.ctx.sessionStore = () =>
+			({ compactions: () => [{ summary }] }) as unknown as ReturnType<NonNullable<AppCommandContext["sessionStore"]>>;
+		let offered: Array<{ label: string }> = [];
+		(
+			h.ctx.handle as unknown as { pickFromList: (title: string, items: Array<{ label: string }>) => Promise<number> }
+		).pickFromList = async (_title, items) => {
+			offered = items;
+			return 1;
+		};
+		expect(handleAppCommand("/memory promote", h.ctx)).toBe(true);
+		await delay(30);
+		expect(offered.map((item) => item.label)).toContain("Prefer Chinese replies");
+		expect(readFileSync(userMemoryPath(home), "utf8")).toBe("- Prefer Chinese replies\n");
+		expect(reloaded).toBe(1);
+		expect(h.lines()).toContain("Saved to memory: Prefer Chinese replies");
 	});
 });

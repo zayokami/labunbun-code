@@ -44,6 +44,7 @@ export {
 	compactionThreshold,
 	contextBreakdown,
 	dropOldestRound,
+	dropOldestRoundKeepingBoundary,
 	estimateContextTokens,
 	estimateContextUsage,
 	extractRecentFiles,

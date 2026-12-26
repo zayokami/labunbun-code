@@ -661,7 +661,8 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 	// Rules scoped by `paths:` are not in the memory content; they attach to the
 	// first Read/Edit/Write of a matching file. A scripted run opens the same
 	// files a person would, so it gets them through the same seam.
-	const pathRules = createPathRuleInjector({ cwd, home, rules: loadPathRules(cwd, home) });
+	const pathRuleList = loadPathRules(cwd, home);
+	const pathRules = createPathRuleInjector({ cwd, home, rules: pathRuleList });
 	const { skills, notes: skillNotes } = loadSkillsWithNotes(cwd, home, { bundled: true });
 	// Built once and shared by the session prompt and every subagent's context
 	// block, so both are matching the same discovery snapshot.
@@ -794,6 +795,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 		toolsForCwd: toolsForWorkspace,
 		worktreesRoot: join(home, ".labunbun", "worktrees"),
 		parentCwd: cwd,
+		pathRulesFor: (workspace) => createPathRuleInjector({ cwd: workspace, home, rules: pathRuleList }),
 		definitions: () => agentDefinitions,
 		// The role definition first, then the context every subagent shares with
 		// the run that spawned it: environment, repository map, project memory,

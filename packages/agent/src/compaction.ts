@@ -156,11 +156,49 @@ export const SUMMARY_SECTIONS = [
  * number both count — and a title mentioned mid-sentence counting as present
  * is the price of not refusing a summary over its punctuation.
  */
+function summaryHeaderLine(line: string, header: string): { matched: boolean; inline: string } {
+	const title = header.replace(/^\d+\.\s*/, "");
+	const cleaned = line
+		.trim()
+		.replace(/^[#>*\-_\s]+/, "")
+		.replace(/\*\*/g, "")
+		.trim();
+	for (const candidate of [header, title]) {
+		if (!cleaned.toLowerCase().startsWith(candidate.toLowerCase())) continue;
+		const after = cleaned.slice(candidate.length);
+		if (after !== "" && !/^[\s:：\-–—]/.test(after)) continue;
+		return { matched: true, inline: after.replace(/^[\s:：\-–—*]+/, "").trim() };
+	}
+	return { matched: false, inline: "" };
+}
+
+function summarySectionHasBody(lines: string[], start: number, inline: string): boolean {
+	if (inline.length > 0) return true;
+	for (let i = start + 1; i < lines.length; i++) {
+		const line = lines[i]?.trim() ?? "";
+		if (line.length === 0) continue;
+		if (/^<\/?(?:summary|analysis)>/i.test(line)) return false;
+		if (SUMMARY_SECTIONS.some((header) => summaryHeaderLine(line, header).matched)) return false;
+		return true;
+	}
+	return false;
+}
+
+/**
+ * The sections the prompt asked for that are absent or have no body. A header
+ * alone is not a section: the verification used to pass on a reply that named
+ * every heading and filled none of them, which is the same missing state with
+ * worse punctuation.
+ */
 export function missingSummarySections(summary: string): string[] {
+	const lines = summary.split(/\r?\n/);
 	return SUMMARY_SECTIONS.filter((header) => {
-		if (summary.includes(header)) return false;
-		const title = header.replace(/^\d+\.\s*/, "");
-		return !summary.includes(title);
+		for (let i = 0; i < lines.length; i++) {
+			const parsed = summaryHeaderLine(lines[i] ?? "", header);
+			if (!parsed.matched) continue;
+			if (summarySectionHasBody(lines, i, parsed.inline)) return false;
+		}
+		return true;
 	});
 }
 
@@ -1648,7 +1686,7 @@ export class CompactionManager {
 				level++;
 				continue;
 			}
-			const shorter = dropOldestRound(history);
+			const shorter = dropOldestRoundKeepingBoundary(history);
 			if (!shorter) break;
 			ladder.push(shorter);
 			level++;
@@ -1699,6 +1737,23 @@ export function dropOldestRound(messages: AgentMessage[]): AgentMessage[] | null
 		if (messages[i]?.role === "user") return messages.slice(i);
 	}
 	return null;
+}
+
+/**
+ * Drop the oldest complete round after a leading compaction boundary, keeping
+ * the boundary itself. The overflow ladder has to shrink the request without
+ * throwing away the prior summary: the boundary is the only record of the
+ * constraints and decisions the previous pass deliberately carried forward, and
+ * dropping it would turn a smaller retry into a summary of the last round
+ * alone.
+ */
+export function dropOldestRoundKeepingBoundary(messages: AgentMessage[]): AgentMessage[] | null {
+	const boundary = messages.findIndex(isCompactionBoundary);
+	if (boundary === -1) return dropOldestRound(messages);
+	const head = messages.slice(0, boundary + 1);
+	const rest = messages.slice(boundary + 1);
+	const dropped = dropOldestRound(rest);
+	return dropped ? [...head, ...dropped] : null;
 }
 
 /** Where a tool result was replaced by a preview of itself. */

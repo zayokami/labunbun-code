@@ -26,6 +26,7 @@ import {
 	compactionThreshold,
 	contextBreakdown,
 	dropOldestRound,
+	dropOldestRoundKeepingBoundary,
 	estimateContextTokens,
 	estimateContextUsage,
 	extractRecentFiles,
@@ -778,6 +779,13 @@ describe("missingSummarySections", () => {
 		// about it would teach the user to ignore the warnings.
 		expect(missingSummarySections(complete.replace("9. Pending Tasks", "Pending Tasks"))).toEqual([]);
 	});
+
+	test("a header with no body counts as missing, and inline content counts as present", () => {
+		const empty = complete.replace("6. Key Decisions:\n[content]", "6. Key Decisions:\n");
+		expect(missingSummarySections(empty)).toEqual(["6. Key Decisions"]);
+		const inline = complete.replace("6. Key Decisions:\n[content]", "6. Key Decisions: keep the diff small");
+		expect(missingSummarySections(inline)).toEqual([]);
+	});
 });
 
 describe("dropOldestRound", () => {
@@ -802,6 +810,24 @@ describe("dropOldestRound", () => {
 		expect(dropOldestRound([userMessage("only"), assistantMessage({})])).toBeNull();
 		expect(dropOldestRound([])).toBeNull();
 		expect(dropOldestRound([assistantMessage({})])).toBeNull();
+	});
+
+	test("keeps a leading compaction boundary while dropping rounds after it", () => {
+		const boundary = compactionBoundary("prior state");
+		const messages: AgentMessage[] = [
+			boundary,
+			userMessage("first after"),
+			assistantMessage({}),
+			userMessage("second after"),
+			assistantMessage({}),
+		];
+		const dropped = dropOldestRoundKeepingBoundary(messages);
+		expect(dropped?.[0]).toBe(boundary);
+		expect(dropped?.some((message) => message.role === "user" && message.content === "first after")).toBe(false);
+		expect(dropped?.some((message) => message.role === "user" && message.content === "second after")).toBe(true);
+		// Once only the boundary and one round remain, there is nothing older to
+		// drop and the ladder stops rather than spinning.
+		expect(dropOldestRoundKeepingBoundary([boundary, userMessage("only"), assistantMessage({})])).toBeNull();
 	});
 });
 
