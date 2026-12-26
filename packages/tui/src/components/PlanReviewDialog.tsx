@@ -2,6 +2,8 @@ import type { PadBridge } from "@labunbun/gamepad";
 import { Box, Text, useInput } from "ink";
 import { useRef, useState } from "react";
 import { isAimedAt, usePadAction } from "../pad.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
 import { useTheme } from "../theme.ts";
 import type { PlanReviewDialogState, PlanReviewResult } from "../ui-state.ts";
@@ -30,6 +32,7 @@ export const PLAN_REVIEW_MAX = 12_000;
  */
 export function PlanReviewDialog({ plan, resolve, pad }: PlanReviewDialogState & { pad?: PadBridge }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	/**
 	 * Which screen the dialog is on. Local because only this component draws it,
 	 * and because the feedback text belongs with it: leaving the input and coming
@@ -186,7 +189,13 @@ export function PlanReviewDialog({ plan, resolve, pad }: PlanReviewDialogState &
 	const options = ["Implement plan", "Keep planning", "Send feedback"];
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.accent} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.accent}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.accent} bold>
 				Review plan
 			</Text>

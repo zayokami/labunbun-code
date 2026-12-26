@@ -1,8 +1,10 @@
 import { useAnimation } from "ink";
 import { useEffect, useRef } from "react";
 import { sanitizeText } from "../sanitize.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { spinnerFrames } from "../terminal-glyphs.ts";
 import type { StatusPhase } from "../ui-state.ts";
-import { FRAMES, SPINNER_INTERVAL_MS } from "./StatusLine.tsx";
+import { SPINNER_INTERVAL_MS } from "./StatusLine.tsx";
 
 /** Wrap a title in the OSC-0 set-window-title sequence. */
 export function terminalTitle(title: string): string {
@@ -70,7 +72,7 @@ export function windowTitle({
 		? `${base} · ${actionTitle(blinkOn)}`
 		: phase === "idle"
 			? base
-			: `${base} · ${FRAMES[frame % FRAMES.length]} ${PHASE_TITLE[phase]}`;
+			: `${base} · ${spinnerFrames({ unicodeGlyphs: true })[frame % spinnerFrames({ unicodeGlyphs: true }).length]} ${PHASE_TITLE[phase]}`;
 	return sanitizeTitle(title);
 }
 
@@ -92,6 +94,7 @@ export function TerminalTitle({
 	/** A dialog is open and the run cannot continue without an answer. */
 	actionRequired?: boolean;
 }) {
+	const terminal = useTerminalCapabilities();
 	// The frames only tick while there is something to animate; `useAnimation`
 	// shares ink's single timer, so an idle title costs nothing.
 	const { frame } = useAnimation({ interval: SPINNER_INTERVAL_MS, isActive: !actionRequired && phase !== "idle" });
@@ -113,16 +116,16 @@ export function TerminalTitle({
 	idleRef.current = idleTitle;
 
 	useEffect(() => {
-		if (!process.stdout.isTTY) return;
+		if (!terminal.windowTitle || !process.stdout.isTTY) return;
 		process.stdout.write(terminalTitle(title));
-	}, [title]);
+	}, [title, terminal.windowTitle]);
 
 	useEffect(
 		() => () => {
 			// On unmount, drop the suffix so the title doesn't claim a run in flight.
-			if (process.stdout.isTTY) process.stdout.write(terminalTitle(idleRef.current));
+			if (terminal.windowTitle && process.stdout.isTTY) process.stdout.write(terminalTitle(idleRef.current));
 		},
-		[],
+		[terminal.windowTitle],
 	);
 
 	return null;

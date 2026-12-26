@@ -4,6 +4,8 @@ import { useRef, useState } from "react";
 import { isAimedAt, usePadAction } from "../pad.ts";
 import type { DiffLineKind, PermissionDiff } from "../permission-diff.ts";
 import { type PermissionOption, permissionOptions } from "../permission-options.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
 import { type Theme, useTheme } from "../theme.ts";
 
@@ -72,6 +74,7 @@ export function PermissionDialog({
 	pad,
 }: PermissionDialogProps) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const [selected, setSelected] = useState(0);
 	/**
 	 * The stepping truth behind `selected`, which exists to paint. One read can
@@ -234,7 +237,13 @@ export function PermissionDialog({
 	});
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.permission} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.permission}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.permission} bold>
 				Allow {toolName}?{queueLength !== undefined && queueLength > 1 ? ` (+${queueLength - 1} waiting)` : ""}
 			</Text>

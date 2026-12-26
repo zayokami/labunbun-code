@@ -9,6 +9,7 @@
  * than on a guess about attention.
  */
 import { sanitizeText } from "./sanitize.ts";
+import type { TerminalCapabilities } from "./terminal-profile.ts";
 
 export type NotifyKind = "action" | "complete";
 
@@ -30,9 +31,16 @@ export const NOTIFY_PRIORITY: Record<NotifyKind, number> = { complete: 0, action
  * The message is sanitized because it is spliced into a sequence we compose —
  * an unsanitized BEL inside it would end the OSC early.
  */
-export function notificationSequence(message: string, env: NodeJS.ProcessEnv = process.env): string {
+export function notificationSequence(
+	message: string,
+	env: NodeJS.ProcessEnv = process.env,
+	capabilities?: Pick<TerminalCapabilities, "notifications">,
+): string {
 	const body = sanitizeText(message, 120);
 	if (!body) return "";
+	if (capabilities?.notifications === "none") return "";
+	if (capabilities?.notifications === "bel") return BEL;
+	if (capabilities?.notifications === "osc9") return `\x1b]9;${body}\x07`;
 	if (env.TERM_PROGRAM && OSC9_TERMINALS.includes(env.TERM_PROGRAM)) return `\x1b]9;${body}\x07`;
 	return BEL;
 }

@@ -10,6 +10,7 @@
  */
 
 import { MAX_CONPTY_WRITE } from "../conpty.ts";
+import type { TerminalCapabilities } from "../terminal-profile.ts";
 import type { CellBuffer } from "./cell-grid.ts";
 import type { StyleTable } from "./cell-style.ts";
 import { displayWidth } from "./width.ts";
@@ -83,6 +84,8 @@ export interface FrameOptions {
 	readonly clear?: boolean;
 	/** Park the cursor at this cell after the frame. */
 	readonly cursor?: { readonly row: number; readonly column: number };
+	/** Terminal capabilities; legacy profiles turn off synchronised output. */
+	readonly capabilities?: TerminalCapabilities;
 }
 
 const HIDE_CURSOR = "\x1b[?25l";
@@ -153,7 +156,10 @@ export function encodeFrame(ops: readonly FrameOp[], styles: StyleTable, options
 	if (options.cursor) parts.push(`\x1b[${options.cursor.row + 1};${options.cursor.column + 1}H`);
 	const body = parts.join("");
 	if (body === "") return "";
-	return options.synchronized === false ? body : `${SYNC_START}${body}${SYNC_END}`;
+	const synchronized =
+		(options.synchronized === true && (options.capabilities?.synchronizedOutput ?? true)) ||
+		(options.synchronized === undefined && (options.capabilities?.synchronizedOutput ?? true));
+	return synchronized ? `${SYNC_START}${body}${SYNC_END}` : body;
 }
 
 /** One escape sequence or one code point — the units a write may not split. */

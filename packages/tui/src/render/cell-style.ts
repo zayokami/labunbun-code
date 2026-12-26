@@ -8,6 +8,9 @@
  * style changes rather than one per cell.
  */
 
+import type { TerminalCapabilities, TerminalColorDepth } from "../terminal-profile.ts";
+import { ANSI16_RGB, nearestColorIndex, XTERM256_RGB } from "../terminal-theme.ts";
+
 /**
  * A colour a cell can carry.
  *
@@ -30,7 +33,7 @@ export interface CellStyle {
 }
 
 /** Attribute bits, in the order they are written into the SGR parameters. */
-const ATTRIBUTES: ReadonlyArray<readonly [keyof CellStyle, number]> = [
+const ATTRIBUTES: ReadonlyArray<readonly [Exclude<keyof CellStyle, "fg" | "bg">, number]> = [
 	["bold", 1],
 	["dim", 2],
 	["italic", 3],
@@ -53,11 +56,31 @@ function colorKey(color: Color): string {
 	return `r${channel(r)},${channel(g)},${channel(b)}`;
 }
 
-function colorParameters(color: Color, background: boolean): string[] {
-	const prefix = background ? "48" : "38";
-	if (typeof color === "number") return [prefix, "5", String(paletteIndex(color))];
-	const [r, g, b] = color;
-	return [prefix, "2", String(channel(r)), String(channel(g)), String(channel(b))];
+function colorParameters(color: Color, background: boolean, depth: TerminalColorDepth = "truecolor"): string[] {
+	if (depth === "none") return [];
+	const rgb: readonly [number, number, number] =
+		typeof color === "number"
+			? (XTERM256_RGB[paletteIndex(color)] ?? [0, 0, 0])
+			: [channel(color[0]), channel(color[1]), channel(color[2])];
+	if (depth === "ansi8" || depth === "ansi16") {
+		const palette = depth === "ansi8" ? ANSI16_RGB.slice(0, 8) : ANSI16_RGB;
+		const nearest = nearestColorIndex(rgb, palette);
+		const base = background ? 40 : 30;
+		const bright = background ? 100 : 90;
+		return [String(nearest < 8 ? base + nearest : bright + nearest - 8)];
+	}
+	if (depth === "ansi256") {
+		const index = typeof color === "number" ? paletteIndex(color) : nearestColorIndex(rgb, XTERM256_RGB);
+		return [background ? "48" : "38", "5", String(index)];
+	}
+	if (typeof color === "number") return [background ? "48" : "38", "5", String(paletteIndex(color))];
+	return [
+		background ? "48" : "38",
+		"2",
+		String(channel(color[0])),
+		String(channel(color[1])),
+		String(channel(color[2])),
+	];
 }
 
 /**
@@ -73,8 +96,10 @@ export class StyleTable {
 	private readonly ids = new Map<string, number>();
 	private readonly styles: CellStyle[] = [];
 	private readonly sequences: string[] = [];
+	private readonly profile: Partial<TerminalCapabilities> | undefined;
 
-	constructor() {
+	constructor(profile?: Partial<TerminalCapabilities>) {
+		this.profile = profile;
 		this.intern({});
 	}
 
@@ -116,9 +141,14 @@ export class StyleTable {
 
 	private sequence(style: CellStyle): string {
 		const params = ["0"];
-		for (const [name, code] of ATTRIBUTES) if (style[name] === true) params.push(String(code));
-		if (style.fg !== undefined) params.push(...colorParameters(style.fg, false));
-		if (style.bg !== undefined) params.push(...colorParameters(style.bg, true));
+		for (const [name, code] of ATTRIBUTES) {
+			if (style[name] !== true) continue;
+			if (this.profile && this.profile[name] === false) continue;
+			params.push(String(code));
+		}
+		const depth = this.profile?.color ?? "truecolor";
+		if (style.fg !== undefined) params.push(...colorParameters(style.fg, false, depth));
+		if (style.bg !== undefined) params.push(...colorParameters(style.bg, true, depth));
 		return `\x1b[${params.join(";")}m`;
 	}
 }

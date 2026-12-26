@@ -8,7 +8,8 @@
 		"./conpty": "./src/conpty.ts",
 		"./format": "./src/format.ts",
 		"./permission-options": "./src/permission-options.ts",
-		"./render": "./src/render/index.ts"
+		"./render": "./src/render/index.ts",
+		"./terminal-profile": "./src/terminal-profile.ts"
 	},
 	"dependencies": {
 		"@labunbun/agent": "workspace:*",

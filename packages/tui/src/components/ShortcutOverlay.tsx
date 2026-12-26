@@ -1,5 +1,7 @@
 import { Box, Text, useWindowSize } from "ink";
 import { SHORTCUT_TWO_COLUMN_MIN_COLUMNS, type ShortcutGroup, splitShortcutGroups } from "../shortcuts.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { useTheme } from "../theme.ts";
 
 /**
@@ -20,12 +22,19 @@ export function ShortcutOverlay({
 	columns?: number;
 }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const { columns: windowColumns } = useWindowSize();
 	const columns = measured ?? windowColumns;
 	const layout = columns >= SHORTCUT_TWO_COLUMN_MIN_COLUMNS ? splitShortcutGroups(groups) : [groups];
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.border}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.accent} bold>
 				Shortcuts
 			</Text>

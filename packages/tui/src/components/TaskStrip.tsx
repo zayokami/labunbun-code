@@ -1,4 +1,5 @@
 import { Box, Text } from "ink";
+import { useTerminalCapabilities } from "../terminal-context.ts";
 import { useTheme } from "../theme.ts";
 import type { UiTask } from "../ui-state.ts";
 
@@ -15,6 +16,8 @@ export const ICONS: Record<UiTask["status"], string> = {
  */
 export function TaskStrip({ tasks }: { tasks: UiTask[] }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
+	const icons = terminal.unicodeGlyphs ? ICONS : { pending: ".", in_progress: "~", completed: "+" };
 	if (tasks.length === 0) return null;
 
 	const completed = tasks.filter((t) => t.status === "completed").length;
@@ -33,10 +36,14 @@ export function TaskStrip({ tasks }: { tasks: UiTask[] }) {
 			<Text color={allDone ? theme.success : active ? theme.accent : theme.textMuted}>
 				Tasks {completed}/{tasks.length}
 			</Text>
-			{active?.activeForm && <Text color={theme.accent}>▸ {active.activeForm}</Text>}
+			{active?.activeForm && (
+				<Text color={theme.accent}>
+					{terminal.unicodeGlyphs ? "▸" : ">"} {active.activeForm}
+				</Text>
+			)}
 			{visible.map((task) => (
 				<Text key={task.id} color={task.status === "in_progress" ? theme.accent : theme.pending}>
-					{`${ICONS[task.status]} #${task.id} ${task.subject}${task.owner ? ` · ${task.owner}` : ""}`}
+					{`${icons[task.status]} #${task.id} ${task.subject}${task.owner ? ` · ${task.owner}` : ""}`}
 				</Text>
 			))}
 		</Box>

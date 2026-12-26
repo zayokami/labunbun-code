@@ -24,6 +24,12 @@ You can use a ChatGPT subscription for the ChatGPT models. Run `labunbun login c
 
 You can use a Gemini subscription for the Gemini models. Run `labunbun login gemini`. The tool opens a browser for the sign-in. If the local port is not available, the tool shows a web page address instead, and you paste the code the page shows. Use `/login gemini` inside a session for the same flow. The credential follows the same keychain-first rule as the Claude subscription, with the same private-file fallback. Use `labunbun logout gemini` or `/logout gemini` to remove the credential.
 
+## Terminal emulation profiles
+
+The interactive TUI adapts to the host terminal's capabilities. It detects `vt100+`, `vt220`, `xterm-r6`, and classic `xterm` from `TERM`, and keeps the modern xterm/kitty behaviour for everything else. Set `LABUNBUN_TERM` or pass `--terminal-type <profile>` (`auto`, `vt100+`, `vt220`, `xterm-r6`, `xterm`) to override detection, and see the resolved profile in `/doctor`.
+
+Legacy profiles disable terminal queries, kitty keyboard negotiation, synchronized output, bracketed paste, and OSC title/notification sequences where unsupported; colour themes are quantized to 8/16/256 colours or stripped, and decorative symbols and borders fall back to ASCII. `xterm-r6` maps the alternate screen to DEC 47; `vt100+` and `vt220` have no alternate screen. See `docs/dev/terminal-emulation.md` for the capability matrix and limits.
+
 ## Subscription account safety
 
 Requests on the Claude, ChatGPT, and Gemini subscription wires share conservative account-protection guardrails (`packages/ai/src/subscription-safety.ts`):

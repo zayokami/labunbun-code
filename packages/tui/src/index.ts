@@ -127,6 +127,44 @@ export {
 	type TerminalScreenOptions,
 } from "./render/index.ts";
 export { createStore, type Store, useStore } from "./store.ts";
+export { TerminalCapabilitiesContext, useTerminalCapabilities } from "./terminal-context.ts";
+export {
+	batteryGlyphs,
+	boxBorderStyle,
+	dotGlyph,
+	resultIndent,
+	resultLead,
+	spinnerFrames,
+} from "./terminal-glyphs.ts";
+export {
+	filterTerminalOutput,
+	installTerminalOutputAdapter,
+	TerminalOutputFilter,
+	type TerminalOutputFilterOptions,
+	type WritableLike,
+} from "./terminal-output.ts";
+export {
+	DEFAULT_TERMINAL_CAPABILITIES,
+	describeTerminalProfile,
+	isLegacyTerminal,
+	parseTerminalProfileId,
+	resolveTerminalCapabilities,
+	TERMINAL_PROFILE_HELP,
+	TERMINAL_PROFILE_IDS,
+	type TerminalAlternateScreen,
+	type TerminalCapabilities,
+	type TerminalColorDepth,
+	type TerminalKeypadMode,
+	type TerminalNotificationMode,
+	type TerminalProfileId,
+} from "./terminal-profile.ts";
+export {
+	ANSI16_NAMES,
+	ASCII_MARKS,
+	parseThemeColor,
+	projectThemeColor,
+	projectThemeForTerminal,
+} from "./terminal-theme.ts";
 export {
 	AUTO_THEME_NAME,
 	BUILT_IN_THEME_NAMES,

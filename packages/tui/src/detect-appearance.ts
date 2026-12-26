@@ -8,6 +8,7 @@
  * is the normal case on older terminals, not something to report.
  */
 import { inputTrace } from "./input-trace.ts";
+import type { TerminalCapabilities } from "./terminal-profile.ts";
 
 // Built rather than written as literals: an escape byte in a source file is
 // invisible in most editors and easily mangled by anything that rewrites it.
@@ -61,6 +62,8 @@ export interface DetectAppearanceOptions {
 	stdout?: NodeJS.WriteStream;
 	timeoutMs?: number;
 	env?: NodeJS.ProcessEnv;
+	/** The resolved terminal profile. Legacy profiles never receive terminal queries. */
+	capabilities?: TerminalCapabilities;
 }
 
 export type Appearance = "dark" | "light";
@@ -104,10 +107,16 @@ export function appearanceFromEnvironment(env: NodeJS.ProcessEnv = process.env):
 }
 
 /** Whether querying the terminal is appropriate at all. */
-function canProbe(stdin: NodeJS.ReadStream, stdout: NodeJS.WriteStream, env: NodeJS.ProcessEnv): boolean {
+function canProbe(
+	stdin: NodeJS.ReadStream,
+	stdout: NodeJS.WriteStream,
+	env: NodeJS.ProcessEnv,
+	capabilities?: TerminalCapabilities,
+): boolean {
 	// CI logs and NO_COLOR setups are not interactive terminals; writing an
 	// escape sequence there just leaves the raw bytes in the output.
 	if (env.CI || env.NO_COLOR) return false;
+	if (capabilities && !capabilities.queries) return false;
 	return Boolean(stdin.isTTY && stdout.isTTY && typeof stdin.setRawMode === "function");
 }
 
@@ -138,7 +147,7 @@ export async function detectAppearance(options: DetectAppearanceOptions = {}): P
 		CI: env.CI,
 		NO_COLOR: env.NO_COLOR,
 	});
-	if (!canProbe(stdin, stdout, env)) {
+	if (!canProbe(stdin, stdout, env, options.capabilities)) {
 		inputTrace("probe.skip", "not an interactive terminal, or CI/NO_COLOR is set");
 		return fromEnv();
 	}

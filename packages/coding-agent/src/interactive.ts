@@ -114,6 +114,7 @@ import {
 	editorShadowNotice,
 	getTokenUnit,
 	installStdinTrace,
+	installTerminalOutputAdapter,
 	liveOutputLines,
 	mountRepl,
 	opposingEditorKey,
@@ -124,8 +125,10 @@ import {
 	replyDenyMessage,
 	resolveBuiltInTheme,
 	resolveEditingMode,
+	resolveTerminalCapabilities,
 	ruleSpecifierFor,
 	setTokenUnit,
+	type TerminalCapabilities,
 	TOKEN_UNITS,
 	type TokenUnit,
 	type UiStartupNote,
@@ -445,6 +448,8 @@ export interface InteractiveOptions {
 	 * real source.
 	 */
 	padSource?: PadSource;
+	/** `--terminal-type`: explicit terminal emulation profile for this run. */
+	terminalType?: string;
 }
 
 /**
@@ -464,6 +469,12 @@ function readFileOrNull(path: string): string | null {
 
 export async function runInteractive(options: InteractiveOptions = {}): Promise<number> {
 	markStartup("interactive: enter");
+	const terminal = resolveTerminalCapabilities({ override: options.terminalType });
+	if (terminal.id !== "auto" && process.stdout.isTTY === true) {
+		// One wrapper for the whole interactive lifetime. Legacy terminals cannot
+		// take every sequence Ink/Chalk emit; the filter also shields direct writes.
+		installTerminalOutputAdapter(process.stdout, terminal);
+	}
 	// The input trace, when `LBB_INPUT_TRACE` asks for one: installed before any
 	// probe or render, so the log holds every handler that ever touched stdin,
 	// in order. Off costs one env read when the variable is unset.
@@ -2466,7 +2477,9 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// claims stdin the moment it renders. The probe's answer is cached inside
 	// theme-file.ts, so the runs that must not probe — the picker previewing
 	// `auto`, `/doctor` naming it — read what this one found.
-	const resolvedTheme = await resolveTheme(options.theme ?? settings.theme, cwd, home);
+	const resolvedTheme = await resolveTheme(options.theme ?? settings.theme, cwd, home, {
+		capabilities: terminal,
+	});
 
 	// ---- controller ----
 	// Built before mounting, enabled after: constructing the runtime loads
@@ -2497,6 +2510,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		modelName: `${model.provider}/${model.id}`,
 		thinkingLevel,
 		theme: resolvedTheme.theme,
+		terminal,
 		vimMode: settings.vimMode,
 		emacsMode: settings.emacsMode,
 		// Unset follows the Christmas theme: /theme christmas turns the effect
@@ -2843,6 +2857,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				checkpointFailures: () => ledger.failures(),
 				loadedSettings,
 				theme: resolvedTheme,
+				terminal,
 				refreshContextInfo,
 				memory: memory.content,
 				hotSwapSession,
@@ -3868,6 +3883,8 @@ interface AppCommandContext {
 	taskSnapshot?(): AgentTask[];
 	/** Theme resolved at startup; `/theme` reads its name and available list. */
 	theme: ResolvedTheme;
+	/** Resolved terminal emulation profile, for `/doctor` and capability-aware paths. */
+	terminal?: TerminalCapabilities;
 	/** Republish the context indicator for a session whose context just changed. */
 	refreshContextInfo(target: AgentSession): void;
 	/** The memory files as loaded, which the system prompt carries; `/context` sizes them. */
@@ -5632,6 +5649,7 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 					// and contradict them on Windows.
 					ctx.sandboxBackend,
 					ctx.appContainerReason,
+					ctx.terminal,
 				);
 				// The startup facts the greeting folded away are part of what this
 				// report is for: the summary named their subjects, and this is where

@@ -1,5 +1,7 @@
 import { Box, Text } from "ink";
 import { WHEEL_ROWS, type WheelEntry, wheelStart } from "../command-wheel.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { useTheme } from "../theme.ts";
 
 export interface CommandWheelProps {
@@ -21,11 +23,18 @@ export interface CommandWheelProps {
  */
 export function CommandWheel({ entries, index, padHints = false }: CommandWheelProps) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const start = wheelStart(entries.length, index);
 	const rows = entries.slice(start, start + WHEEL_ROWS);
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.border}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.accent} bold>
 				Commands
 			</Text>

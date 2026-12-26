@@ -32,6 +32,7 @@ This directory holds the long-form design notes for the labunbun repository. Eac
 - [Sandbox](sandbox.md): the sandbox policy as a value, its three platform back ends, and the network proxy.
 - [Session store](session-store.md): the JSONL session tree, its append-only form, branches, and compaction.
 - [Split panes](split-pane-design.md): whether two things can be shown at once — the design gate for a watch panel, view screens, and a full-screen workspace over the Static scrollback model.
+- [Terminal emulation](terminal-emulation.md): how the TUI adapts to VT100+, VT220, xterm-r6 and classic xterm — capability profiles, output/input filtering, theme projection and limits.
 - [Tools](tools.md): the built-in tool set in `packages/tools/src` and the operations layer below it.
 - [Interface design](ui-design.md): the layout, copy and restraint rules the terminal UI follows — flat surfaces, one border per interactive surface, one hint line, every word earns its place.
 - [Workflows](workflows.md): the script runtime over subagents — the vm sandbox, structured answers, the resume journal, and worktree isolation.

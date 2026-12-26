@@ -1,5 +1,7 @@
 import { Box, Text } from "ink";
 import { contextPercentUsed, formatTokens } from "../format.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { useTheme } from "../theme.ts";
 import type { StatusCardData } from "../ui-state.ts";
 
@@ -13,7 +15,12 @@ export const CONTEXT_BAR_SEGMENTS = 20;
  * number is still there for the case where the difference between 38% and 40%
  * matters. Both come from the same ratio so they can never disagree.
  */
-export function contextBar(usedTokens: number, threshold: number, segments = CONTEXT_BAR_SEGMENTS) {
+export function contextBar(
+	usedTokens: number,
+	threshold: number,
+	segments = CONTEXT_BAR_SEGMENTS,
+	glyphs: { full?: string; empty?: string } = {},
+) {
 	// Clamped because a bar cannot draw past its width; the text reading beside
 	// it may say 106%, which is why the clamp lives here and not in the shared
 	// percent.
@@ -22,7 +29,7 @@ export function contextBar(usedTokens: number, threshold: number, segments = CON
 	return {
 		filled,
 		percent,
-		bar: `${"█".repeat(filled)}${"░".repeat(segments - filled)}`,
+		bar: `${(glyphs.full ?? "█").repeat(filled)}${(glyphs.empty ?? "░").repeat(segments - filled)}`,
 	};
 }
 
@@ -38,7 +45,13 @@ export function contextBar(usedTokens: number, threshold: number, segments = CON
  */
 export function StatusCard({ data }: { data: StatusCardData }) {
 	const theme = useTheme();
-	const context = data.context ? contextBar(data.context.usedTokens, data.context.threshold) : undefined;
+	const terminal = useTerminalCapabilities();
+	const context = data.context
+		? contextBar(data.context.usedTokens, data.context.threshold, CONTEXT_BAR_SEGMENTS, {
+				full: terminal.unicodeGlyphs ? "█" : "#",
+				empty: terminal.unicodeGlyphs ? "░" : "-",
+			})
+		: undefined;
 	const rows: Array<[string, string]> = [
 		...(data.model ? ([["Model", data.model]] as Array<[string, string]>) : []),
 		...(data.directory ? ([["Directory", data.directory]] as Array<[string, string]>) : []),
@@ -54,7 +67,13 @@ export function StatusCard({ data }: { data: StatusCardData }) {
 	const width = Math.max(0, ...rows.map(([label]) => label.length));
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.border}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.accent} bold>
 				{data.title ?? "Status"}
 			</Text>

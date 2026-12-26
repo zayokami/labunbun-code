@@ -16,6 +16,8 @@ import { type PadPromptHandle, type PadPromptRef, usePadAction, usePadStatus } f
 import { shortcutGroups } from "../shortcuts.ts";
 import type { Store } from "../store.ts";
 import { useStore } from "../store.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { isLegacyTerminal, type TerminalCapabilities } from "../terminal-profile.ts";
 import { type Theme, ThemeContext, useTheme } from "../theme.ts";
 import {
 	entriesFromMessages,
@@ -180,6 +182,16 @@ export const CLEAR_SCREEN = "\x1b[2J\x1b[3J\x1b[H";
  */
 export function clearScreenSequence(onWindowsConsole = isConPTYHost()): string {
 	return onWindowsConsole ? CLEAR_SCREEN.replace("\x1b[3J", "") : CLEAR_SCREEN;
+}
+
+/**
+ * The full-screen wipe for a resolved terminal profile. Legacy terminals do
+ * not have the scrollback-erase sequence (`3J`), and some treat it literally;
+ * they get the plain screen erase that VT100 already supports.
+ */
+export function clearScreenFor(capabilities: TerminalCapabilities, onWindowsConsole = isConPTYHost()): string {
+	if (isLegacyTerminal(capabilities)) return "\x1b[2J\x1b[H";
+	return clearScreenSequence(onWindowsConsole);
 }
 
 /**
@@ -385,11 +397,12 @@ function LiveSplitWorkspace({
 	const streamingText = useStore(store, (s) => s.streamingText);
 	const thinkingActive = useStore(store, (s) => s.thinkingText !== "");
 	const liveOutputs = useStore(store, (s) => s.liveOutputs);
+	const terminal = useTerminalCapabilities();
 	return (
 		<SplitWorkspace
 			{...props}
 			streamingText={streamingText}
-			thinkingText={thinkingActive ? "▸" : ""}
+			thinkingText={thinkingActive ? (terminal.unicodeGlyphs ? "▸" : ">") : ""}
 			liveOutputs={liveOutputs}
 		/>
 	);
@@ -424,6 +437,7 @@ export function REPL({
 	version,
 	pad,
 }: ReplProps) {
+	const terminal = useTerminalCapabilities();
 	const entries = useStore(store, (s) => s.entries);
 	const startupNotes = useStore(store, (s) => s.startupNotes);
 	// Only whether a stream is in flight is read at this level. The text
@@ -740,7 +754,7 @@ export function REPL({
 			const now = Date.now();
 			if (!shouldNotify(kind, lastNotifyRef.current, now)) return;
 			lastNotifyRef.current = { kind, at: now };
-			const sequence = notificationSequence(message);
+			const sequence = notificationSequence(message, process.env, terminal);
 			if (sequence) process.stdout.write(sequence);
 		};
 
@@ -756,7 +770,7 @@ export function REPL({
 		// interruption, and the terminal already rang for it.
 		if (dialog !== null && !wasBlockedRef.current) notify("action", `labunbun: approval needed for ${dialog.toolName}`);
 		wasBlockedRef.current = dialog !== null;
-	}, [statusPhase, dialog]);
+	}, [statusPhase, dialog, terminal]);
 
 	/**
 	 * What the app is doing, in the user's hands: the lightbar's colour and the
@@ -1305,7 +1319,7 @@ export function REPL({
 			// holding a frame it believes is on screen, and the frame that follows
 			// is byte-identical to the last one — so it skips the write and the
 			// clear is all the user sees.
-			if (isTTYStream(stdout)) writeStdout(clearScreenSequence());
+			if (isTTYStream(stdout)) writeStdout(clearScreenFor(terminal));
 			// The reprint that follows happens under the palette in effect —
 			// normally the committed one, but the picker can be previewing one —
 			// so the stamp of what the sealed rows were printed with moves with
@@ -1466,7 +1480,7 @@ export function REPL({
 			case "clear":
 				// □ is Ctrl+L, character for character — including the reason it goes
 				// through ink's writer rather than `process.stdout`.
-				if (isTTYStream(stdout)) writeStdout(clearScreenSequence());
+				if (isTTYStream(stdout)) writeStdout(clearScreenFor(terminal));
 				store.set((s) => ({ ...s, paint: s.paint + 1, paintFrom: 0, paintClip: undefined }));
 				return true;
 			case "cancel":

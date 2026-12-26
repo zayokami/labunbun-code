@@ -2,6 +2,8 @@ import type { PadBridge } from "@labunbun/gamepad";
 import { Box, Text, useInput } from "ink";
 import { useRef, useState } from "react";
 import { isAimedAt, usePadAction } from "../pad.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
 import { useTheme } from "../theme.ts";
 import type { PhraseConfirmState } from "../ui-state.ts";
@@ -29,6 +31,7 @@ export function PhraseConfirmDialog({
 	pad,
 }: PhraseConfirmState & { pad?: PadBridge }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const [typed, setTyped] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	/** When this dialog appeared, so a button held from before cannot act on it. */
@@ -85,7 +88,13 @@ export function PhraseConfirmDialog({
 	});
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.permission} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.permission}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.permission} bold>
 				{title}
 			</Text>

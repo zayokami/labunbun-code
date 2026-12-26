@@ -2,6 +2,8 @@ import type { PadBridge } from "@labunbun/gamepad";
 import { Box, Text, useInput } from "ink";
 import { useRef, useState } from "react";
 import { isAimedAt, usePadAction } from "../pad.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
 import { useTheme } from "../theme.ts";
 import type { QuestionDialogState } from "../ui-state.ts";
@@ -21,6 +23,7 @@ import type { QuestionDialogState } from "../ui-state.ts";
  */
 export function QuestionDialog({ questions, resolve, pad }: QuestionDialogState & { pad?: PadBridge }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const [questionIndex, setQuestionIndex] = useState(0);
 	const [selected, setSelected] = useState(0);
 	/**
@@ -203,7 +206,13 @@ export function QuestionDialog({ questions, resolve, pad }: QuestionDialogState 
 	if (!current || current.options.length === 0) return null;
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.border}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.accent} bold>
 				{current.header}
 				{questions.length > 1 ? ` (${questionIndex + 1}/${questions.length})` : ""}

@@ -1,5 +1,7 @@
 import { Box, Text } from "ink";
 import { type OskCursor, oskClamp, oskLabel, oskPage } from "../osk.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { useTheme } from "../theme.ts";
 
 export interface OnScreenKeyboardProps {
@@ -23,6 +25,7 @@ export interface OnScreenKeyboardProps {
  */
 export function OnScreenKeyboard({ pageIndex, cursor, shift, padHints = false }: OnScreenKeyboardProps) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const page = oskPage(pageIndex);
 	// Clamped before anything is drawn: a cursor that moved down from a long row
 	// onto a short one has to land on a key, and the cell it lands on is the one
@@ -30,7 +33,13 @@ export function OnScreenKeyboard({ pageIndex, cursor, shift, padHints = false }:
 	const at = oskClamp(page, cursor);
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.border}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.accent} bold>
 				On-screen keyboard · {page.name}
 				{shift ? " · shift" : ""}

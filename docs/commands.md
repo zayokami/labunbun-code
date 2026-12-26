@@ -22,6 +22,7 @@ Command line options, slash commands, keyboard shortcuts, headless output, edito
 | `--settings <json>` | Merge this settings object over the settings files for one run. The value is JSON. A value that is not valid JSON stops the run. |
 | `--gamepad` | Use the controller for this run. The tool does not write a setting. |
 | `--no-gamepad` | Do not use the controller for this run. |
+| `--terminal-type <profile>` | Terminal emulation profile for the interactive TUI: `auto`, `vt100+`, `vt220`, `xterm-r6`, `xterm`. Overrides `LABUNBUN_TERM` and `TERM`. |
 | `--acp` | Serve the Agent Client Protocol on stdio. Use this option for an editor. It is the same as the `acp` subcommand. |
 | `--help`, `-h` | Show the options. |
 | `--version`, `-v` | Show the version. |

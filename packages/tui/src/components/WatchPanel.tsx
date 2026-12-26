@@ -46,6 +46,8 @@
  * edges are never tested.
  */
 import { Box, Text, useWindowSize } from "ink";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import type { UiBackgroundShell } from "../ui-state.ts";
 
@@ -209,6 +211,7 @@ export function WatchPanel({
 	height?: number;
 }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const size = useWindowSize();
 	const columns = fixedColumns ?? size.columns;
 	const panelHeight = fixedHeight ?? watchPanelHeight(size.rows);
@@ -240,7 +243,7 @@ export function WatchPanel({
 			// right edge. Inline, it keeps sizing to its content as the band always
 			// has.
 			width={fixedColumns}
-			borderStyle="round"
+			borderStyle={boxBorderStyle(terminal)}
 			borderColor={theme.border}
 			paddingX={1}
 			// Only the split view fixes a height; the inline band keeps growing to
@@ -321,6 +324,7 @@ function ShellStop({
 	inner: number;
 	width: number;
 }) {
+	const terminal = useTerminalCapabilities();
 	const shownShells = shells.slice(0, Math.max(0, inner - 1));
 	const tailRows = Math.max(0, inner - 1 - shells.length);
 	const watchedShell = shells.find((shell) => shell.id === watched);
@@ -336,7 +340,7 @@ function ShellStop({
 					render already resolved, so they cannot disagree about which shell
 					is being read. The index is the row's position, which is the one
 					thing `Alt+<n>` and the printed number both mean. */}
-					{shellHeader(shell, width, index, shell.id === watched)}
+					{shellHeader(shell, width, index, shell.id === watched, terminal.unicodeGlyphs)}
 				</Text>
 			))}
 			{tail.map((line, index) => (
@@ -355,6 +359,7 @@ function ShellStop({
 
 /** The gutter on the header of the shell whose tail is on screen. */
 const SELECTED_GUTTER = "▸";
+const ASCII_SELECTED_GUTTER = ">";
 /** The gutter on every other header: one blank column, so the rows stay aligned. */
 const PLAIN_GUTTER = " ";
 
@@ -429,8 +434,14 @@ export function watchStatusColor(status: string, theme: Theme): string | undefin
  * are what the row is for — a wide command that pushed "running" off the edge
  * would be a row that answers neither of the two questions a watcher has.
  */
-function shellHeader(shell: UiBackgroundShell, width: number, index: number, selected: boolean): string {
-	const before = `${selected ? SELECTED_GUTTER : PLAIN_GUTTER}${jumpDigit(index)} ${shell.id}  `;
+function shellHeader(
+	shell: UiBackgroundShell,
+	width: number,
+	index: number,
+	selected: boolean,
+	unicodeGlyphs = true,
+): string {
+	const before = `${selected ? (unicodeGlyphs ? SELECTED_GUTTER : ASCII_SELECTED_GUTTER) : PLAIN_GUTTER}${jumpDigit(index)} ${shell.id}  `;
 	const after = `  ${shell.status}`;
 	const room = Math.max(0, width - before.length - after.length);
 	return `${before}${elide(shell.command, room)}${after}`;

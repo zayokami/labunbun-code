@@ -4,6 +4,8 @@ import { useRef, useState } from "react";
 import { rankItems } from "../filter-rank.ts";
 import { inputTrace } from "../input-trace.ts";
 import { isAimedAt, usePadAction } from "../pad.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { useTheme } from "../theme.ts";
 
 export interface PickerItem {
@@ -88,6 +90,7 @@ export function ListPickerDialog({
 	pad,
 }: ListPickerDialogProps) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	// A whole number first: a fraction highlights no row at all (`index === 1.9`
 	// is false for every row) and the caller is handed an index no item has to
 	// look up. NaN does not even move afterwards — `(NaN + 1) % items.length` is
@@ -335,7 +338,13 @@ export function ListPickerDialog({
 	const visible = matches.slice(start, start + VISIBLE_ROWS);
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.border}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.accent} bold>
 				{title}
 			</Text>

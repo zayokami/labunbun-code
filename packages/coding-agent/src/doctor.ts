@@ -20,7 +20,14 @@ import {
 	type SandboxBackend,
 	sandboxBackendFor,
 } from "@labunbun/tools";
-import { AUTO_THEME_NAME, DEFAULT_THEME, resolveBuiltInTheme } from "@labunbun/tui";
+import {
+	AUTO_THEME_NAME,
+	DEFAULT_THEME,
+	describeTerminalProfile,
+	resolveBuiltInTheme,
+	resolveTerminalCapabilities,
+	type TerminalCapabilities,
+} from "@labunbun/tui";
 import type { SubscriptionSignIns } from "./credential-presence.ts";
 import { changedBindings, type PadConfig, padConfirmGlyph } from "./gamepad-runtime.ts";
 import { loadOutputStyles, resolveOutputStyle } from "./output-styles.ts";
@@ -149,6 +156,7 @@ export async function runDoctorChecks(
 	signIns?: SubscriptionSignIns,
 	sandboxBackend?: SandboxBackend,
 	appContainerReason?: string,
+	terminal?: TerminalCapabilities,
 ): Promise<DoctorCheck[]> {
 	const checks: DoctorCheck[] = [];
 
@@ -157,6 +165,13 @@ export async function runDoctorChecks(
 		name: "Runtime",
 		status: "ok",
 		detail: `Bun ${Bun.version} · Node ${process.version} · ${process.platform}`,
+	});
+
+	const terminalProfile = terminal ?? resolveTerminalCapabilities();
+	checks.push({
+		name: "Terminal",
+		status: "ok",
+		detail: `${describeTerminalProfile(terminalProfile)} · ${terminalProfile.color} colour`,
 	});
 
 	// Shell availability (PowerShell on Windows, bash elsewhere)

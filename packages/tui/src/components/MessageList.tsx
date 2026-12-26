@@ -1,7 +1,6 @@
 import { Box, Static, Text, useWindowSize } from "ink";
 import { memo, type ReactNode, useMemo, useRef } from "react";
 import { formatElapsed } from "../elapsed.ts";
-import { ASSISTANT_DOT, RESULT_INDENT, RESULT_LEAD, TOOL_DOT } from "../figures.ts";
 import { formatTokens } from "../format.ts";
 import type { HelpPanelData } from "../help-panel.ts";
 import { type CodeToken, highlightCode } from "../highlight.ts";
@@ -9,6 +8,8 @@ import { LIVE_OUTPUT_LINES, LIVE_PREVIEW_MAX, liveOutputLines, livePreviewTarget
 import { type Block, type ColumnAlign, type InlineSpan, parseBlocks } from "../markdown.ts";
 import type { DiffLineKind, PermissionDiff } from "../permission-diff.ts";
 import { displayWidth } from "../render/width.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle, dotGlyph, resultIndent, resultLead } from "../terminal-glyphs.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import { type CacheChannels, RESULT_TEXT_CAP, type UiEntry } from "../ui-state.ts";
 import { HelpView } from "./HelpView.tsx";
@@ -70,16 +71,17 @@ function AssistantMessageView({
 	cache?: CacheChannels;
 }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	return (
 		<Box marginBottom={1} flexDirection="row">
 			{/* The dot anchors the assistant's side of the transcript, the way a
 			    tool call's does: one speaker, one shape. The body hangs under it
 			    so a wrapped paragraph and the code box below it share an edge. */}
 			<Box width={2} flexShrink={0}>
-				<Text color={theme.textMuted}>{ASSISTANT_DOT}</Text>
+				<Text color={theme.textMuted}>{dotGlyph(terminal)}</Text>
 			</Box>
 			<Box flexDirection="column" flexGrow={1}>
-				{renderMarkdownLite(stripAnsi(text), theme)}
+				{renderMarkdownLite(stripAnsi(text), theme, terminal.unicodeGlyphs)}
 				{/* The text above is what had arrived when the stream stopped; without
 				    this line it reads as a finished answer that happens to be short. */}
 				{incomplete ? <Text color={theme.warning}>(response ended early; output is partial)</Text> : null}
@@ -97,11 +99,12 @@ function ThinkingView({
 	showThinking?: boolean;
 }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const took = entry.durationMs === undefined ? "" : ` for ${formatElapsed(entry.durationMs)}`;
 	return (
 		<Box marginBottom={1} flexDirection="column">
 			<Text color={theme.textMuted}>
-				{showThinking ? "▾ " : "▸ "}Thought{took}
+				{terminal.unicodeGlyphs ? (showThinking ? "▾ " : "▸ ") : showThinking ? "v " : "> "}Thought{took}
 			</Text>
 			{showThinking ? (
 				<Box marginLeft={2}>
@@ -121,11 +124,17 @@ function ThinkingView({
  * transcript — the alternative is markdown appearing only once a response
  * finishes, which is what a reader notices first.
  */
-function renderBlock(block: Block, theme: Theme, key: string): ReactNode {
+function renderBlock(block: Block, theme: Theme, key: string, unicodeGlyphs = true): ReactNode {
 	switch (block.kind) {
 		case "code":
 			return (
-				<Box key={key} flexDirection="column" borderStyle="round" borderColor={theme.codeBorder} paddingX={1}>
+				<Box
+					key={key}
+					flexDirection="column"
+					borderStyle={boxBorderStyle({ unicodeGlyphs })}
+					borderColor={theme.codeBorder}
+					paddingX={1}
+				>
 					{highlightCode(block.lines, block.language).map((tokens, j) => (
 						// biome-ignore lint/suspicious/noArrayIndexKey: code lines are positional and never reordered
 						<Text key={j} color={theme.codeText}>
@@ -135,7 +144,7 @@ function renderBlock(block: Block, theme: Theme, key: string): ReactNode {
 				</Box>
 			);
 		case "table":
-			return <TableView key={key} block={block} theme={theme} />;
+			return <TableView key={key} block={block} theme={theme} unicodeGlyphs={unicodeGlyphs} />;
 		case "heading":
 			return (
 				<Text key={key} color={theme.accent} bold>
@@ -159,7 +168,7 @@ function renderBlock(block: Block, theme: Theme, key: string): ReactNode {
 		case "rule":
 			return (
 				<Text key={key} color={theme.border}>
-					{"─".repeat(40)}
+					{(unicodeGlyphs ? "─" : "-").repeat(40)}
 				</Text>
 			);
 		case "blank":
@@ -173,8 +182,8 @@ function renderBlock(block: Block, theme: Theme, key: string): ReactNode {
 	}
 }
 
-export function renderMarkdownLite(text: string, theme: Theme) {
-	return parseBlocks(text).map((block, i) => renderBlock(block, theme, `b-${i}`));
+export function renderMarkdownLite(text: string, theme: Theme, unicodeGlyphs = true) {
+	return parseBlocks(text).map((block, i) => renderBlock(block, theme, `b-${i}`, unicodeGlyphs));
 }
 
 /** Estimated rows one block takes at `width` columns. */
@@ -327,7 +336,15 @@ function pad(text: string, width: number, align: ColumnAlign): { before: string;
  * rows are tolerated — a model that emits four headers and a three-cell row is
  * common enough that dropping the row would lose real content.
  */
-function TableView({ block, theme }: { block: Extract<Block, { kind: "table" }>; theme: Theme }) {
+function TableView({
+	block,
+	theme,
+	unicodeGlyphs = true,
+}: {
+	block: Extract<Block, { kind: "table" }>;
+	theme: Theme;
+	unicodeGlyphs?: boolean;
+}) {
 	let columns = Math.max(block.headers.length, 1);
 	for (const row of block.rows) columns = Math.max(columns, row.length);
 	const widths = Array.from({ length: columns }, (_, c) => {
@@ -358,7 +375,7 @@ function TableView({ block, theme }: { block: Extract<Block, { kind: "table" }>;
 				})}
 			</Text>
 			<Text color={theme.tableBorder}>
-				{widths.map((width, c) => `${c > 0 ? separator : ""}${"─".repeat(width)}`).join("")}
+				{widths.map((width, c) => `${c > 0 ? separator : ""}${(unicodeGlyphs ? "─" : "-").repeat(width)}`).join("")}
 			</Text>
 			{block.rows.map((row, r) => (
 				// biome-ignore lint/suspicious/noArrayIndexKey: rows are positional and never reordered
@@ -437,6 +454,7 @@ function ToolUseView({
 	liveText?: string;
 }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	// The entry keeps no status field: a result landing *is* the state change, so
 	// "still running" and "no result yet" are the same fact. An interrupted
 	// result is a third state: `isError` is true because the wire pairing needs
@@ -462,7 +480,7 @@ function ToolUseView({
 					}
 					dimColor={state === "running"}
 				>
-					{TOOL_DOT}{" "}
+					{dotGlyph(terminal)}{" "}
 				</Text>
 				<Text bold color={theme.toolName}>
 					{entry.toolName}
@@ -497,6 +515,7 @@ function ToolUseView({
  */
 function LiveOutputLines({ text }: { text: string }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const lines = liveOutputLines(stripAnsi(text), LIVE_OUTPUT_LINES);
 	if (lines.length === 0) return null;
 	// A diff streamed by a command that is still running is as readable as one
@@ -509,7 +528,7 @@ function LiveOutputLines({ text }: { text: string }) {
 			{lines.map((line, i) => (
 				// biome-ignore lint/suspicious/noArrayIndexKey: the window is a sliding tail of immutable lines with no per-line state
 				<Text key={i} color={diff ? resultLineColor(line, false, true, theme) : theme.textMuted} dimColor>
-					{i === 0 ? RESULT_LEAD : RESULT_INDENT}
+					{i === 0 ? resultLead(terminal) : resultIndent(terminal)}
 					{line}
 				</Text>
 			))}
@@ -595,6 +614,7 @@ function ResultLines({
 	truncated?: boolean;
 }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const sanitized = stripAnsi(text);
 	// The number a reader needs is what the tool printed, not what was stored:
 	// the reducer's cap is invisible in the string it leaves behind.
@@ -619,7 +639,7 @@ function ResultLines({
 				return (
 					// biome-ignore lint/suspicious/noArrayIndexKey: capped is a fixed string slice split into immutable, never-reordered lines
 					<Text key={i} color={color} bold={bold}>
-						<Text dimColor>{i === 0 ? RESULT_LEAD : RESULT_INDENT}</Text>
+						<Text dimColor>{i === 0 ? resultLead(terminal) : resultIndent(terminal)}</Text>
 						{/* The error mark goes behind the lead — `  ⎿  ✗ text` — so it reads as the state of the output, not of the call. */}
 						{isError && !interrupted && i === 0 ? `${theme.marks.error} ${line}` : line}
 					</Text>
@@ -627,7 +647,7 @@ function ResultLines({
 			})}
 			{notes.map((note) => (
 				<Text key={note} color={interrupted ? theme.warning : theme.textMuted} dimColor>
-					{RESULT_INDENT}
+					{resultIndent(terminal)}
 					{note}
 				</Text>
 			))}
@@ -949,6 +969,7 @@ function streamPreviewTail(text: string): string {
 
 export function StreamingPreview({ text }: { text: string; thinking?: string }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const { columns, rows } = useWindowSize();
 	const cacheRef = useRef<{
 		theme: Theme;
@@ -973,23 +994,25 @@ export function StreamingPreview({ text }: { text: string; thinking?: string }) 
 		const next = new Map<string, { signature: string; node: ReactNode }>();
 		const nodes = visibleBlocks.map((block, i) => {
 			const key = `b-${i}`;
-			const signature = JSON.stringify(block);
+			const signature = `${terminal.unicodeGlyphs ? "u" : "a"}:${JSON.stringify(block)}`;
 			const cached = cache.entries.get(key);
 			const entry =
-				cached && cached.signature === signature ? cached : { signature, node: renderBlock(block, theme, key) };
+				cached && cached.signature === signature
+					? cached
+					: { signature, node: renderBlock(block, theme, key, terminal.unicodeGlyphs) };
 			next.set(key, entry);
 			return entry.node;
 		});
 		cache.entries = next;
 		return visibleBlocks.length > 0 ? nodes : null;
-	}, [visibleBlocks, theme]);
+	}, [visibleBlocks, theme, terminal.unicodeGlyphs]);
 	if (!text) return null;
 	return (
 		<Box flexDirection="row" marginBottom={1}>
 			{/* The same gutter the sealed row gets, so the answer does not jump two
 			    columns left the moment the stream ends. */}
 			<Box width={2} flexShrink={0}>
-				<Text color={theme.textMuted}>{ASSISTANT_DOT}</Text>
+				<Text color={theme.textMuted}>{dotGlyph(terminal)}</Text>
 			</Box>
 			<Box flexDirection="column" flexGrow={1}>
 				{rendered ? <Box flexDirection="column">{rendered}</Box> : null}

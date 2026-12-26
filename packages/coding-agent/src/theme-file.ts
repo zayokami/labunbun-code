@@ -25,6 +25,7 @@ import {
 	deriveTheme,
 	detectAppearance,
 	resolveBuiltInTheme,
+	type TerminalCapabilities,
 	THEME_TOKEN_KEYS,
 	type Theme,
 	themeForAppearance,
@@ -251,8 +252,8 @@ let appearanceProbe: Promise<Appearance> | undefined;
 let appearanceResult: Appearance | undefined;
 
 /** Ask the terminal once and remember the answer; concurrent callers share one probe. */
-export function primeAppearance(): Promise<Appearance> {
-	appearanceProbe ??= detectAppearance().then((appearance) => {
+export function primeAppearance(capabilities?: TerminalCapabilities): Promise<Appearance> {
+	appearanceProbe ??= detectAppearance(capabilities ? { capabilities } : {}).then((appearance) => {
 		appearanceResult = appearance;
 		return appearance;
 	});
@@ -280,6 +281,8 @@ export interface ResolveThemeOptions {
 	 * has run yet, and reads the cache when one has.
 	 */
 	allowProbe?: boolean;
+	/** Resolved terminal capabilities; legacy profiles skip the terminal query. */
+	capabilities?: TerminalCapabilities;
 }
 
 /**
@@ -311,7 +314,8 @@ export async function resolveTheme(
 		// so the commit that re-resolves `auto` for real still reaches the
 		// terminal instead of settling for the guess a preview used.
 		const appearance =
-			appearanceResult ?? (options.allowProbe === false ? appearanceFromEnvironment() : await primeAppearance());
+			appearanceResult ??
+			(options.allowProbe === false ? appearanceFromEnvironment() : await primeAppearance(options.capabilities));
 		// A theme file that states its appearance is a theme the author wrote for
 		// this background; the built-in is the fallback for a workspace that has
 		// none. Last one wins, the same rule the loader applies to the files

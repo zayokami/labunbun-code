@@ -43,9 +43,11 @@ import {
 } from "@labunbun/agent";
 import { Box, Text, useAnimation, useInput, useWindowSize } from "ink";
 import { useEffect, useRef, useState } from "react";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { activityLevelGlyphs, boxBorderStyle, spinnerFrames } from "../terminal-glyphs.ts";
 import { useTheme } from "../theme.ts";
 import type { Theme } from "../themes/tokens.ts";
-import { FRAMES, SPINNER_INTERVAL_MS } from "./StatusLine.tsx";
+import { SPINNER_INTERVAL_MS } from "./StatusLine.tsx";
 
 /** Printed columns taken by the border, one on each side. */
 const BORDER_COLUMNS = 2;
@@ -150,7 +152,12 @@ export function cellColor(channel: CellChannel, theme: Theme): string {
  * Tuesday. Days before the report's window are level 0, because that claim is
  * true as far as the panel can see.
  */
-export function gridCells(days: readonly ActivityDay[], now: number, width: number): GridCell[][] {
+export function gridCells(
+	days: readonly ActivityDay[],
+	now: number,
+	width: number,
+	glyphs: readonly string[] = LEVEL_GLYPHS,
+): GridCell[][] {
 	const byDate = new Map(days.map((day) => [day.date, day]));
 	// The collector's scale, once, for the whole grid — and `null` is a real
 	// answer, not a failure to compute one.
@@ -171,7 +178,7 @@ export function gridCells(days: readonly ActivityDay[], now: number, width: numb
 			const day = future ? undefined : byDate.get(date);
 			const level = day === undefined ? 0 : activityLevel(day, thresholds);
 			const channel: CellChannel = future ? "empty" : cellChannel(day, level);
-			line.push({ date, level, channel, glyph: future ? " " : LEVEL_GLYPHS[level], future });
+			line.push({ date, level, channel, glyph: future ? " " : (glyphs[level] ?? LEVEL_GLYPHS[level]), future });
 		}
 		grid.push(line);
 	}
@@ -322,6 +329,8 @@ export function ActivityPanel({
 	collect = collectActivity,
 }: ActivityPanelProps) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
+	const frames = spinnerFrames(terminal);
 	const { columns: windowColumns } = useWindowSize();
 	const width = gridWidth(measured ?? windowColumns);
 	// One clock reading for the panel's life. A panel left open across midnight
@@ -367,7 +376,13 @@ export function ActivityPanel({
 	});
 
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.border}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text color={theme.accent} bold>
 				Activity
 			</Text>
@@ -378,7 +393,7 @@ export function ActivityPanel({
 					{failed ? (
 						<Text color={theme.error}>Could not read the session history.</Text>
 					) : (
-						<Text dimColor>{FRAMES[frame % FRAMES.length]} Reading activity…</Text>
+						<Text dimColor>{frames[frame % frames.length]} Reading activity…</Text>
 					)}
 				</Box>
 			) : (
@@ -404,7 +419,9 @@ function Report({
 	range: ActivityRange;
 }) {
 	const theme = useTheme();
-	const grid = gridCells(report.days, now, width);
+	const terminal = useTerminalCapabilities();
+	const levelGlyphs = activityLevelGlyphs(terminal);
+	const grid = gridCells(report.days, now, width, levelGlyphs);
 	// Column-major, which is the order `monthLabelColumns` reads.
 	const flat = grid[0].flatMap((_cell, col) => grid.map((row) => row[col]));
 	const hasTouched = flat.some((cell) => cell.channel === "touched");
@@ -434,7 +451,7 @@ function Report({
 			))}
 			<Box marginTop={1}>
 				<Text dimColor>
-					Less <Text color={theme.accent}>{LEVEL_GLYPHS.join(" ")}</Text> More
+					Less <Text color={theme.accent}>{levelGlyphs.join(" ")}</Text> More
 				</Text>
 			</Box>
 			{/*
@@ -444,7 +461,8 @@ function Report({
 			 */}
 			{hasTouched ? (
 				<Text dimColor>
-					<Text color={theme.textMuted}>·</Text> marks a day an earlier session was still being written on
+					<Text color={theme.textMuted}>{terminal.unicodeGlyphs ? "·" : "."}</Text> marks a day an earlier session was
+					still being written on
 				</Text>
 			) : null}
 			<Box flexDirection="column" marginTop={1}>

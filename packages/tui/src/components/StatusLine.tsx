@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import { formatElapsed } from "../elapsed.ts";
 import { THINKING_LABEL } from "../flavor.ts";
 import { contextPercentUsed, formatTokens } from "../format.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { batteryGlyphs, spinnerFrames } from "../terminal-glyphs.ts";
 import { useTheme } from "../theme.ts";
 import type { PendingTool, StatusPhase, UiBackgroundShell, UiRetry } from "../ui-state.ts";
 
@@ -44,14 +46,21 @@ export const CONTEXT_LOW_FREE_PERCENT = 20;
  * A pad on its cable wears the `+` instead of a colour, because a bar that
  * climbs while it is plugged in is otherwise a thing that looks like a bug.
  */
-export function batteryBar(battery: PadBattery, cells = BATTERY_CELLS): string {
+export function batteryBar(
+	battery: PadBattery,
+	cells = BATTERY_CELLS,
+	glyphs: { full?: string; empty?: string; cable?: string } = {},
+): string {
 	// Clamped rather than trusted: this is also drawn for a level a test or a fake
 	// handed over, and an out-of-range one should be a full bar, not a bar with a
 	// negative number of cells in it.
 	const full = batteryFull(battery);
 	const level = Math.max(0, Math.min(full, battery.level));
 	const filled = Math.round((level / full) * cells);
-	return `${battery.cable ? BATTERY_CABLE : ""}${BATTERY_FULL.repeat(filled)}${BATTERY_EMPTY.repeat(cells - filled)}`;
+	const fullGlyph = glyphs.full ?? BATTERY_FULL;
+	const emptyGlyph = glyphs.empty ?? BATTERY_EMPTY;
+	const cableGlyph = glyphs.cable ?? BATTERY_CABLE;
+	return `${battery.cable ? cableGlyph : ""}${fullGlyph.repeat(filled)}${emptyGlyph.repeat(cells - filled)}`;
 }
 
 /**
@@ -63,8 +72,9 @@ export function batteryBar(battery: PadBattery, cells = BATTERY_CELLS): string {
  */
 function BatterySegment({ pad }: { pad: PadServiceStatus | undefined }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	if (!pad?.battery) return null;
-	const bar = ` ${batteryBar(pad.battery)}`;
+	const bar = ` ${batteryBar(pad.battery, BATTERY_CELLS, batteryGlyphs(terminal))}`;
 	// Nearly out, and not on the cable: the one case worth a colour of its own.
 	return padBatteryLow(pad.battery) ? <Text color={theme.warning}>{bar}</Text> : <Text dimColor>{bar}</Text>;
 }
@@ -163,15 +173,17 @@ export function StatusLine({
 	pad?: PadServiceStatus;
 }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
+	const frames = spinnerFrames(terminal);
 	const [frame, setFrame] = useState(0);
 
 	// Spinning is for anything in flight, including one the turn is not: a
 	// `/compact` typed at an idle prompt spends the same silent half-minute.
 	useEffect(() => {
 		if (phase === "idle" && !activity) return;
-		const timer = setInterval(() => setFrame((f) => (f + 1) % FRAMES.length), SPINNER_INTERVAL_MS);
+		const timer = setInterval(() => setFrame((f) => (f + 1) % frames.length), SPINNER_INTERVAL_MS);
 		return () => clearInterval(timer);
-	}, [phase, activity]);
+	}, [phase, activity, frames.length]);
 
 	const usedPercent =
 		contextInfo && contextInfo.threshold > 0
@@ -229,7 +241,7 @@ export function StatusLine({
 		// be cancelled, a summarization the loop started on its own cannot.
 		return (
 			<Text color={theme.accent}>
-				{FRAMES[frame]} {activityLabel}{" "}
+				{frames[frame % frames.length]} {activityLabel}{" "}
 				<Text dimColor>
 					({modelName}
 					{thinkingPart}
@@ -250,7 +262,7 @@ export function StatusLine({
 		: (activityLabel ?? PHASE_LABEL[phase]);
 	return (
 		<Text color={theme.accent}>
-			{FRAMES[frame]} {label}{" "}
+			{frames[frame % frames.length]} {label}{" "}
 			<Text dimColor>
 				({formatElapsed(elapsedMs)} · {modelName}
 				{thinkingPart}

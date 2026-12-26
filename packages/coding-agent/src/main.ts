@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
-// Only the constants module and erased type imports are static: `--version` and
-// `--help` must not pay for the engine, the TUI or any mode implementation.
-// Everything else is imported inside the branch that needs it.
+// Only the constants module, the tiny pure terminal-profile table and erased
+// type imports are static: `--version` and `--help` must not pay for the engine,
+// the TUI bundle or any mode implementation. Everything else is imported inside
+// the branch that needs it.
+import { parseTerminalProfileId, TERMINAL_PROFILE_HELP } from "@labunbun/tui/terminal-profile";
 import {
 	AUTONOMY_LEVELS,
 	type AutonomyLevel,
@@ -144,6 +146,8 @@ interface CliArgs {
 	only: string | null;
 	historyScope: string | null;
 	historyLimit: string | null;
+	/** `--terminal-type <profile>`: terminal emulation mode for the interactive TUI. */
+	terminalType: string | null;
 }
 
 /** A malformed command line: main() turns it into exit code 2, never a crash. */
@@ -181,6 +185,7 @@ export function parseArgs(argv: string[]): CliArgs {
 		only: null,
 		historyScope: null,
 		historyLimit: null,
+		terminalType: null,
 	};
 	// A leading bare word is a subcommand. Only the first argument is eligible,
 	// so a stray word later in the line is still the error it was before. The
@@ -239,6 +244,9 @@ export function parseArgs(argv: string[]): CliArgs {
 				break;
 			case "--autonomy":
 				args.autonomy = takeValue(arg);
+				break;
+			case "--terminal-type":
+				args.terminalType = takeValue(arg);
 				break;
 			case "--max-turns": {
 				// `Number(x) || null` turned every typo into "unbounded", which is
@@ -361,6 +369,7 @@ Options:
       --acp                    Same as the \`acp\` subcommand
       --settings <json>        Settings for this run as a JSON object (wins over files)
       --gamepad                Read a DualShock 4 this run (or --no-gamepad)
+      --terminal-type <p>      Terminal emulation: ${TERMINAL_PROFILE_HELP}
   -h, --help                   Show this help
 
 yoshi options:
@@ -758,6 +767,10 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 	}
 	// These two were parsed and then never read on this path: the REPL renders
 	// its own way and a user watching it is the one stopping the run.
+	if (args.terminalType !== null && parseTerminalProfileId(args.terminalType) === undefined) {
+		console.error(`Invalid terminal type: ${args.terminalType} (${TERMINAL_PROFILE_HELP})`);
+		return 2;
+	}
 	if (args.outputFormat !== null) {
 		console.error("--output-format works in headless mode only; the REPL has its own rendering");
 		return 2;
@@ -794,6 +807,7 @@ export async function main(argv: string[] = process.argv.slice(2), options: Main
 		resumeSessionId: args.resume ?? undefined,
 		continueLast: args.continueLast,
 		gamepad: args.gamepad ?? undefined,
+		terminalType: args.terminalType ?? undefined,
 		flagSettings,
 		home: options.home,
 	});

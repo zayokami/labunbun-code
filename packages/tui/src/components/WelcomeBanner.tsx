@@ -1,4 +1,5 @@
 import { Box, Text } from "ink";
+import { useTerminalCapabilities } from "../terminal-context.ts";
 import { useTheme } from "../theme.ts";
 
 /**
@@ -93,7 +94,11 @@ export function WelcomeBanner({
 	modelName: string;
 }) {
 	const theme = useTheme();
-	const layout = welcomeLayout(columns, Math.max(0, rows - noticeRows));
+	const terminal = useTerminalCapabilities();
+	const rawLayout = welcomeLayout(columns, Math.max(0, rows - noticeRows));
+	// The mascot is block-drawing art; a legacy terminal gets the compact
+	// orientation lines instead of a row of replacement boxes.
+	const layout = !terminal.unicodeGlyphs && rawLayout !== "hidden" ? "compact" : rawLayout;
 	if (layout === "hidden") return null;
 	const contentWidth = Math.max(1, columns - 2);
 	const textLines = (textWidth: number) => (

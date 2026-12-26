@@ -11,6 +11,8 @@ import { type PadPromptRef, usePadAction } from "../pad.ts";
 import { expandPasteTokens, makePasteToken, normalizePaste, shouldPlaceholderize } from "../paste.ts";
 import { applyFileCompletion, currentAtWord, filterFiles } from "../prompt-files.ts";
 import { hintLine } from "../shortcuts.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import { nextChar } from "../vim.ts";
@@ -261,6 +263,7 @@ export function PromptInput({
 	hidden = false,
 }: PromptInputProps) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const { columns } = useWindowSize();
 	// What the two flags add up to, for the two things that have to describe the
 	// editor rather than implement it: the badge and the hint. The engine still
@@ -469,7 +472,7 @@ export function PromptInput({
 			pasteMapRef.current.set(token, clean);
 			actions.insert(token);
 		},
-		{ isActive: !disabled && !hidden },
+		{ isActive: !disabled && !hidden && terminal.bracketedPaste },
 	);
 
 	const slashActive = state.text.startsWith("/") && !state.text.includes(" ");
@@ -1042,7 +1045,7 @@ export function PromptInput({
 			    bare line of text reads as an output log rather than something
 			    waiting for a keystroke. The glyph is the accent colour and the
 			    buffer is not: the cursor has one job, and this is what frames it. */}
-			<Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1}>
+			<Box flexDirection="column" borderStyle={boxBorderStyle(terminal)} borderColor={theme.border} paddingX={1}>
 				{state.text.length === 0 ? (
 					// The cursor has to be drawn here too. Falling through to the
 					// placeholder alone leaves an empty prompt with no caret, so the

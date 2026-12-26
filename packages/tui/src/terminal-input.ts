@@ -55,6 +55,7 @@ const KITTY_KEYPAD: ReadonlyMap<number, string> = new Map([
 
 /** Application-keypad (SS3) sequences for terminals without the kitty protocol. */
 const APP_KEYPAD: Readonly<Record<string, string>> = {
+	M: "\r",
 	p: "0",
 	q: "1",
 	r: "2",
@@ -80,8 +81,22 @@ const ESC = String.fromCharCode(0x1b);
 const KITTY_CSI_U = new RegExp(`${ESC}\\[(\\d+)(?::\\d*(?::\\d+)?)?(?:;(\\d*)(?::(\\d+))?)?u`, "g");
 const KITTY_CSI_U_TAIL = new RegExp(`${ESC}\\[[\\d;:]*$`);
 const APP_KEYPAD_SEQUENCE = new RegExp(`${ESC}O([p-ynojmkX])`, "g");
+const APP_KEYPAD_SEQUENCE_LEGACY = new RegExp(`${ESC}O([p-ynojmkXML])`, "g");
 
-function replaceKeypadSequences(text: string): string {
+/**
+ * Normalize the C1 control characters a VT220/VT100 8-bit stream may use into
+ * their 7-bit ESC forms before the rest of the normalizer sees them. This is a
+ * 1:1 substitution and does not touch a normal UTF-8 string's non-control
+ * characters.
+ */
+function normalizeC1Controls(text: string): string {
+	return text
+		.replace(/\u009b/g, "\x1b[")
+		.replace(/\u008f/g, "\x1bO")
+		.replace(/\u009d/g, "\x1b]");
+}
+
+function replaceKeypadSequences(text: string, legacy = false): string {
 	const withKitty = text.replace(KITTY_CSI_U, (whole, cpText: string, modText: string, eventText: string) => {
 		const mapped = KITTY_KEYPAD.get(Number(cpText));
 		if (mapped === undefined) return whole;
@@ -95,7 +110,10 @@ function replaceKeypadSequences(text: string): string {
 		if (shortcutModifiers !== 0) return whole;
 		return mapped;
 	});
-	return withKitty.replace(APP_KEYPAD_SEQUENCE, (whole, key: string) => APP_KEYPAD[key] ?? whole);
+	return withKitty.replace(
+		legacy ? APP_KEYPAD_SEQUENCE_LEGACY : APP_KEYPAD_SEQUENCE,
+		(whole, key: string) => APP_KEYPAD[key] ?? whole,
+	);
 }
 
 /**
@@ -103,10 +121,12 @@ function replaceKeypadSequences(text: string): string {
  * become the characters they type, and a partial CSI-u sequence at the end of
  * a chunk is held for the next chunk instead of being split in half.
  */
-export function createKeypadNormalizer(): (chunk: string) => string {
+export function createKeypadNormalizer(options: { legacy?: boolean } = {}): (chunk: string) => string {
 	let pending = "";
+	const legacy = options.legacy === true;
 	return (chunk: string): string => {
 		let text = pending + chunk;
+		if (legacy) text = normalizeC1Controls(text);
 		pending = "";
 		const tailStart = text.lastIndexOf("\x1b[");
 		if (tailStart !== -1) {
@@ -122,7 +142,7 @@ export function createKeypadNormalizer(): (chunk: string) => string {
 			pending = text.slice(-2);
 			text = text.slice(0, -2);
 		}
-		return replaceKeypadSequences(text);
+		return replaceKeypadSequences(text, legacy);
 	};
 }
 
@@ -137,9 +157,9 @@ export function normalizeKeypadSequences(text: string): string {
  * gets the normalizer on its way to Ink's parser. Non-TTY streams pass through
  * unchanged, so embedders and tests keep the stream they supplied.
  */
-export function normalizeKeypadInput(stdin: NodeJS.ReadStream): NodeJS.ReadStream {
+export function normalizeKeypadInput(stdin: NodeJS.ReadStream, profile?: { id?: string }): NodeJS.ReadStream {
 	if (stdin.isTTY !== true || typeof stdin.setRawMode !== "function") return stdin;
-	const normalize = createKeypadNormalizer();
+	const normalize = createKeypadNormalizer({ legacy: profile !== undefined && profile.id !== "auto" });
 	const transform = (chunk: unknown): unknown => {
 		if (typeof chunk === "string") return normalize(chunk);
 		if (Buffer.isBuffer(chunk)) return Buffer.from(normalize(chunk.toString("latin1")), "latin1");

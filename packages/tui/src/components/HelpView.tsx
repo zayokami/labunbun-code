@@ -1,5 +1,7 @@
 import { Box, Text } from "ink";
 import type { HelpCommand, HelpPanelData } from "../help-panel.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { useTheme } from "../theme.ts";
 
 /**
@@ -11,10 +13,17 @@ import { useTheme } from "../theme.ts";
  */
 export function HelpView({ data }: { data: HelpPanelData }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const nameWidth = Math.max(0, ...data.groups.flatMap((group) => group.commands.map((cmd) => cmd.name.length)));
 	const keyWidth = Math.max(0, ...data.keys.map((row) => row.keys.length), data.editor?.label.length ?? 0);
 	return (
-		<Box flexDirection="column" borderStyle="round" borderColor={theme.border} paddingX={1} marginBottom={1}>
+		<Box
+			flexDirection="column"
+			borderStyle={boxBorderStyle(terminal)}
+			borderColor={theme.border}
+			paddingX={1}
+			marginBottom={1}
+		>
 			<Text>
 				<Text color={theme.accent} bold>
 					Commands

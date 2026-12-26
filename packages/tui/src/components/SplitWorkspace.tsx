@@ -40,9 +40,10 @@
 import { Box, Text } from "ink";
 import { useMemo } from "react";
 import { formatElapsed } from "../elapsed.ts";
-import { ASSISTANT_DOT, RESULT_INDENT, RESULT_LEAD, TOOL_DOT } from "../figures.ts";
 import type { PermissionDiff } from "../permission-diff.ts";
 import { codePointWidth, displayWidth } from "../render/width.ts";
+import { useTerminalCapabilities } from "../terminal-context.ts";
+import { boxBorderStyle, dotGlyph, resultIndent, resultLead } from "../terminal-glyphs.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import type { UiBackgroundShell, UiEntry, UiTask } from "../ui-state.ts";
 import { looksLikeDiff, resultLineColor, stripAnsi } from "./MessageList.tsx";
@@ -337,14 +338,19 @@ function truncateSegments(segments: PaneSegment[], width: number): PaneSegment[]
 }
 
 /** The call row of a tool entry: dot, name, and the one-line input preview. */
-function toolCallLine(entry: Extract<UiEntry, { kind: "toolUse" }>, theme: Theme, width: number): PaneLine {
+function toolCallLine(
+	entry: Extract<UiEntry, { kind: "toolUse" }>,
+	theme: Theme,
+	width: number,
+	unicodeGlyphs = true,
+): PaneLine {
 	const state =
 		entry.resultText === undefined ? "running" : entry.interrupted ? "interrupted" : entry.isError ? "error" : "done";
 	const dotColor = state === "interrupted" ? theme.warning : state === "error" ? theme.error : theme.toolName;
 	return {
 		segments: truncateSegments(
 			[
-				{ text: `${TOOL_DOT} `, color: dotColor, dim: state === "running" },
+				{ text: `${dotGlyph({ unicodeGlyphs })} `, color: dotColor, dim: state === "running" },
 				{ text: entry.toolName, color: theme.toolName, bold: true },
 				{ text: entry.inputPreview ? ` (${entry.inputPreview})` : "", color: theme.toolArgs },
 			],
@@ -368,9 +374,11 @@ function resultBlockLines(
 	width: number,
 	theme: Theme,
 	maxLines: number,
-	options: { isError?: boolean; interrupted?: boolean },
+	options: { isError?: boolean; interrupted?: boolean; unicodeGlyphs?: boolean },
 ): PaneLine[] {
-	const bodyWidth = Math.max(1, width - displayWidth(RESULT_LEAD));
+	const leadGlyph = resultLead({ unicodeGlyphs: options.unicodeGlyphs !== false });
+	const indentGlyph = resultIndent({ unicodeGlyphs: options.unicodeGlyphs !== false });
+	const bodyWidth = Math.max(1, width - displayWidth(leadGlyph));
 	const raw = stripAnsi(text);
 	const source = raw === "" ? "(no output)" : raw;
 	// Only the tail can survive the slice, so only the tail is wrapped. One
@@ -378,15 +386,15 @@ function resultBlockLines(
 	const bounded = bodyWidth * (maxLines + 1);
 	const tail = source.length > bounded ? `…\n${source.slice(source.length - bounded)}` : source;
 	const diff = looksLikeDiff(tail.split("\n").slice(0, 40));
-	const wrapped = wrapText(tail, width, RESULT_LEAD, RESULT_INDENT);
+	const wrapped = wrapText(tail, width, leadGlyph, indentGlyph);
 	const lines = wrapped.slice(-Math.max(1, maxLines)).map((line, index) => {
-		const body = line.startsWith(RESULT_LEAD)
-			? line.slice(RESULT_LEAD.length)
-			: line.startsWith(RESULT_INDENT)
-				? line.slice(RESULT_INDENT.length)
+		const body = line.startsWith(leadGlyph)
+			? line.slice(leadGlyph.length)
+			: line.startsWith(indentGlyph)
+				? line.slice(indentGlyph.length)
 				: line;
 		const first = index === 0;
-		const lead = first ? RESULT_LEAD : RESULT_INDENT;
+		const lead = first ? leadGlyph : indentGlyph;
 		const color = options.interrupted ? theme.warning : resultLineColor(body, options.isError, diff, theme);
 		const bold = options.isError && !options.interrupted ? theme.bold.error : undefined;
 		// The error mark goes behind the lead — `  ⎿  ✗ text` — so it reads as the
@@ -400,7 +408,7 @@ function resultBlockLines(
 		return styledLine(prefix + sliceToWidth(body, room), { color, bold });
 	});
 	if (options.interrupted) {
-		lines.push(styledLine(`${RESULT_INDENT}(interrupted; output is partial)`, { color: theme.warning, dim: true }));
+		lines.push(styledLine(`${indentGlyph}(interrupted; output is partial)`, { color: theme.warning, dim: true }));
 	}
 	return lines.slice(-Math.max(1, maxLines));
 }
@@ -413,6 +421,7 @@ function entryLines(
 	maxLines: number,
 	liveOutputs?: Record<string, string>,
 	showThinking?: boolean,
+	unicodeGlyphs = true,
 ): PaneLine[] {
 	const limited = Math.max(1, maxLines);
 	switch (entry.kind) {
@@ -432,7 +441,7 @@ function entryLines(
 			const lines = wrapStyledTail(
 				stripAnsi(entry.text),
 				width,
-				`${ASSISTANT_DOT} `,
+				`${dotGlyph({ unicodeGlyphs })} `,
 				"  ",
 				{ color: theme.text },
 				limited,
@@ -444,7 +453,12 @@ function entryLines(
 		}
 		case "thinking": {
 			const took = entry.durationMs === undefined ? "" : ` for ${formatElapsed(entry.durationMs)}`;
-			const header = styledLine(`${showThinking ? "▾" : "▸"} Thought${took}`, { color: theme.textMuted });
+			const header = styledLine(
+				`${unicodeGlyphs ? (showThinking ? "▾" : "▸") : showThinking ? "v" : ">"} Thought${took}`,
+				{
+					color: theme.textMuted,
+				},
+			);
 			if (!showThinking) return [header];
 			const body = wrapText(stripAnsi(entry.text), width, "  ", "  ").map((line) =>
 				styledLine(line, { color: theme.thinking }),
@@ -454,17 +468,17 @@ function entryLines(
 			return limited <= 1 ? [header] : [header, ...body.slice(-(limited - 1))];
 		}
 		case "toolUse": {
-			const call = toolCallLine(entry, theme, width);
+			const call = toolCallLine(entry, theme, width, unicodeGlyphs);
 			const showDiff = entry.diff !== undefined && !entry.isError && !entry.interrupted;
 			if (showDiff && entry.diff) {
 				return [call, ...diffBlockLines(entry.diff, theme, width, Math.max(1, limited - 1))];
 			}
 			if (entry.resultText !== undefined) {
-				return [call, ...resultBlockLines(entry.resultText, width, theme, limited - 1, entry)];
+				return [call, ...resultBlockLines(entry.resultText, width, theme, limited - 1, { ...entry, unicodeGlyphs })];
 			}
 			const live = liveOutputs?.[entry.callId];
 			if (live) {
-				return [call, ...resultBlockLines(live, width, theme, Math.max(1, limited - 1), {})];
+				return [call, ...resultBlockLines(live, width, theme, Math.max(1, limited - 1), { unicodeGlyphs })];
 			}
 			return [call];
 		}
@@ -533,6 +547,7 @@ export interface ConversationOptions {
 	thinkingText: string;
 	liveOutputs?: Record<string, string>;
 	showThinking?: boolean;
+	unicodeGlyphs?: boolean;
 }
 
 /** One entry's rows, and the entry they came from; -1 is the streaming block. */
@@ -543,11 +558,11 @@ interface Block {
 
 type EntryBlockOptions = Pick<
 	ConversationOptions,
-	"entries" | "theme" | "width" | "rows" | "offset" | "liveOutputs" | "showThinking"
+	"entries" | "theme" | "width" | "rows" | "offset" | "liveOutputs" | "showThinking" | "unicodeGlyphs"
 >;
 type StreamOptions = Pick<
 	ConversationOptions,
-	"streamingText" | "thinkingText" | "theme" | "width" | "rows" | "offset"
+	"streamingText" | "thinkingText" | "theme" | "width" | "rows" | "offset" | "unicodeGlyphs"
 >;
 
 /**
@@ -560,7 +575,16 @@ type StreamOptions = Pick<
  * shows. Blocks are collected newest-first and stop as soon as the pane is
  * full, so a long conversation costs one pane of wrapping, not all of it.
  */
-function buildEntryBlocks({ entries, theme, width, rows, offset, liveOutputs, showThinking }: EntryBlockOptions): {
+function buildEntryBlocks({
+	entries,
+	theme,
+	width,
+	rows,
+	offset,
+	liveOutputs,
+	showThinking,
+	unicodeGlyphs,
+}: EntryBlockOptions): {
 	blocks: Block[];
 	end: number;
 } {
@@ -571,7 +595,15 @@ function buildEntryBlocks({ entries, theme, width, rows, offset, liveOutputs, sh
 	let built = 0;
 	for (let index = end - 1; index >= 0 && built < paneRows; index--) {
 		const room = Math.max(1, paneRows - built);
-		const block = entryLines(entries[index], theme, paneWidth, room, liveOutputs, showThinking);
+		const block = entryLines(
+			entries[index],
+			theme,
+			paneWidth,
+			room,
+			liveOutputs,
+			showThinking,
+			unicodeGlyphs !== false,
+		);
 		if (block.length === 0) continue;
 		blocks.unshift({ index, lines: block });
 		built += block.length + 1;
@@ -585,7 +617,15 @@ function buildEntryBlocks({ entries, theme, width, rows, offset, liveOutputs, sh
  * the end of the answer, and wrapping the rest is the per-frame cost this
  * module exists to avoid.
  */
-function buildStreamLines({ streamingText, thinkingText, theme, width, rows, offset }: StreamOptions): PaneLine[] {
+function buildStreamLines({
+	streamingText,
+	thinkingText,
+	theme,
+	width,
+	rows,
+	offset,
+	unicodeGlyphs,
+}: StreamOptions): PaneLine[] {
 	if (offset !== 0) return [];
 	const paneRows = Math.max(1, Math.floor(rows));
 	const paneWidth = Math.max(8, Math.floor(width));
@@ -594,13 +634,13 @@ function buildStreamLines({ streamingText, thinkingText, theme, width, rows, off
 	const source = tailSource(streamingText, paneWidth, paneRows);
 	const text = stripAnsi(source.text);
 	if (text) {
-		const lead = source.truncated ? "  " : `${ASSISTANT_DOT} `;
+		const lead = source.truncated ? "  " : `${dotGlyph({ unicodeGlyphs: unicodeGlyphs !== false })} `;
 		return wrapText(text, paneWidth, lead, "  ")
 			.slice(-paneRows)
 			.map((line) => styledLine(line, { color: theme.text }));
 	}
 	if (thinkingText) {
-		return [styledLine("▸ Thinking…", { color: theme.textMuted })];
+		return [styledLine(`${unicodeGlyphs !== false ? "▸" : ">"} Thinking…`, { color: theme.textMuted })];
 	}
 	return [];
 }
@@ -703,6 +743,7 @@ export function SplitWorkspace({
 	showThinking?: boolean;
 }) {
 	const theme = useTheme();
+	const terminal = useTerminalCapabilities();
 	const { watchWidth, leftWidth, bodyWidth, bodyRows } = splitBodySize(columns, height);
 
 	// The task strip is worth its rows only when the watch panel still has a
@@ -719,12 +760,31 @@ export function SplitWorkspace({
 	// settled entry the pane is scrolling past, and lets the streaming half wrap
 	// only the tail that can still be on screen.
 	const entryBlocks = useMemo(
-		() => buildEntryBlocks({ entries, theme, width: bodyWidth, rows: bodyRows, offset, liveOutputs, showThinking }),
-		[entries, theme, bodyWidth, bodyRows, offset, liveOutputs, showThinking],
+		() =>
+			buildEntryBlocks({
+				entries,
+				theme,
+				width: bodyWidth,
+				rows: bodyRows,
+				offset,
+				liveOutputs,
+				showThinking,
+				unicodeGlyphs: terminal.unicodeGlyphs,
+			}),
+		[entries, theme, bodyWidth, bodyRows, offset, liveOutputs, showThinking, terminal.unicodeGlyphs],
 	);
 	const streamLines = useMemo(
-		() => buildStreamLines({ streamingText, thinkingText, theme, width: bodyWidth, rows: bodyRows, offset }),
-		[streamingText, thinkingText, theme, bodyWidth, bodyRows, offset],
+		() =>
+			buildStreamLines({
+				streamingText,
+				thinkingText,
+				theme,
+				width: bodyWidth,
+				rows: bodyRows,
+				offset,
+				unicodeGlyphs: terminal.unicodeGlyphs,
+			}),
+		[streamingText, thinkingText, theme, bodyWidth, bodyRows, offset, terminal.unicodeGlyphs],
 	);
 	const { lines, firstEntry, lastEntry } = useMemo(
 		() => composeConversation(entryBlocks.blocks, streamLines, Math.max(1, Math.floor(bodyRows)), entryBlocks.end),
@@ -741,7 +801,7 @@ export function SplitWorkspace({
 				height={height}
 				flexShrink={0}
 				flexDirection="column"
-				borderStyle="round"
+				borderStyle={boxBorderStyle(terminal)}
 				borderColor={theme.border}
 				paddingX={1}
 			>

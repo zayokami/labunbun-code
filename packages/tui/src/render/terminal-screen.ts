@@ -13,13 +13,16 @@
  * changing how the rest of the app renders.
  */
 
+import { DEFAULT_TERMINAL_CAPABILITIES, type TerminalCapabilities } from "../terminal-profile.ts";
 import type { CellBuffer } from "./cell-grid.ts";
 import { CellGrid } from "./cell-grid.ts";
-import type { StyleTable } from "./cell-style.ts";
+import { StyleTable } from "./cell-style.ts";
 import { chunkFrame, encodeFrame, hideCursor, resetStyle, showCursor } from "./frame.ts";
 
-const ENTER_ALTERNATE_SCREEN = "\x1b[?1049h";
-const LEAVE_ALTERNATE_SCREEN = "\x1b[?1049l";
+const ENTER_ALTERNATE_1049 = "\x1b[?1049h";
+const LEAVE_ALTERNATE_1049 = "\x1b[?1049l";
+const ENTER_ALTERNATE_47 = "\x1b7\x1b[?47h";
+const LEAVE_ALTERNATE_47 = "\x1b[?47l\x1b8";
 
 /** The part of a writable stream a screen needs. */
 export interface ScreenStream {
@@ -50,6 +53,8 @@ export interface TerminalScreenOptions {
 	 * shares the main screen with the rest of the app.
 	 */
 	alternateScreen?: boolean;
+	/** Terminal emulation capabilities. Defaults to the modern `auto` profile. */
+	capabilities?: TerminalCapabilities;
 }
 
 /** Where the cursor is left after a frame, in zero-based cells. */
@@ -77,6 +82,7 @@ export interface CursorPosition {
 export class TerminalScreen {
 	readonly grid: CellGrid;
 	private readonly stream: ScreenStream;
+	private readonly capabilities: TerminalCapabilities;
 	private readonly synchronized: boolean;
 	private readonly hidesCursor: boolean;
 	private readonly alternate: boolean;
@@ -85,11 +91,16 @@ export class TerminalScreen {
 
 	constructor(options: TerminalScreenOptions) {
 		this.stream = options.stream;
-		this.synchronized = options.synchronizedOutput ?? true;
-		this.hidesCursor = options.hideCursor ?? true;
-		this.alternate = options.alternateScreen ?? true;
-		this.grid = new CellGrid(options.columns, options.rows);
-		if (this.alternate) this.stream.write(ENTER_ALTERNATE_SCREEN);
+		this.capabilities = options.capabilities ?? DEFAULT_TERMINAL_CAPABILITIES;
+		this.synchronized = options.synchronizedOutput ?? this.capabilities.synchronizedOutput;
+		this.hidesCursor = (options.hideCursor ?? true) && this.capabilities.cursorHide;
+		this.alternate = (options.alternateScreen ?? true) && this.capabilities.alternateScreen !== "none";
+		// The style table is built with the profile so colour quantization and
+		// attribute stripping happen at the source rather than in a downstream filter.
+		this.grid = new CellGrid(options.columns, options.rows, new StyleTable(this.capabilities));
+		if (this.alternate) {
+			this.stream.write(this.capabilities.alternateScreen === "dec47" ? ENTER_ALTERNATE_47 : ENTER_ALTERNATE_1049);
+		}
 		if (this.hidesCursor) this.stream.write(hideCursor());
 	}
 
@@ -119,7 +130,12 @@ export class TerminalScreen {
 		const clear = this.pendingClear;
 		this.pendingClear = false;
 		if (ops.length === 0 && !clear) return false;
-		const frame = encodeFrame(ops, this.grid.styles, { synchronized: this.synchronized, clear, cursor });
+		const frame = encodeFrame(ops, this.grid.styles, {
+			synchronized: this.synchronized,
+			clear,
+			cursor,
+			capabilities: this.capabilities,
+		});
 		// A frame has no newlines, so the ConPTY budget has to be respected here,
 		// at the sequence boundaries.
 		for (const chunk of chunkFrame(frame)) this.stream.write(chunk);
@@ -146,7 +162,9 @@ export class TerminalScreen {
 		// Leave before showing the cursor: visibility is a terminal-wide mode, and
 		// the last state the caller is left with should be the main screen with a
 		// visible cursor.
-		if (this.alternate) this.stream.write(LEAVE_ALTERNATE_SCREEN);
+		if (this.alternate) {
+			this.stream.write(this.capabilities.alternateScreen === "dec47" ? LEAVE_ALTERNATE_47 : LEAVE_ALTERNATE_1049);
+		}
 		if (this.hidesCursor) this.stream.write(showCursor());
 	}
 }

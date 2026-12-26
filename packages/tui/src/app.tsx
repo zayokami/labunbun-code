@@ -12,6 +12,7 @@ import type { PickerPreview } from "./components/ListPickerDialog.tsx";
 import { sealCount } from "./components/MessageList.tsx";
 import {
 	bindSession,
+	clearScreenFor,
 	clearScreenSequence,
 	type PromptSubmitResult,
 	type PromptSubmitVerdict,
@@ -25,7 +26,10 @@ import { createPhraseConfirmSlot } from "./phrase-confirm-slot.ts";
 import { createPlanReviewSlot } from "./plan-review-slot.ts";
 import { createQuestionSlot } from "./question-slot.ts";
 import { createStore, type Store, useStore } from "./store.ts";
+import { TerminalCapabilitiesContext } from "./terminal-context.ts";
 import { enterRawModeEarly, normalizeKeypadInput } from "./terminal-input.ts";
+import { DEFAULT_TERMINAL_CAPABILITIES, type TerminalCapabilities } from "./terminal-profile.ts";
+import { projectThemeForTerminal } from "./terminal-theme.ts";
 import { createTextPromptSlot } from "./text-prompt-slot.ts";
 import { DARK_THEME, DEFAULT_THEME, LIGHT_THEME, type Theme, ThemeContext } from "./theme.ts";
 import {
@@ -143,6 +147,8 @@ export interface ReplAppOptions {
 	 * device needs on the other side of a package boundary.
 	 */
 	pad?: PadBridge;
+	/** Resolved terminal emulation profile. Defaults to the modern `auto` profile. */
+	terminal?: TerminalCapabilities;
 }
 
 export interface ReplAppHandle {
@@ -402,9 +408,12 @@ export function applyTheme(
 	store: Store<UiState>,
 	theme: Theme,
 	stream: { isTTY?: boolean; write: (data: string) => void } = process.stdout,
+	capabilities?: TerminalCapabilities,
 ): void {
 	if (store.get().theme === theme && store.get().themeCommit === theme) return;
-	if (stream.isTTY && sealCount(store.get().entries) > 0) stream.write(clearScreenSequence());
+	if (stream.isTTY && sealCount(store.get().entries) > 0) {
+		stream.write(capabilities ? clearScreenFor(capabilities) : clearScreenSequence());
+	}
 	// The wipe takes the whole screen, so the reprint the remount does is the
 	// whole transcript — including any rows a resize repaint had bounded away.
 	store.set((s) => ({ ...s, theme, themeCommit: theme, paintFrom: 0, paintClip: undefined }));
@@ -434,9 +443,22 @@ export function previewTheme(store: Store<UiState>, theme: Theme): void {
  * Without this the provider value would be captured once at `render()` time,
  * outside any component, and a store change would never reach it.
  */
-function ThemedTree({ store, children }: { store: Store<UiState>; children: React.ReactNode }) {
+function ThemedTree({
+	store,
+	terminal,
+	children,
+}: {
+	store: Store<UiState>;
+	terminal: TerminalCapabilities;
+	children: React.ReactNode;
+}) {
 	const theme = useStore(store, (state) => state.theme);
-	return <ThemeContext.Provider value={theme}>{children}</ThemeContext.Provider>;
+	const projected = projectThemeForTerminal(theme, terminal);
+	return (
+		<TerminalCapabilitiesContext.Provider value={terminal}>
+			<ThemeContext.Provider value={projected}>{children}</ThemeContext.Provider>
+		</TerminalCapabilitiesContext.Provider>
+	);
 }
 
 /**
@@ -546,16 +568,17 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 	//
 	// The query goes out from Ink's constructor, before raw mode is on. A terminal
 	// that answers at once (iTerm2) would have the answer echoed as `^[[?0u`.
+	const terminal = options.terminal ?? DEFAULT_TERMINAL_CAPABILITIES;
 	const wasRaw = (process.stdin as { isRaw?: boolean }).isRaw === true;
 	enterRawModeEarly(process.stdin);
-	const keypadInput = normalizeKeypadInput(process.stdin);
+	const keypadInput = normalizeKeypadInput(process.stdin, terminal);
 	// Filled in right after render() returns; a resize repaint asks it to forget
 	// Ink's recorded frame before writing ED 0 directly (see `clearInkFrame`).
 	const inkClear: { clear?: () => void } = {};
 	let instance: ReturnType<typeof render>;
 	try {
 		instance = render(
-			<ThemedTree store={store}>
+			<ThemedTree store={store} terminal={terminal}>
 				<REPL
 					getSession={() => sessionHolder.current}
 					store={store}
@@ -580,7 +603,7 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 			{
 				stdin: keypadInput,
 				exitOnCtrlC: false,
-				kittyKeyboard: { mode: "auto" },
+				kittyKeyboard: terminal.kittyKeyboard ? { mode: "auto" } : { mode: "disabled" },
 				// Only the lines that changed are rewritten, instead of erasing the
 				// frame and printing it again. Ink has implemented this per line since
 				// 7.1, but leaves it off by default; with a live answer streaming into
@@ -713,7 +736,7 @@ export function mountRepl(options: ReplAppOptions): ReplAppHandle {
 		},
 		setTheme: (theme) => {
 			inputTrace("ui.setTheme", theme.name);
-			applyTheme(store, theme);
+			applyTheme(store, theme, undefined, terminal);
 		},
 		previewTheme: (theme) => {
 			inputTrace("ui.previewTheme", theme.name);
