@@ -3,6 +3,12 @@
 What changed in each release. Release pages carry the download links, install
 commands, and SHA-256 checksums.
 
+## Unreleased
+
+### Added
+
+- **Alibaba Cloud Model Studio (Bailian), Volcengine Ark, and SiliconFlow.** New built-in providers: `alibaba/` serves Qwen 3.6–3.8 through DashScope's OpenAI-compatible endpoint with `DASHSCOPE_API_KEY`; `volcengine/` serves Seed/Doubao models through Ark's `/api/v3` endpoint with `ARK_API_KEY` (or `VOLCENGINE_API_KEY`); `siliconflow/` serves hosted DeepSeek, Qwen and GLM models through SiliconFlow China with `SILICONFLOW_API_KEY` (or `SILICONFLOW_CN_API_KEY`). Each provider accepts `<PROVIDER>_BASE_URL` for a regional or proxy host, appears in model discovery, `/config`, and the model picker, and has a prompt family profile for Qwen and Doubao.
+
 ## 0.1.0.6 (Alpha) — 2026-12-24
 
 A drop-in replacement for 0.1.0.5 (Alpha). This release makes worktree isolation end to end, adds secret redaction before context and egress, bundles document-processing skills for Word, PDF, slides, spreadsheets and co-authoring, brings the Christmas theme and snowfall, refreshes the model catalog, and lands a broad hardening, performance and memory pass across large files, tools, caching and the platform sandboxes — alongside the Bun 1.5.0 workspace, flatter interface and cross-platform CI fixes.

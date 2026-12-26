@@ -65,6 +65,13 @@ const KEY_VARS = [
 	"XIAOMI_API_KEY",
 	"META_API_KEY",
 	"MODEL_API_KEY",
+	// The providers added on 2026-12-26: Bailian's DashScope key, Ark's key and
+	// its Volcengine alias, and SiliconFlow's conventional and China-host names.
+	"DASHSCOPE_API_KEY",
+	"ARK_API_KEY",
+	"VOLCENGINE_API_KEY",
+	"SILICONFLOW_API_KEY",
+	"SILICONFLOW_CN_API_KEY",
 	"GLM_API_KEY",
 	"OPENAI_API_KEY",
 	"GEMINI_API_KEY",

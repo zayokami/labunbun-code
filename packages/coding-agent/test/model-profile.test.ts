@@ -47,6 +47,10 @@ describe("inferModelFamily", () => {
 		expect(inferModelFamily(row("glm", "glm-5.3"))).toBe("glm");
 		expect(inferModelFamily(row("mistral", "codestral-2"))).toBe("mistral");
 		expect(inferModelFamily(row("nvidia", "nemotron-3-ultra"))).toBe("nvidia");
+		expect(inferModelFamily(row("alibaba", "qwen3.8-max"))).toBe("qwen");
+		expect(inferModelFamily(row("volcengine", "doubao-seed-2-2-turbo-261215"))).toBe("doubao");
+		expect(inferModelFamily(row("siliconflow", "deepseek-ai/DeepSeek-V4-Pro"))).toBe("deepseek");
+		expect(inferModelFamily(row("siliconflow", "zai-org/GLM-5.3"))).toBe("glm");
 	});
 
 	test("a gateway row is read as the model it serves, not as the gateway", () => {
@@ -64,6 +68,8 @@ describe("inferModelFamily", () => {
 		expect(inferModelFamily(row("tencent", "hy4-preview"))).toBe("tencent");
 		expect(inferModelFamily(row("xiaomi", "mimo-v2.6-pro"))).toBe("xiaomi");
 		expect(inferModelFamily(row("meta", "muse-spark-1.1"))).toBe("meta");
+		expect(inferModelFamily(row("alibaba", "qwen-plus"))).toBe("qwen");
+		expect(inferModelFamily(row("volcengine", "doubao-seed-2-2-turbo-261215"))).toBe("doubao");
 	});
 
 	test("a provider no family owns is unknown rather than guessed", () => {

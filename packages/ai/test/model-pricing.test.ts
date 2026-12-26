@@ -56,6 +56,9 @@ const BASE_URL_VARS = [
 	"TENCENT_BASE_URL",
 	"MIMO_BASE_URL",
 	"META_BASE_URL",
+	"ALIBABA_BASE_URL",
+	"VOLCENGINE_BASE_URL",
+	"SILICONFLOW_BASE_URL",
 	"OPENCODE_ZEN_BASE_URL",
 	"OPENCODE_GO_BASE_URL",
 	"OPENCODE_ZEN_OAI_BASE_URL",
@@ -213,6 +216,28 @@ const BUILT_IN_REFS = [
 	"meta/muse-spark-1.3",
 	"meta/muse-spark-1.3-contributor",
 	"meta/muse-wonder-1.0",
+	// Alibaba Cloud Model Studio (Bailian), Volcengine Ark, and SiliconFlow.
+	// Added 2026-12-26; the block order is the order `BUILT_IN_MODELS` carries,
+	// which is the list's only rule. Alibaba serves the Qwen family, Ark serves
+	// ByteDance's Seed/Doubao family, and SiliconFlow hosts upstream open-weights
+	// ids with their organization prefix intact.
+	"alibaba/qwen3.8-max",
+	"alibaba/qwen3.8-flash",
+	"alibaba/qwen3.7-max",
+	"alibaba/qwen3.7-plus",
+	"alibaba/qwen3.7-flash",
+	"alibaba/qwen3.6-plus",
+	"volcengine/doubao-seed-2-2-turbo-261215",
+	"volcengine/doubao-seed-2-1-pro-260915",
+	"volcengine/doubao-seed-2-1-lite-260915",
+	"volcengine/doubao-seed-2-0-mini-260428",
+	"siliconflow/deepseek-ai/DeepSeek-V4-Pro",
+	"siliconflow/deepseek-ai/DeepSeek-V4-Flash",
+	"siliconflow/zai-org/GLM-5.3",
+	"siliconflow/zai-org/GLM-5.3-Flash",
+	"siliconflow/Qwen/Qwen3.8-27B",
+	"siliconflow/Qwen/Qwen3.6-27B",
+	"siliconflow/Qwen/Qwen3.6-35B-A3B",
 	// Ollama Cloud: the host's own listing order, swept 2026-10-12 from its
 	// `tags` endpoint. A subscription plan, so every row is priced at zero —
 	// nobody is billed per token — and none of them states an output cap, so
@@ -582,6 +607,13 @@ describe("the built-in catalog", () => {
 		clearDiscovery();
 		const shipped = listModels().map((model) => `${model.provider}/${model.id}`);
 		expect(shipped).toEqual(BUILT_IN_REFS);
+	});
+
+	test("the new direct providers claim their bare ids before the gateways do", () => {
+		expect(resolveModel("qwen3.8-max")?.provider).toBe("alibaba");
+		expect(resolveModel("qwen3.6-plus")?.provider).toBe("alibaba");
+		expect(resolveModel("doubao-seed-2-2-turbo-261215")?.provider).toBe("volcengine");
+		expect(resolveModel("siliconflow/deepseek-ai/DeepSeek-V4-Pro")?.provider).toBe("siliconflow");
 	});
 
 	test("every model carries a price", () => {
@@ -1068,6 +1100,27 @@ describe("the built-in catalog", () => {
 			["meta/muse-spark-1.3", 1.25, 4.25, 0.15, 0],
 			["meta/muse-spark-1.3-contributor", 0.1, 0.2, 0.002, 0],
 			["meta/muse-wonder-1.0", 4, 20, 0.2, 0],
+			// Bailian's figures are the international USD list rates (the China
+			// host bills in CNY); Ark's and SiliconFlow's are the China hosts'
+			// USD figures rounded to four decimals. Cache-write is zero wherever
+			// the host publishes no separate write rate.
+			["alibaba/qwen3.8-max", 2, 6, 0.25, 2.5],
+			["alibaba/qwen3.8-flash", 0.113, 0.382, 0.014, 0.177],
+			["alibaba/qwen3.7-max", 2.5, 7.5, 0.5, 3.125],
+			["alibaba/qwen3.7-plus", 0.276, 1.101, 0.056, 0.344],
+			["alibaba/qwen3.7-flash", 0.03, 0.13, 0.006, 0.0375],
+			["alibaba/qwen3.6-plus", 0.5, 3, 0.05, 0.625],
+			["volcengine/doubao-seed-2-2-turbo-261215", 0.4477, 2.2382, 0.0224, 0],
+			["volcengine/doubao-seed-2-1-pro-260915", 0.8983, 4.4915, 0.1797, 0],
+			["volcengine/doubao-seed-2-1-lite-260915", 0.1198, 0.4042, 0.024, 0],
+			["volcengine/doubao-seed-2-0-mini-260428", 0.0297, 0.2969, 0.0059, 0],
+			["siliconflow/deepseek-ai/DeepSeek-V4-Pro", 1.7934, 3.5867, 0.1494, 0],
+			["siliconflow/deepseek-ai/DeepSeek-V4-Flash", 0.4483, 1.345, 0.0448, 0],
+			["siliconflow/zai-org/GLM-5.3", 1.1995, 4.1982, 0.2999, 0],
+			["siliconflow/zai-org/GLM-5.3-Flash", 0.1199, 0.4198, 0.0345, 0],
+			["siliconflow/Qwen/Qwen3.8-27B", 0.4498, 1.7992, 0, 0],
+			["siliconflow/Qwen/Qwen3.6-27B", 0.4498, 2.6988, 0, 0],
+			["siliconflow/Qwen/Qwen3.6-35B-A3B", 0.269, 1.614, 0, 0],
 
 			// Ollama Cloud, swept from the host's own listing on 2026-10-12. All
 			// eighteen state zero for a structural reason rather than a promotional
@@ -1543,6 +1596,23 @@ describe("the built-in catalog", () => {
 			["meta/muse-spark-1.3", 1_048_576, 131_072],
 			["meta/muse-spark-1.3-contributor", 1_048_576, 131_072],
 			["meta/muse-wonder-1.0", 1_048_576, 131_072],
+			["alibaba/qwen3.8-max", 1_000_000, 131_072],
+			["alibaba/qwen3.8-flash", 1_000_000, 131_072],
+			["alibaba/qwen3.7-max", 1_000_000, 131_072],
+			["alibaba/qwen3.7-plus", 1_000_000, 131_072],
+			["alibaba/qwen3.7-flash", 1_000_000, 131_072],
+			["alibaba/qwen3.6-plus", 1_000_000, 65_536],
+			["volcengine/doubao-seed-2-2-turbo-261215", 1_048_576, 262_144],
+			["volcengine/doubao-seed-2-1-pro-260915", 1_048_576, 262_144],
+			["volcengine/doubao-seed-2-1-lite-260915", 1_048_576, 262_144],
+			["volcengine/doubao-seed-2-0-mini-260428", 262_144, 131_072],
+			["siliconflow/deepseek-ai/DeepSeek-V4-Pro", 1_049_000, 393_000],
+			["siliconflow/deepseek-ai/DeepSeek-V4-Flash", 1_000_000, 384_000],
+			["siliconflow/zai-org/GLM-5.3", 1_048_576, 131_072],
+			["siliconflow/zai-org/GLM-5.3-Flash", 1_048_576, 131_072],
+			["siliconflow/Qwen/Qwen3.8-27B", 262_144, 131_072],
+			["siliconflow/Qwen/Qwen3.6-27B", 262_144, 65_536],
+			["siliconflow/Qwen/Qwen3.6-35B-A3B", 262_144, 65_536],
 
 			// Ollama Cloud: each window is what the model's own `show` page states,
 			// and Ollama publishes no output cap for any of them — the third column
@@ -1959,6 +2029,28 @@ describe("the built-in catalog", () => {
 			"kimi-code-cn/k3-256k",
 			"kimi-code-cn/k3.1-pro",
 			"kimi-code-cn/k3.1-pro-highspeed",
+			"kimi-code-cn/k3.2-flash",
+			// Bailian, Ark and SiliconFlow: each vendor exposes a thinking mode
+			// somewhere, but none documents that this OpenAI-compatible wire maps
+			// our low/medium/high vocabulary to it, so the rows ask for nothing
+			// by default and `/think` still sends a level the user names.
+			"alibaba/qwen3.8-max",
+			"alibaba/qwen3.8-flash",
+			"alibaba/qwen3.7-max",
+			"alibaba/qwen3.7-plus",
+			"alibaba/qwen3.7-flash",
+			"alibaba/qwen3.6-plus",
+			"volcengine/doubao-seed-2-2-turbo-261215",
+			"volcengine/doubao-seed-2-1-pro-260915",
+			"volcengine/doubao-seed-2-1-lite-260915",
+			"volcengine/doubao-seed-2-0-mini-260428",
+			"siliconflow/deepseek-ai/DeepSeek-V4-Pro",
+			"siliconflow/deepseek-ai/DeepSeek-V4-Flash",
+			"siliconflow/zai-org/GLM-5.3",
+			"siliconflow/zai-org/GLM-5.3-Flash",
+			"siliconflow/Qwen/Qwen3.8-27B",
+			"siliconflow/Qwen/Qwen3.6-27B",
+			"siliconflow/Qwen/Qwen3.6-35B-A3B",
 			// Ollama Cloud's ten, and none of them is a guess: the host's `show`
 			// page states each model's thinking vocabulary and default, and the
 			// flag was read off it. The vocabulary without the word (Kimi K3,
@@ -1970,7 +2062,6 @@ describe("the built-in catalog", () => {
 			// exists to prevent. The eight rows above them in the cloud block
 			// claim `reasoning: true` and are absent here for the same reason:
 			// their default IS what asking "medium" lands on.
-			"kimi-code-cn/k3.2-flash",
 			"ollama-cloud/kimi-k3",
 			"ollama-cloud/minimax-m3",
 			"ollama-cloud/mistral-large-4",
@@ -2052,6 +2143,9 @@ describe("the built-in catalog", () => {
 				host("kimi-code/k3"),
 				host("kimi-code-cn/k3"),
 				host("meta/muse-spark-1.3"),
+				host("alibaba/qwen3.8-max"),
+				host("volcengine/doubao-seed-2-2-turbo-261215"),
+				host("siliconflow/deepseek-ai/DeepSeek-V4-Pro"),
 				host("opencode-zen/claude-opus-5-5"),
 				host("opencode-go/deepseek-v4-pro"),
 				host("opencode-zen-oai/gpt-6-sol"),
@@ -2090,6 +2184,11 @@ describe("the built-in catalog", () => {
 				"https://api.kimi.ai/coding/v1",
 				"https://api.kimi.com/coding/v1",
 				"https://api.meta.ai/v1",
+				// The three China-hosted providers: DashScope's compatible-mode
+				// prefix, Ark's `/api/v3`, and SiliconFlow's `/v1`.
+				"https://dashscope.aliyuncs.com/compatible-mode/v1",
+				"https://ark.cn-beijing.volces.com/api/v3",
+				"https://api.siliconflow.cn/v1",
 				// The gateway's four, and the pairs are not interchangeable: the
 				// Anthropic client appends `/v1/messages` to whatever base it is
 				// given, so the pair of rows above must arrive without a `/v1`; the

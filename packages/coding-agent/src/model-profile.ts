@@ -44,6 +44,7 @@ export type ModelFamily =
 	| "meta"
 	| "tencent"
 	| "xiaomi"
+	| "doubao"
 	| "nvidia"
 	| "local"
 	| "unknown";
@@ -205,6 +206,15 @@ const FAMILY_PROFILES = {
 			"Call tools directly with complete arguments; do not narrate an action instead of taking it.",
 		],
 	},
+	doubao: {
+		label: "Doubao",
+		toolCalls: "parallel",
+		editStyle: "exact",
+		guidance: [
+			"Call tools directly with complete arguments; do not describe a call instead of making it.",
+			"Keep the final answer to the change and the check that exercised it.",
+		],
+	},
 	nvidia: {
 		label: "NVIDIA",
 		toolCalls: "parallel",
@@ -252,6 +262,8 @@ const PROVIDER_FAMILY: Record<string, ModelFamily> = {
 	meta: "meta",
 	tencent: "tencent",
 	xiaomi: "xiaomi",
+	alibaba: "qwen",
+	volcengine: "doubao",
 };
 
 /**
@@ -283,6 +295,7 @@ const ID_PATTERNS: ReadonlyArray<readonly [RegExp, ModelFamily]> = [
 	[vendorPattern("llama|meta-llama|muse"), "meta"],
 	[vendorPattern("hunyuan|hy[34]"), "tencent"],
 	[vendorPattern("mimo"), "xiaomi"],
+	[vendorPattern("doubao|seed"), "doubao"],
 	[vendorPattern("nemotron|nvidia"), "nvidia"],
 ];
 

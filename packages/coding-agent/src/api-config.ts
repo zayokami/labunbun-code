@@ -117,6 +117,7 @@ export type ProviderCredential =
 	| { kind: "none" };
 
 const PROVIDER_LABELS: Record<string, string> = {
+	alibaba: "Alibaba (Bailian)",
 	anthropic: "Anthropic (Claude)",
 	chatgpt: "ChatGPT (subscription)",
 	deepseek: "DeepSeek",
@@ -138,7 +139,9 @@ const PROVIDER_LABELS: Record<string, string> = {
 	"opencode-zen": "OpenCode Zen",
 	"opencode-zen-oai": "OpenCode Zen (OpenAI wire)",
 	openrouter: "OpenRouter",
+	siliconflow: "SiliconFlow",
 	tencent: "Tencent",
+	volcengine: "Volcengine (Ark)",
 	xiaomi: "Xiaomi (MiMo)",
 };
 

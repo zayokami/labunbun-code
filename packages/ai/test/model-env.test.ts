@@ -19,6 +19,10 @@ const TOUCHED = [
 	"MOONSHOT_API_KEY",
 	"GEMINI_API_KEY",
 	"GOOGLE_API_KEY",
+	"ARK_API_KEY",
+	"VOLCENGINE_API_KEY",
+	"SILICONFLOW_API_KEY",
+	"SILICONFLOW_CN_API_KEY",
 ];
 const saved = new Map<string, string | undefined>();
 
@@ -169,6 +173,28 @@ describe("resolveApiKey", () => {
 			if (!model) throw new Error(`expected ${reference} to resolve`);
 			expect(apiKeyEnvNames(model)).toEqual(names);
 		}
+	});
+
+	test("the new providers accept the second spelling their ecosystems use", () => {
+		const expected: Array<[string, string[]]> = [
+			["alibaba/qwen3.8-max", ["DASHSCOPE_API_KEY"]],
+			["volcengine/doubao-seed-2-2-turbo-261215", ["ARK_API_KEY", "VOLCENGINE_API_KEY"]],
+			["siliconflow/deepseek-ai/DeepSeek-V4-Pro", ["SILICONFLOW_API_KEY", "SILICONFLOW_CN_API_KEY"]],
+		];
+		for (const [reference, names] of expected) {
+			const model = resolveModel(reference);
+			if (!model) throw new Error(`expected ${reference} to resolve`);
+			expect(apiKeyEnvNames(model)).toEqual(names);
+		}
+		const volc = resolveModel("volcengine/doubao-seed-2-2-turbo-261215");
+		const sf = resolveModel("siliconflow/deepseek-ai/DeepSeek-V4-Pro");
+		if (!volc || !sf) throw new Error("expected the new provider models to resolve");
+		setEnv("ARK_API_KEY", undefined);
+		setEnv("VOLCENGINE_API_KEY", "volc-key");
+		expect(resolveApiKey(volc)).toBe("volc-key");
+		setEnv("SILICONFLOW_API_KEY", undefined);
+		setEnv("SILICONFLOW_CN_API_KEY", "sf-key");
+		expect(resolveApiKey(sf)).toBe("sf-key");
 	});
 
 	test("the Google rows take their key from either variable, the page's precedence first", () => {

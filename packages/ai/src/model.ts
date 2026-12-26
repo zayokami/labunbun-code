@@ -53,6 +53,22 @@ const TOKENHUB_BASE = "https://tokenhub.tencentmaas.com/v1";
 const MIMO_BASE = "https://api.xiaomimimo.com/v1";
 /** Meta's Model API host; `/v1` is OpenAI's wire. `api.llama.com` was retired. */
 const META_BASE = "https://api.meta.ai/v1";
+/**
+ * Alibaba Cloud Model Studio (Bailian) China host. `/compatible-mode/v1` is the
+ * OpenAI-compatible prefix; the international host is `dashscope-intl.aliyuncs.com`
+ * and a key issued there can move this provider with `ALIBABA_BASE_URL`.
+ */
+const ALIBABA_BASE = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+/**
+ * Volcengine Ark's Beijing host. `/api/v3` is the OpenAI-compatible prefix the
+ * Ark SDKs and OpenAI clients use; endpoint ids and model ids are accepted here.
+ */
+const VOLCENGINE_BASE = "https://ark.cn-beijing.volces.com/api/v3";
+/**
+ * SiliconFlow's China host. `/v1` is OpenAI's wire; the international host is
+ * `api.siliconflow.com/v1` and is reachable through `SILICONFLOW_BASE_URL`.
+ */
+const SILICONFLOW_BASE = "https://api.siliconflow.cn/v1";
 /** Ollama's cloud host. `/v1` is OpenAI's wire; the native catalog API sits at the root. */
 const OLLAMA_CLOUD_BASE = "https://ollama.com/v1";
 /** The local daemon's default address; a user who moved it sets `OLLAMA_BASE_URL`. */
@@ -1674,6 +1690,141 @@ const BUILT_IN_MODELS: Model[] = [
 		reasoning: true,
 		apiKeyEnvFallbacks: ["MODEL_API_KEY"],
 		pricing: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 },
+	}),
+	// Alibaba Cloud Model Studio (Bailian), the official Qwen API. The provider
+	// stays on the China host; the prices are the vendor's published USD list
+	// rates for the international host (the China host bills in CNY, and a
+	// declared pricing override pins the exchange rate actually paid). The
+	// OpenAI-compatible wire exposes a thinking switch, but the vendor does not
+	// state that it accepts our low/medium/high effort vocabulary, so every row
+	// leaves `reasoning` false and sends nothing by default; `/think` still sends
+	// a level the user names. The family table owns the prompt profile by model
+	// id, and the provider fallback is `qwen` for rows whose id carries no word.
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.8-max", "Qwen3.8 Max", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 131_072,
+		pricing: { input: 2, output: 6, cacheRead: 0.25, cacheWrite: 2.5 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.8-flash", "Qwen3.8 Flash", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 131_072,
+		pricing: { input: 0.113, output: 0.382, cacheRead: 0.014, cacheWrite: 0.177 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.7-max", "Qwen3.7 Max", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 131_072,
+		pricing: { input: 2.5, output: 7.5, cacheRead: 0.5, cacheWrite: 3.125 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.7-plus", "Qwen3.7 Plus", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 131_072,
+		pricing: { input: 0.276, output: 1.101, cacheRead: 0.056, cacheWrite: 0.344 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.7-flash", "Qwen3.7 Flash", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 131_072,
+		pricing: { input: 0.03, output: 0.13, cacheRead: 0.006, cacheWrite: 0.0375 },
+	}),
+	openAICompatModel("alibaba", ALIBABA_BASE, "DASHSCOPE_API_KEY", "qwen3.6-plus", "Qwen3.6 Plus", {
+		contextWindow: 1_000_000,
+		maxOutputTokens: 65_536,
+		pricing: { input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0.625 },
+	}),
+	// Volcengine Ark (火山方舟). The rows are ByteDance's own Seed/Doubao models;
+	// Ark also resells DeepSeek, Kimi and GLM, but a first-party provider id means
+	// the vendor's own family here, as TokenHub does. `ARK_API_KEY` is the name
+	// the Ark SDKs use; `VOLCENGINE_API_KEY` is accepted as the second spelling.
+	// `doubao-seed-2-1-turbo` and the dated snapshots are model ids the Ark API
+	// takes directly. The vendor exposes thinking controls but does not document
+	// our effort vocabulary on this wire, so `reasoning` stays false.
+	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-2-2-turbo-261215", "Seed 2.2 Turbo", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 262_144,
+		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
+		pricing: { input: 0.4477, output: 2.2382, cacheRead: 0.0224, cacheWrite: 0 },
+	}),
+	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-2-1-pro-260915", "Seed 2.1 Pro", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 262_144,
+		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
+		pricing: { input: 0.8983, output: 4.4915, cacheRead: 0.1797, cacheWrite: 0 },
+	}),
+	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-2-1-lite-260915", "Seed 2.1 Lite", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 262_144,
+		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
+		pricing: { input: 0.1198, output: 0.4042, cacheRead: 0.024, cacheWrite: 0 },
+	}),
+	openAICompatModel("volcengine", VOLCENGINE_BASE, "ARK_API_KEY", "doubao-seed-2-0-mini-260428", "Seed 2.0 Mini", {
+		contextWindow: 262_144,
+		maxOutputTokens: 131_072,
+		apiKeyEnvFallbacks: ["VOLCENGINE_API_KEY"],
+		pricing: { input: 0.0297, output: 0.2969, cacheRead: 0.0059, cacheWrite: 0 },
+	}),
+	// SiliconFlow (硅基流动). A hosted open-weights catalog rather than a model
+	// vendor: the ids keep the upstream organization prefix (`Qwen/...`,
+	// `deepseek-ai/...`, `zai-org/...`) because that is the id on SiliconFlow's
+	// own wire; the family table reads the vendor word out of the prefix before
+	// it falls back to the provider. The China host's USD-converted rates are
+	// rounded to four decimals; the host publishes no cache-write rate, so that
+	// channel is a real zero. `SILICONFLOW_CN_API_KEY` is accepted beside the
+	// conventional `SILICONFLOW_API_KEY`. Thinking is not represented with our
+	// effort vocabulary on this wire, so `reasoning` is false.
+	openAICompatModel(
+		"siliconflow",
+		SILICONFLOW_BASE,
+		"SILICONFLOW_API_KEY",
+		"deepseek-ai/DeepSeek-V4-Pro",
+		"DeepSeek V4 Pro",
+		{
+			contextWindow: 1_049_000,
+			maxOutputTokens: 393_000,
+			apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+			pricing: { input: 1.7934, output: 3.5867, cacheRead: 0.1494, cacheWrite: 0 },
+		},
+	),
+	openAICompatModel(
+		"siliconflow",
+		SILICONFLOW_BASE,
+		"SILICONFLOW_API_KEY",
+		"deepseek-ai/DeepSeek-V4-Flash",
+		"DeepSeek V4 Flash",
+		{
+			contextWindow: 1_000_000,
+			maxOutputTokens: 384_000,
+			apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+			pricing: { input: 0.4483, output: 1.345, cacheRead: 0.0448, cacheWrite: 0 },
+		},
+	),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "zai-org/GLM-5.3", "GLM-5.3", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 131_072,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 1.1995, output: 4.1982, cacheRead: 0.2999, cacheWrite: 0 },
+	}),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "zai-org/GLM-5.3-Flash", "GLM-5.3-Flash", {
+		contextWindow: 1_048_576,
+		maxOutputTokens: 131_072,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 0.1199, output: 0.4198, cacheRead: 0.0345, cacheWrite: 0 },
+	}),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "Qwen/Qwen3.8-27B", "Qwen3.8 27B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 131_072,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 0.4498, output: 1.7992, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "Qwen/Qwen3.6-27B", "Qwen3.6 27B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 0.4498, output: 2.6988, cacheRead: 0, cacheWrite: 0 },
+	}),
+	openAICompatModel("siliconflow", SILICONFLOW_BASE, "SILICONFLOW_API_KEY", "Qwen/Qwen3.6-35B-A3B", "Qwen3.6 35B-A3B", {
+		contextWindow: 262_144,
+		maxOutputTokens: 65_536,
+		apiKeyEnvFallbacks: ["SILICONFLOW_CN_API_KEY"],
+		pricing: { input: 0.269, output: 1.614, cacheRead: 0, cacheWrite: 0 },
 	}),
 	// Ollama Cloud, in the host's own listing order — the one order its `tags`
 	// page states, so the picker reads the way `ollama list` does. Every row is
