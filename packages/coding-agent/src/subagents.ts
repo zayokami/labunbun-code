@@ -30,6 +30,7 @@ import { type PermissionReply, replyAllowed, replyDenyMessage } from "@labunbun/
 import { z } from "zod";
 import { type CompactionTuning, createCompactionWiring } from "./compaction-wiring.ts";
 import type { UsageSeat } from "./cost-tracker.ts";
+import { wrapIntentTools } from "./dev-intent.ts";
 import { buildDevPlaybookPlan, recordDevRun } from "./dev-learning.ts";
 import { devSeatDefinitions } from "./dev-seats.ts";
 import type { RoleName } from "./model-roles.ts";
@@ -760,7 +761,8 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 		}
 		const subagentPathRules = ctx.pathRulesFor?.(runCwd);
 		const allTools = ctx.toolsForCwd ? ctx.toolsForCwd(runCwd) : ctx.allTools();
-		const tools = definition.tools ? allTools.filter((t) => definition.tools?.includes(t.name)) : allTools;
+		const selectedTools = definition.tools ? allTools.filter((t) => definition.tools?.includes(t.name)) : allTools;
+		const tools = definition.source === "hidden" ? wrapIntentTools(selectedTools, { cwd: runCwd }) : selectedTools;
 		// The subagent's plan gate reads the same declaration the parent's does.
 		// Computed from this definition's tool list, not the parent's: a plan-mode
 		// subagent restricted to read tools should not inherit an answer about

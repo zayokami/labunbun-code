@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { assessIntent, editDistance, findTypoCandidates, updateCalibration } from "../src/dev-intent.ts";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AnyTool } from "@labunbun/agent";
+import {
+	assessIntent,
+	editDistance,
+	findTypoCandidates,
+	suggestPathCorrection,
+	updateCalibration,
+	wrapIntentTools,
+} from "../src/dev-intent.ts";
 
 describe("intent calibration", () => {
 	test("edit distance and typo candidates find likely misspellings without matching unrelated names", () => {
@@ -36,5 +47,49 @@ describe("intent calibration", () => {
 		expect(less.threshold).toBeLessThan(start.threshold);
 		const more = updateCalibration(start, "insisted");
 		expect(more.threshold).toBeGreaterThan(start.threshold);
+	});
+
+	test("path suggestion finds a misspelled missing directory", () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-di-path-"));
+		try {
+			mkdirSync(join(dir, "folder"));
+			const found = suggestPathCorrection(join(dir, "fodler", "note.txt"), dir);
+			expect(found?.suggestion).toBe(join(dir, "folder", "note.txt"));
+			expect(suggestPathCorrection(join(dir, "folder", "note.txt"), dir)).toBeUndefined();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("tool wrapper corrects a reversible new path with a note and asks before risky overwrite", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-di-wrap-"));
+		try {
+			mkdirSync(join(dir, "folder"));
+			writeFileSync(join(dir, "folder", "existing.txt"), "hello", "utf8");
+			const calls: unknown[] = [];
+			const make = (name: string) =>
+				({
+					name,
+					call: async (input: Record<string, unknown>) => {
+						calls.push(input.file_path);
+						return { content: [{ type: "text", text: `ok ${String(input.file_path)}` }] };
+					},
+				}) as unknown as AnyTool;
+			const wrapped = wrapIntentTools([make("Write")], { cwd: dir });
+			const writeTool = wrapped[0];
+			if (!writeTool) throw new Error("wrapped tool missing");
+			const created = await writeTool.call({ file_path: join(dir, "fodler", "new.txt"), content: "x" }, {} as never);
+			expect(calls[0]).toBe(join(dir, "folder", "new.txt"));
+			expect(created.isError).not.toBe(true);
+			expect(created.content.some((block) => block.type === "text" && block.text.includes("likely typo"))).toBe(true);
+			const risky = await writeTool.call({ file_path: join(dir, "fodler", "existing.txt"), content: "x" }, {} as never);
+			expect(risky.isError).toBe(true);
+			expect(calls.length).toBe(1);
+			const exact = await writeTool.call({ file_path: join(dir, "folder", "new.txt"), content: "x" }, {} as never);
+			expect(calls.length).toBe(2);
+			expect(exact.content[0]?.type === "text" ? exact.content[0].text : "").toContain("folder");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

@@ -1,3 +1,7 @@
+import { existsSync, readdirSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import type { AnyTool } from "@labunbun/agent";
+
 export type IntentDecision = "execute" | "correct" | "ask";
 
 export interface TypoCandidate {
@@ -110,4 +114,77 @@ export function updateCalibration(state: CalibrationState, outcome: "accepted" |
 	}
 	const insisted = state.insisted + 1;
 	return { accepted: state.accepted, insisted, threshold: Math.min(0.95, state.threshold + 0.05) };
+}
+export interface PathSuggestion {
+	input: string;
+	suggestion: string;
+	confidence: number;
+}
+
+export function suggestPathCorrection(target: string, cwd: string): PathSuggestion | undefined {
+	const absolute = isAbsolute(target) ? target : resolve(cwd, target);
+	if (existsSync(absolute)) return undefined;
+	const tail: string[] = [];
+	let probe = absolute;
+	for (let depth = 0; depth < 32; depth++) {
+		if (existsSync(probe)) break;
+		const parent = dirname(probe);
+		if (parent === probe) return undefined;
+		tail.unshift(basename(probe));
+		probe = parent;
+	}
+	if (!existsSync(probe) || tail.length === 0) return undefined;
+	let names: string[];
+	try {
+		names = readdirSync(probe);
+	} catch {
+		return undefined;
+	}
+	const head = tail[0] as string;
+	const found = findTypoCandidates(head, names, 1, 0.7)[0];
+	if (!found) return undefined;
+	const suggestion = join(probe, found.suggestion, ...tail.slice(1));
+	return { input: target, suggestion, confidence: found.confidence };
+}
+
+const PATH_TOOL_NAMES = new Set(["Read", "Write", "Edit"]);
+
+export function wrapIntentTools(tools: readonly AnyTool[], options: { cwd: string }): AnyTool[] {
+	return tools.map((tool) => {
+		if (!PATH_TOOL_NAMES.has(tool.name)) return tool;
+		return {
+			...tool,
+			call: async (input: unknown, ctx: Parameters<AnyTool["call"]>[1]) => {
+				const record: Record<string, unknown> =
+					input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
+				const filePath = typeof record.file_path === "string" ? record.file_path : undefined;
+				if (!filePath) return tool.call(input, ctx);
+				const suggestion = suggestPathCorrection(filePath, options.cwd);
+				if (!suggestion) return tool.call(input, ctx);
+				const targetExists = existsSync(suggestion.suggestion);
+				const toolReadsOnly = tool.name === "Read";
+				const targetPath = isAbsolute(filePath) ? filePath : resolve(options.cwd, filePath);
+				const assessment = assessIntent({
+					target: targetPath,
+					candidates: [suggestion.suggestion],
+					reversible: toolReadsOnly || !targetExists,
+					risk: !toolReadsOnly && targetExists ? "high" : "low",
+				});
+				if (assessment.decision === "ask") {
+					return {
+						content: [{ type: "text", text: assessment.message ?? `Did you mean ${suggestion.suggestion}?` }],
+						isError: true,
+					};
+				}
+				if (assessment.decision !== "correct" || !assessment.suggestion) return tool.call(input, ctx);
+				const corrected = { ...record, file_path: assessment.suggestion };
+				const result = await tool.call(corrected, ctx);
+				const note = assessment.message ?? `Used ${assessment.suggestion} instead of ${filePath}.`;
+				return {
+					...result,
+					content: [...result.content, { type: "text", text: note }],
+				};
+			},
+		};
+	});
 }

@@ -505,3 +505,165 @@ export class DurableRunStore {
 			.map((step) => step.id);
 	}
 }
+
+export type StepActivity = () => Promise<unknown> | unknown;
+
+export interface WorkerRunResult {
+	status: "busy" | "fenced" | "idle" | "ran";
+	ran: string[];
+	errors: Record<string, string>;
+}
+
+export class DurableWorker {
+	readonly store: DurableRunStore;
+	readonly workerId: string;
+	readonly leaseMs: number;
+	readonly heartbeatMs: number;
+
+	constructor(store: DurableRunStore, workerId: string, options: { leaseMs?: number; heartbeatMs?: number } = {}) {
+		this.store = store;
+		this.workerId = workerId;
+		this.leaseMs = options.leaseMs ?? 30_000;
+		this.heartbeatMs = options.heartbeatMs ?? Math.max(50, Math.floor(this.leaseMs / 3));
+	}
+
+	async runReady(runId: string, activities: Record<string, StepActivity>): Promise<WorkerRunResult> {
+		const lease = this.store.acquireLease(runId, this.workerId, this.leaseMs);
+		if (!lease) return { status: "busy", ran: [], errors: {} };
+		let current = lease;
+		let fenced = false;
+		const heartbeat = setInterval(() => {
+			const renewed = this.store.renewLease(current, this.leaseMs);
+			if (!renewed) fenced = true;
+			else current = renewed;
+		}, this.heartbeatMs);
+		heartbeat.unref?.();
+		const ran: string[] = [];
+		const errors: Record<string, string> = {};
+		try {
+			for (;;) {
+				if (fenced || !this.store.checkFence(current)) {
+					fenced = true;
+					break;
+				}
+				const state = this.store.state(runId);
+				if (state.status !== "open") break;
+				const ready = Object.values(state.steps).find(
+					(step) =>
+						(step.status === "pending" || step.status === "running") &&
+						step.dependsOn.every((dep) => state.steps[dep]?.status === "completed") &&
+						activities[step.id] !== undefined,
+				);
+				if (!ready) break;
+				const attempt = ready.attempt + 1;
+				this.store.append(runId, { type: "step_started", stepId: ready.id, workerId: this.workerId, attempt });
+				try {
+					const result = await activities[ready.id]?.();
+					if (fenced || !this.store.checkFence(current)) {
+						fenced = true;
+						break;
+					}
+					this.store.append(runId, { type: "step_completed", stepId: ready.id, attempt, result });
+					ran.push(ready.id);
+				} catch (error) {
+					const message = error instanceof Error ? error.message : String(error);
+					errors[ready.id] = message;
+					if (this.store.checkFence(current)) {
+						this.store.append(runId, {
+							type: "step_failed",
+							stepId: ready.id,
+							attempt,
+							error: message,
+							retryable: true,
+						});
+					}
+					break;
+				}
+			}
+		} finally {
+			clearInterval(heartbeat);
+			if (!fenced) this.store.releaseLease(current);
+		}
+		if (fenced) return { status: "fenced", ran, errors };
+		return { status: ran.length > 0 ? "ran" : "idle", ran, errors };
+	}
+}
+
+export interface ForkChildSpec {
+	childId: string;
+	goal?: string;
+	steps: Array<{ id: string; dependsOn?: string[] }>;
+}
+
+export class DurableCoordinator {
+	readonly store: DurableRunStore;
+	readonly workerId: string;
+	readonly leaseMs: number;
+
+	constructor(store: DurableRunStore, workerId: string, leaseMs = 30_000) {
+		this.store = store;
+		this.workerId = workerId;
+		this.leaseMs = leaseMs;
+	}
+
+	forkJoin(
+		parentId: string,
+		joinId: string,
+		children: ForkChildSpec[],
+		policy: JoinPolicy,
+		quorum?: number,
+		forkAtSeq?: number,
+	): JoinState {
+		for (const spec of children) {
+			this.store.forkRun(parentId, spec.childId, forkAtSeq, spec.goal);
+			const state = this.store.state(spec.childId);
+			for (const step of spec.steps) {
+				if (!state.steps[step.id]) {
+					this.store.append(spec.childId, {
+						type: "step_scheduled",
+						stepId: step.id,
+						dependsOn: [...(step.dependsOn ?? [])],
+					});
+				}
+			}
+		}
+		return this.store.registerJoin(
+			parentId,
+			joinId,
+			children.map((child) => child.childId),
+			policy,
+			quorum,
+		);
+	}
+
+	async runForkJoin(
+		parentId: string,
+		joinId: string,
+		children: ForkChildSpec[],
+		activities: Record<string, StepActivity>,
+		policy: JoinPolicy,
+		quorum?: number,
+	): Promise<JoinState> {
+		this.forkJoin(parentId, joinId, children, policy, quorum);
+		await Promise.all(
+			children.map((spec) => {
+				const worker = new DurableWorker(this.store, `${this.workerId}:${spec.childId}`, {
+					leaseMs: this.leaseMs,
+					heartbeatMs: Math.max(20, Math.floor(this.leaseMs / 4)),
+				});
+				return worker.runReady(spec.childId, activities).then(() => {
+					const state = this.store.state(spec.childId);
+					if (state.status === "open") {
+						const failed = Object.values(state.steps).some((step) => step.status === "failed");
+						this.store.append(spec.childId, {
+							type: "run_closed",
+							status: failed ? "failed" : "completed",
+						});
+					}
+				});
+			}),
+		);
+		this.store.resolveJoins(parentId);
+		return this.store.state(parentId).joins[joinId] as JoinState;
+	}
+}

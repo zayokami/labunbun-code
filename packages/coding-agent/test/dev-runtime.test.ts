@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DurableRunStore, evaluateJoin, reduceRun } from "../src/dev-runtime.ts";
+import { DurableCoordinator, DurableRunStore, DurableWorker, evaluateJoin, reduceRun } from "../src/dev-runtime.ts";
 
 describe("durable run store", () => {
 	test("events replay into state and a new store instance recovers the same state", () => {
@@ -125,6 +125,72 @@ describe("leases and durable approvals", () => {
 			const resolved = reopened.resolveApproval("r", "ap2", true, "dev");
 			expect(resolved?.status).toBe("approved");
 			expect(resolved?.by).toBe("dev");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("a crashed worker's running step is resumed by the next lease holder and fenced", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-dr-crash-"));
+		try {
+			const clock = { t: 1000 };
+			const store = new DurableRunStore(dir, () => clock.t);
+			store.createRun("r", "recover me");
+			store.append("r", { type: "step_scheduled", stepId: "work" });
+			const dead = store.acquireLease("r", "worker-a", 100);
+			expect(dead?.token).toBe(1);
+			store.append("r", { type: "step_started", stepId: "work", workerId: "worker-a", attempt: 1 });
+			clock.t += 200;
+			const worker = new DurableWorker(store, "worker-b", { leaseMs: 5000, heartbeatMs: 5000 });
+			const result = await worker.runReady("r", { work: async () => "resumed" });
+			expect(result.status).toBe("ran");
+			expect(result.ran).toEqual(["work"]);
+			const state = store.state("r");
+			expect(state.steps.work?.status).toBe("completed");
+			expect(state.steps.work?.result).toBe("resumed");
+			expect(state.steps.work?.attempt).toBe(2);
+			expect(store.checkFence(dead as NonNullable<typeof dead>)).toBe(false);
+			const second = await worker.runReady("r", { work: async () => "again" });
+			expect(second.status).toBe("idle");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("fork-join coordinator runs forked children in parallel and resolves the parent join", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-dr-forkjoin-"));
+		try {
+			const clock = { t: 1000 };
+			const store = new DurableRunStore(dir, () => clock.t);
+			store.createRun("parent", "parallel work");
+			const coordinator = new DurableCoordinator(store, "coord", 5000);
+			const order: string[] = [];
+			const join = await coordinator.runForkJoin(
+				"parent",
+				"j1",
+				[
+					{ childId: "child-a", goal: "a", steps: [{ id: "step-a" }] },
+					{ childId: "child-b", goal: "b", steps: [{ id: "step-b" }] },
+				],
+				{
+					"step-a": async () => {
+						order.push("a");
+						return "A";
+					},
+					"step-b": async () => {
+						order.push("b");
+						return "B";
+					},
+				},
+				"all",
+			);
+			expect(join.status).toBe("completed");
+			expect(join.outcome).toBe("completed");
+			expect(join.results).toEqual({ "child-a": "A", "child-b": "B" });
+			expect(order.sort()).toEqual(["a", "b"]);
+			expect(store.state("child-a").status).toBe("completed");
+			expect(store.state("child-b").status).toBe("completed");
+			expect(store.state("parent").joins.j1?.status).toBe("completed");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
