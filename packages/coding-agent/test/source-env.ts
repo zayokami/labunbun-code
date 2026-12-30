@@ -61,6 +61,8 @@ export const MIGRATION_ENV_VARS: readonly string[] = [
 	"GROK_HOME",
 	"KIMI_CODE_HOME",
 	"KIMI_SHARE_DIR",
+	"LBB_DEV",
+	"LBB_DEV_KEY",
 	"LBB_INPUT_TRACE",
 	"LBB_STARTUP_TRACE",
 	"MAVIS_DATA_DIR",
