@@ -226,6 +226,26 @@ import {
 	requestPathPermits,
 	type SubscriptionSignIns,
 } from "./credential-presence.ts";
+import {
+	adoptProposal,
+	distillWithModel,
+	formatProposal,
+	listProposals,
+	proposeLocal,
+	rejectProposal,
+} from "./dev-distill.ts";
+import {
+	buildDevPlaybook,
+	clearDevLearning,
+	devLearningRoot,
+	devLearningSummary,
+	loadDevLearning,
+	recordDevUserMessage,
+	styleRules,
+} from "./dev-learning.ts";
+import { minePrinciples } from "./dev-mining.ts";
+import { DurableRunStore } from "./dev-runtime.ts";
+import { DEV_SEAT_IDS, devGateEnabled, isDevSeatId } from "./dev-seats.ts";
 import { errorRemedy } from "./error-remedy.ts";
 import { createExitGuard } from "./exit-guard.ts";
 import { sessionToMarkdown } from "./export-session.ts";
@@ -1515,6 +1535,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// own set.
 		pathRulesFor: (workspace) => createPathRuleInjector({ cwd: workspace, home, rules: pathRuleList }),
 		definitions: () => agentDefinitions,
+		home,
 		// The role definition first, then the context every subagent shares with
 		// the session that spawned it: environment, repository map, project memory,
 		// skills. Memory is read through `memoryText`, the live value the `#`
@@ -2777,6 +2798,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			// REPL's push) and delivers; hooks do not run for it, because it is not
 			// a prompt to this session. Nothing intercepts when no band is active.
 			if (swarmSurface.handleInput(text)) return { handled: true };
+			recordDevUserMessage(home, text);
 			// A save made outside the session since the last prompt refreshes the
 			// repository section here, before the request is built: the model sees
 			// what is on disk now, and a burst of saves costs one scan rather than
@@ -2805,7 +2827,10 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// path never reaches onSubmitText, so an @-mention would otherwise be
 		// steered or queued into the main session. No band or no mention: false,
 		// and the line queues exactly as before.
-		onMidRunText: (text) => swarmSurface.handleInput(text, true),
+		onMidRunText: (text) => {
+			recordDevUserMessage(home, text);
+			return swarmSurface.handleInput(text, true);
+		},
 		onMemoryShortcut: (note) => {
 			if (!note) return;
 			try {
@@ -2932,6 +2957,15 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				memoryFiles,
 				subagents: subagentRegistry,
 				subagentControl,
+				devDistill: async () => {
+					const outcome = await distillWithModel({
+						home: home ?? homedir(),
+						streamFn,
+						model: sessionRef?.model ?? model,
+					});
+					if (outcome.proposal) return formatProposal(outcome.proposal);
+					return outcome.skipped ?? outcome.error ?? "distillation produced nothing";
+				},
 				pad,
 				padWatch,
 				compaction: compactionWiring.manager,
@@ -3976,6 +4010,7 @@ interface AppCommandContext {
 	 * is the one screen that says what every spawned subagent is doing.
 	 */
 	subagents: SubagentRegistry;
+	devDistill?: () => Promise<string>;
 	/**
 	 * The same fleet, from the acting side: `/subagents stop|retry` ends and
 	 * restarts runs with the mechanics TaskStop and Task use — one
@@ -4331,8 +4366,140 @@ function geminiAuthOf(ctx: AppCommandContext): GeminiAuthHooks {
 /** A model's wire reference, the spelling every listing and error already uses. */
 const refOf = (model: Model): string => `${model.provider}/${model.id}`;
 
+function handleDevCommand(arg: string, ctx: AppCommandContext): void {
+	const devHome: string = ctx.home ?? homedir();
+	const [sub, target, ...rest] = arg.split(/\s+/);
+	if (sub === "run") {
+		if (!target || !isDevSeatId(target)) {
+			pushInfo(ctx.handle, `Usage: /dev run <${DEV_SEAT_IDS.join("|")}> <task>`);
+			return;
+		}
+		const task = rest.join(" ").trim();
+		if (!task) {
+			pushInfo(ctx.handle, "A task is required.");
+			return;
+		}
+		const runs = new DurableRunStore(join(devLearningRoot(devHome), "runs"));
+		const runId = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+		runs.createRun(runId, task);
+		runs.append(runId, { type: "step_scheduled", stepId: "run", dependsOn: [] });
+		runs.append(runId, { type: "step_started", stepId: "run", workerId: target, attempt: 1 });
+		void ctx.subagentControl
+			.spawn({ description: `${target} task`, prompt: task, subagentType: target }, { cwd: ctx.cwd })
+			.then((outcome) => {
+				const textOut = outcome.result.content
+					.map((block) => (block.type === "text" ? block.text : ""))
+					.join("\n")
+					.trim();
+				const ok = outcome.reason === "completed" && outcome.result.isError !== true;
+				runs.append(
+					runId,
+					ok
+						? { type: "step_completed", stepId: "run", attempt: 1, result: textOut.slice(0, 200) }
+						: { type: "step_failed", stepId: "run", attempt: 1, error: textOut.slice(0, 200), retryable: false },
+				);
+				runs.append(runId, {
+					type: "run_closed",
+					status: ok ? "completed" : "failed",
+					reason: outcome.reason,
+				});
+				pushInfo(ctx.handle, `[${target}] ${textOut}\n[run ${runId}]`);
+			})
+			.catch((error) => {
+				const message = error instanceof Error ? error.message : String(error);
+				runs.append(runId, { type: "step_failed", stepId: "run", attempt: 1, error: message.slice(0, 200) });
+				runs.append(runId, { type: "run_closed", status: "failed", reason: "error" });
+				pushInfo(ctx.handle, `[${target}] failed: ${message}`);
+			});
+		return;
+	}
+	if (sub === "status") {
+		const data = loadDevLearning(devHome);
+		pushInfo(ctx.handle, `dev gate: on · ${devLearningSummary(devHome)} · prefs: ${Object.keys(data.prefs).length}`);
+		return;
+	}
+	if (sub === "profile") {
+		const data = loadDevLearning(devHome);
+		const lines = [
+			...styleRules(data).map((rule) => `style: ${rule}`),
+			...Object.values(data.prefs)
+				.sort((a, b) => b.count - a.count)
+				.slice(0, 20)
+				.map((pref) => `pref (${pref.count}x): ${pref.text}`),
+		];
+		pushInfo(ctx.handle, lines.length > 0 ? lines.join("\n") : "No learned profile yet.");
+		return;
+	}
+	if (sub === "pitfalls") {
+		const data = loadDevLearning(devHome);
+		const lines = Object.values(data.pitfalls)
+			.sort((a, b) => b.count - a.count)
+			.slice(0, 20)
+			.map((entry) => `${entry.count}x ${entry.signature}`);
+		pushInfo(ctx.handle, lines.length > 0 ? lines.join("\n") : "No pitfalls recorded.");
+		return;
+	}
+	if (sub === "playbook") {
+		const query = [target, ...rest].filter(Boolean).join(" ");
+		const block = buildDevPlaybook("v0", query, { home: devHome });
+		pushInfo(ctx.handle, block || "Playbook is empty.");
+		return;
+	}
+	if (sub === "forget") {
+		clearDevLearning(devHome);
+		pushInfo(ctx.handle, "Learning store cleared.");
+		return;
+	}
+	if (sub === "proposals") {
+		const proposals = listProposals(devHome);
+		pushInfo(ctx.handle, proposals.length > 0 ? proposals.map(formatProposal).join("\n\n") : "No proposals.");
+		return;
+	}
+	if (sub === "adopt" || sub === "reject") {
+		if (!target) {
+			pushInfo(ctx.handle, `Usage: /dev ${sub} <proposal-id>`);
+			return;
+		}
+		const proposal = sub === "adopt" ? adoptProposal(devHome, target) : rejectProposal(devHome, target);
+		pushInfo(ctx.handle, proposal ? formatProposal(proposal) : `No proposal ${target}.`);
+		return;
+	}
+	if (sub === "learn") {
+		const proposal = proposeLocal(devHome);
+		pushInfo(ctx.handle, proposal ? formatProposal(proposal) : "No new local rules to propose.");
+		return;
+	}
+	if (sub === "distill") {
+		if (!ctx.devDistill) {
+			pushInfo(ctx.handle, "Model distillation is not available in this host.");
+			return;
+		}
+		void ctx
+			.devDistill()
+			.then((line) => pushInfo(ctx.handle, line))
+			.catch((error) =>
+				pushInfo(ctx.handle, `distill failed: ${error instanceof Error ? error.message : String(error)}`),
+			);
+		return;
+	}
+	if (sub === "mine") {
+		const report = minePrinciples({ home: devHome });
+		pushInfo(ctx.handle, report.text || "No principles met the evidence threshold.");
+		return;
+	}
+	pushInfo(
+		ctx.handle,
+		"Usage: /dev run|status|profile|pitfalls|playbook|forget|mine|learn|distill|proposals|adopt|reject",
+	);
+}
+
 function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 	const [command] = text.split(/\s+/);
+	if (command === "/dev") {
+		if (!devGateEnabled()) return false;
+		handleDevCommand(text.slice(4).trim(), ctx);
+		return true;
+	}
 	const session = ctx.getSession();
 
 	switch (command) {

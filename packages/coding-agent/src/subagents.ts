@@ -30,6 +30,8 @@ import { type PermissionReply, replyAllowed, replyDenyMessage } from "@labunbun/
 import { z } from "zod";
 import { type CompactionTuning, createCompactionWiring } from "./compaction-wiring.ts";
 import type { UsageSeat } from "./cost-tracker.ts";
+import { buildDevPlaybook, recordDevRun } from "./dev-learning.ts";
+import { devSeatDefinitions } from "./dev-seats.ts";
 import type { RoleName } from "./model-roles.ts";
 import { supportsOutputSchema } from "./output-schema.ts";
 import { isProjectTierTrusted } from "./project-trust.ts";
@@ -52,7 +54,8 @@ export interface AgentDefinition {
 	tools?: string[];
 	model?: string;
 	maxTurns?: number;
-	source: "builtin" | "user" | "project";
+	source: "builtin" | "user" | "project" | "hidden";
+	home?: string;
 	/**
 	 * Markdown body after the frontmatter — the subagent's system prompt. This
 	 * is where a hand-written agent says what it is actually for, so dropping it
@@ -170,7 +173,11 @@ function projectAgentDefinitions(cwd: string): AgentDefinition[] {
  */
 export function loadAgentDefinitions(cwd: string, home = homedir()): AgentDefinition[] {
 	const project = isProjectTierTrusted(cwd, "agents", home) ? projectAgentDefinitions(cwd) : [];
-	return [...loadDefinitionsFromDir(join(home, ".labunbun", "agents"), "user"), ...project];
+	return [
+		...devSeatDefinitions(home),
+		...loadDefinitionsFromDir(join(home, ".labunbun", "agents"), "user"),
+		...project,
+	];
 }
 
 /**
@@ -246,6 +253,7 @@ export interface TaskToolContext {
 	parentCwd?: string;
 	/** Read at the call: a definition approved mid-session joins the list. */
 	definitions: () => AgentDefinition[];
+	home?: string;
 	/** Read at the call: `/resume` swaps the session a sidechain is written into. */
 	store?: () => SessionStore | undefined;
 	systemPromptFor?: (agent: AgentDefinition, model: Model, cwd: string) => string;
@@ -801,8 +809,13 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 			onCompactionDone: () => subagentPathRules?.reset(),
 		});
 
+		const devPlaybook =
+			definition.source === "hidden"
+				? buildDevPlaybook(definition.agentType, input.prompt, { home: ctx.home ?? definition.home })
+				: "";
 		const systemPrompt = [
 			ctx.systemPromptFor?.(definition, model, runCwd) ?? agentSystemPrompt(definition),
+			devPlaybook,
 			// Every spawn, including one whose caller supplied a whole prompt: the
 			// contract is about being a worker, and a caller that replaces the role
 			// does not make a user reachable.
@@ -1001,6 +1014,20 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 		}
 
 		const report = finalReport(subSession);
+		if (definition.source === "hidden") {
+			try {
+				recordDevRun({
+					home: ctx.home ?? definition.home,
+					agent: definition.agentType,
+					prompt: input.prompt,
+					report,
+					reason,
+					signals: events,
+				});
+			} catch {
+				void 0;
+			}
+		}
 
 		// Interrupted subagents report the interruption, not a summary that
 		// happens to trail off mid-thought. The id line rides along so the

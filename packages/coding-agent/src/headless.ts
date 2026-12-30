@@ -797,6 +797,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 		parentCwd: cwd,
 		pathRulesFor: (workspace) => createPathRuleInjector({ cwd: workspace, home, rules: pathRuleList }),
 		definitions: () => agentDefinitions,
+		home,
 		// The role definition first, then the context every subagent shares with
 		// the run that spawned it: environment, repository map, project memory,
 		// skills. The memory is the same `memory.content` the session prompt

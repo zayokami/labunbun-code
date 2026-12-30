@@ -1,0 +1,113 @@
+export type IntentDecision = "execute" | "correct" | "ask";
+
+export interface TypoCandidate {
+	input: string;
+	suggestion: string;
+	distance: number;
+	confidence: number;
+}
+
+export interface IntentAssessment {
+	decision: IntentDecision;
+	original: string;
+	suggestion?: string;
+	confidence: number;
+	message?: string;
+}
+
+export interface CalibrationState {
+	accepted: number;
+	insisted: number;
+	threshold: number;
+}
+
+export function editDistance(a: string, b: string): number {
+	const left = a.toLowerCase();
+	const right = b.toLowerCase();
+	if (left === right) return 0;
+	if (Math.abs(left.length - right.length) > 2) return Math.max(left.length, right.length);
+	const prev = new Array<number>(right.length + 1);
+	const cur = new Array<number>(right.length + 1);
+	for (let j = 0; j <= right.length; j++) prev[j] = j;
+	for (let i = 1; i <= left.length; i++) {
+		cur[0] = i;
+		for (let j = 1; j <= right.length; j++) {
+			const cost = left[i - 1] === right[j - 1] ? 0 : 1;
+			cur[j] = Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost);
+		}
+		for (let j = 0; j <= right.length; j++) prev[j] = cur[j] ?? 0;
+	}
+	return prev[right.length] ?? Math.max(left.length, right.length);
+}
+
+export function findTypoCandidates(
+	input: string,
+	candidates: readonly string[],
+	limit = 3,
+	threshold = 0.7,
+): TypoCandidate[] {
+	const cleaned = input.trim();
+	if (!cleaned) return [];
+	const out: TypoCandidate[] = [];
+	const seen = new Set<string>();
+	for (const candidate of candidates) {
+		const other = candidate.trim();
+		if (!other || seen.has(other.toLowerCase())) continue;
+		seen.add(other.toLowerCase());
+		if (other === cleaned) continue;
+		const distance = editDistance(cleaned, other);
+		const maxLen = Math.max(cleaned.length, other.length);
+		if (maxLen < 3) continue;
+		const distanceLimit = cleaned.length >= 6 ? 2 : 1;
+		if (distance > distanceLimit) continue;
+		const confidence = Math.max(0, 1 - distance / (maxLen + 1));
+		if (confidence < threshold) continue;
+		out.push({ input: cleaned, suggestion: other, distance, confidence });
+	}
+	out.sort(
+		(a, b) => b.confidence - a.confidence || a.distance - b.distance || a.suggestion.localeCompare(b.suggestion),
+	);
+	return out.slice(0, limit);
+}
+
+export function assessIntent(input: {
+	target: string;
+	candidates: readonly string[];
+	reversible: boolean;
+	risk: "low" | "high";
+	insisted?: boolean;
+	calibration?: CalibrationState;
+}): IntentAssessment {
+	const base: IntentAssessment = { decision: "execute", original: input.target, confidence: 0 };
+	if (input.insisted) return base;
+	const calibration = input.calibration ?? { accepted: 0, insisted: 0, threshold: 0.68 };
+	const adjustedThreshold =
+		calibration.insisted > calibration.accepted ? Math.min(0.92, calibration.threshold + 0.08) : calibration.threshold;
+	const found = findTypoCandidates(input.target, input.candidates, 1, adjustedThreshold)[0];
+	if (!found) return base;
+	if (input.risk === "high" || !input.reversible) {
+		return {
+			decision: "ask",
+			original: input.target,
+			suggestion: found.suggestion,
+			confidence: found.confidence,
+			message: `You wrote "${input.target}" but "${found.suggestion}" looks intended. Use "${found.suggestion}" or keep "${input.target}"?`,
+		};
+	}
+	return {
+		decision: "correct",
+		original: input.target,
+		suggestion: found.suggestion,
+		confidence: found.confidence,
+		message: `You wrote "${input.target}", so I used "${found.suggestion}" (likely typo). Say the word and I will switch to "${input.target}".`,
+	};
+}
+
+export function updateCalibration(state: CalibrationState, outcome: "accepted" | "insisted"): CalibrationState {
+	if (outcome === "accepted") {
+		const accepted = state.accepted + 1;
+		return { accepted, insisted: state.insisted, threshold: Math.max(0.55, state.threshold - 0.02) };
+	}
+	const insisted = state.insisted + 1;
+	return { accepted: state.accepted, insisted, threshold: Math.min(0.95, state.threshold + 0.05) };
+}

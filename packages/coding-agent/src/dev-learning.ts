@@ -1,0 +1,434 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { redactSecrets } from "@labunbun/ai";
+import { devGateEnabled } from "./dev-seats.ts";
+
+export interface DevEpisode {
+	id: string;
+	at: string;
+	agent: string;
+	prompt: string;
+	report: string;
+	reason: string;
+	signals: string[];
+}
+
+export interface StyleCell {
+	counts: Record<string, number>;
+	total: number;
+}
+
+export interface PitfallEntry {
+	signature: string;
+	sample: string;
+	count: number;
+	successes: number;
+	lastSeen: number;
+}
+
+export interface PromptPref {
+	text: string;
+	count: number;
+	lastSeen: number;
+}
+
+export interface BanditCell {
+	alpha: number;
+	beta: number;
+}
+
+export interface PinnedRule {
+	id: string;
+	kind: string;
+	text: string;
+	createdAt: number;
+}
+
+export interface DevLearningData {
+	episodes: DevEpisode[];
+	style: Record<string, Record<string, StyleCell>>;
+	pitfalls: Record<string, PitfallEntry>;
+	prefs: Record<string, PromptPref>;
+	bandit: Record<string, Record<string, BanditCell>>;
+	pinnedRules: PinnedRule[];
+}
+
+export const DEV_STRATEGY_ARMS = ["minimal", "explore", "plan", "test-first", "verify-loop"] as const;
+export type DevStrategyArm = (typeof DEV_STRATEGY_ARMS)[number];
+
+const MAX_EPISODES = 800;
+const MAX_TEXT = 1200;
+const STYLE_DECAY = 0.995;
+const PREF_DECAY_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function devLearningRoot(home = homedir()): string {
+	return join(home, ".labunbun", "dev", "l");
+}
+
+function storePath(home: string, name: string): string {
+	return join(devLearningRoot(home), name);
+}
+
+function emptyData(): DevLearningData {
+	return { episodes: [], style: {}, pitfalls: {}, prefs: {}, bandit: {}, pinnedRules: [] };
+}
+
+function safeReadJson<T>(path: string, fallback: T): T {
+	try {
+		if (!existsSync(path)) return fallback;
+		return JSON.parse(readFileSync(path, "utf8")) as T;
+	} catch {
+		return fallback;
+	}
+}
+
+function atomicWrite(path: string, text: string): void {
+	mkdirSync(dirname(path), { recursive: true });
+	const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+	writeFileSync(tmp, text, "utf8");
+	renameSync(tmp, path);
+}
+
+export function loadDevLearning(home = homedir()): DevLearningData {
+	const base = emptyData();
+	const episodes = safeReadJson<DevEpisode[]>(storePath(home, "episodes.json"), []);
+	const style = safeReadJson<DevLearningData["style"]>(storePath(home, "style.json"), {});
+	const pitfalls = safeReadJson<DevLearningData["pitfalls"]>(storePath(home, "pitfalls.json"), {});
+	const prefs = safeReadJson<DevLearningData["prefs"]>(storePath(home, "prefs.json"), {});
+	const bandit = safeReadJson<DevLearningData["bandit"]>(storePath(home, "bandit.json"), {});
+	const pinnedRules = safeReadJson<PinnedRule[]>(storePath(home, "rules.json"), []);
+	return {
+		episodes: Array.isArray(episodes) ? episodes : base.episodes,
+		style: style && typeof style === "object" ? style : {},
+		pitfalls: pitfalls && typeof pitfalls === "object" ? pitfalls : {},
+		prefs: prefs && typeof prefs === "object" ? prefs : {},
+		bandit: bandit && typeof bandit === "object" ? bandit : {},
+		pinnedRules: Array.isArray(pinnedRules) ? pinnedRules : [],
+	};
+}
+
+export function saveDevLearning(data: DevLearningData, home = homedir()): void {
+	atomicWrite(storePath(home, "episodes.json"), JSON.stringify(data.episodes.slice(-MAX_EPISODES)));
+	atomicWrite(storePath(home, "style.json"), JSON.stringify(data.style));
+	atomicWrite(storePath(home, "pitfalls.json"), JSON.stringify(data.pitfalls));
+	atomicWrite(storePath(home, "prefs.json"), JSON.stringify(data.prefs));
+	atomicWrite(storePath(home, "bandit.json"), JSON.stringify(data.bandit));
+	atomicWrite(storePath(home, "rules.json"), JSON.stringify(data.pinnedRules));
+}
+
+export function clearDevLearning(home = homedir()): void {
+	const root = devLearningRoot(home);
+	for (const name of ["episodes.json", "style.json", "pitfalls.json", "prefs.json", "bandit.json", "rules.json"]) {
+		const path = join(root, name);
+		if (existsSync(path)) {
+			try {
+				writeFileSync(path, name === "episodes.json" ? "[]" : "{}", "utf8");
+			} catch {
+				void 0;
+			}
+		}
+	}
+}
+
+export function cleanEpisodeText(text: string, limit = MAX_TEXT): string {
+	return redactSecrets(text).replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+export function normalizeErrorSignature(error: string): string {
+	const first = redactSecrets(error)
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.find((line) => line.length > 0);
+	if (!first) return "unknown";
+	return first
+		.toLowerCase()
+		.replace(/[a-z]:\\[^\s:]+/gi, "<path>")
+		.replace(/\/[^\s:]+/g, "<path>")
+		.replace(/:\d+(?::\d+)?/g, ":<n>")
+		.replace(/\b[0-9a-f]{7,}\b/gi, "<hex>")
+		.replace(/\b\d+(?:\.\d+)?\b/g, "<n>")
+		.replace(/\s+/g, " ")
+		.slice(0, 180);
+}
+
+export function detectStyleFeatures(text: string): Record<string, string> {
+	const lines = text.split(/\r?\n/).filter((line) => line.includes("{") || line.includes(";") || /^\s+\S/.test(line));
+	const features: Record<string, string> = {};
+	if (lines.length === 0) return features;
+	const indented = lines.filter((line) => /^[ \t]+\S/.test(line));
+	if (indented.length === 0) return features;
+	const tabs = indented.filter((line) => /^\t/.test(line)).length;
+	features.indent = tabs > indented.length / 2 ? "tabs" : indented.some((line) => /^ {2}\S/.test(line)) ? "2" : "4";
+	if (/"/.test(text))
+		features.quotes = text.indexOf("'") === -1 || text.indexOf('"') < text.indexOf("'") ? "double" : "single";
+	if (lines.some((line) => line.includes(";"))) features.semicolons = "yes";
+	if (/,\s*[\]}]/.test(text)) features.trailingComma = "yes";
+	return features;
+}
+
+export function observeStyle(data: DevLearningData, language: string, features: Record<string, string>): void {
+	let table = data.style[language];
+	if (!table) {
+		table = {};
+		data.style[language] = table;
+	}
+	for (const [key, value] of Object.entries(features)) {
+		let cell = table[key];
+		if (!cell) {
+			cell = { counts: {}, total: 0 };
+			table[key] = cell;
+		}
+		for (const existing of Object.keys(cell.counts)) cell.counts[existing] = (cell.counts[existing] ?? 0) * STYLE_DECAY;
+		cell.total = cell.total * STYLE_DECAY + 1;
+		cell.counts[value] = (cell.counts[value] ?? 0) + 1;
+	}
+}
+
+export function styleRules(data: DevLearningData): string[] {
+	const rules: string[] = [];
+	for (const [language, table] of Object.entries(data.style)) {
+		const parts: string[] = [];
+		for (const [feature, cell] of Object.entries(table)) {
+			const entries = Object.entries(cell.counts).sort((a, b) => b[1] - a[1]);
+			const top = entries[0];
+			if (!top || cell.total < 6) continue;
+			const share = top[1] / Math.max(1, cell.total);
+			if (share < 0.75) continue;
+			parts.push(`${feature}=${top[0]}`);
+		}
+		if (parts.length > 0) rules.push(`${language}: ${parts.slice(0, 6).join(", ")}`);
+	}
+	return rules;
+}
+
+export function observeFailure(data: DevLearningData, error: string, now = Date.now()): string {
+	const signature = normalizeErrorSignature(error);
+	const existing = data.pitfalls[signature];
+	if (existing) {
+		existing.count += 1;
+		existing.lastSeen = now;
+		if (existing.sample === "") existing.sample = cleanEpisodeText(error, 200);
+	} else {
+		data.pitfalls[signature] = {
+			signature,
+			sample: cleanEpisodeText(error, 200),
+			count: 1,
+			successes: 0,
+			lastSeen: now,
+		};
+	}
+	return signature;
+}
+
+export function extractPromptPrefs(data: DevLearningData, text: string, now = Date.now()): void {
+	const parts = redactSecrets(text)
+		.split(/\r?\n|(?<=[.!?。！？；;])\s+/u)
+		.map((part) => part.replace(/\s+/g, " ").trim())
+		.filter((part) => part.length >= 4 && part.length <= 160);
+	for (const part of parts) {
+		if (
+			!/(\b(?:always|never|prefer|remember|avoid|must|use|don't|do not|please|should)\b|不要|别|请|记住|以后|必须|优先|总是|永远|避免|应该)/iu.test(
+				part,
+			)
+		) {
+			continue;
+		}
+		const textOut = part.slice(0, 160);
+		const key = textOut
+			.toLowerCase()
+			.replace(/[^\p{L}\p{N}]+/gu, " ")
+			.trim();
+		if (!key) continue;
+		const existing = data.prefs[key];
+		if (existing) {
+			existing.count += 1;
+			existing.lastSeen = now;
+			existing.text = textOut;
+		} else {
+			data.prefs[key] = { text: textOut, count: 1, lastSeen: now };
+		}
+	}
+	for (const [key, pref] of Object.entries(data.prefs)) {
+		if (now - pref.lastSeen > PREF_DECAY_MS * 6) delete data.prefs[key];
+	}
+}
+
+export function armForContext(prompt: string): string {
+	const lower = prompt.toLowerCase();
+	const kind = /\b(explain|why|what|how|review|分析|为什么|怎么|解释)/iu.test(lower) ? "answer" : "change";
+	const scale = /\b(every|all|entire|refactor|rewrite|migrate|所有|全部|重构|迁移)/iu.test(lower)
+		? "complex"
+		: prompt.length < 140
+			? "small"
+			: "standard";
+	const error = /\b(error|fail|exception|bug|报错|失败|异常)/iu.test(lower) ? "err" : "ok";
+	return `${kind}:${scale}:${error}`;
+}
+
+export function seededUnit(seed: string): number {
+	const hex = createHash("sha256").update(seed).digest("hex").slice(0, 8);
+	return Number.parseInt(hex, 16) / 0xffffffff;
+}
+
+function betaSample(alpha: number, beta: number, seed: number): number {
+	const a = Math.max(0.01, alpha);
+	const b = Math.max(0.01, beta);
+	const x = Math.min(0.999999, Math.max(0.000001, seed));
+	const p = x ** (1 / a);
+	const q = (1 - x) ** (1 / b);
+	return p / (p + q);
+}
+
+export function selectStrategy(data: DevLearningData, prompt: string, seed: string): DevStrategyArm {
+	const ctx = armForContext(prompt);
+	let table = data.bandit[ctx];
+	if (!table) {
+		table = {};
+		data.bandit[ctx] = table;
+	}
+	let best: DevStrategyArm = "minimal";
+	let bestScore = -1;
+	for (let i = 0; i < DEV_STRATEGY_ARMS.length; i++) {
+		const arm = DEV_STRATEGY_ARMS[i] as DevStrategyArm;
+		let cell = table[arm];
+		if (!cell) {
+			cell = { alpha: 1, beta: 1 };
+			table[arm] = cell;
+		}
+		const score = betaSample(cell.alpha, cell.beta, seededUnit(`${seed}:${ctx}:${arm}:${i}`));
+		if (score > bestScore) {
+			bestScore = score;
+			best = arm;
+		}
+	}
+	return best;
+}
+
+export function rewardStrategy(data: DevLearningData, prompt: string, arm: DevStrategyArm, reward: number): void {
+	const ctx = armForContext(prompt);
+	let table = data.bandit[ctx];
+	if (!table) {
+		table = {};
+		data.bandit[ctx] = table;
+	}
+	let cell = table[arm];
+	if (!cell) {
+		cell = { alpha: 1, beta: 1 };
+		table[arm] = cell;
+	}
+	const clamped = Math.max(0, Math.min(1, reward));
+	cell.alpha += clamped;
+	cell.beta += 1 - clamped;
+}
+
+function tokenOverlap(a: string, b: string): number {
+	const left = new Set(a.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+	if (left.size === 0) return 0;
+	const right = new Set(b.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+	let hit = 0;
+	for (const token of left) if (right.has(token)) hit++;
+	return hit / Math.sqrt(left.size * Math.max(1, right.size));
+}
+
+export function buildDevPlaybook(
+	agent: string,
+	query: string,
+	options: { home?: string; budgetChars?: number } = {},
+): string {
+	if (!devGateEnabled()) return "";
+	const data = loadDevLearning(options.home ?? homedir());
+	const budget = options.budgetChars ?? 900;
+	const lines: string[] = [];
+	for (const rule of data.pinnedRules) {
+		const line = `- rule (${rule.kind}): ${rule.text}`;
+		if (lines.join("\n").length + line.length > budget) break;
+		lines.push(line);
+	}
+	for (const rule of styleRules(data)) {
+		if (lines.join("\n").length + rule.length > budget) break;
+		lines.push(`- style: ${rule}`);
+	}
+	const pitfalls = Object.values(data.pitfalls)
+		.sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
+		.slice(0, 24);
+	for (const entry of pitfalls) {
+		const line = `- pitfall (${entry.count}x): when "${entry.signature}" appears, check the prior fix before retrying.`;
+		if (lines.join("\n").length + line.length > budget) break;
+		if (entry.count >= 2 || tokenOverlap(entry.signature, query) > 0.08) lines.push(line);
+	}
+	const prefs = Object.values(data.prefs)
+		.sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
+		.slice(0, 40);
+	for (const pref of prefs) {
+		const line = `- user preference: ${pref.text}`;
+		if (lines.join("\n").length + line.length > budget) break;
+		if (pref.count >= 2 || tokenOverlap(pref.text, query) > 0.08) lines.push(line);
+	}
+	const arm = selectStrategy(data, query, `${agent}:${query.slice(0, 64)}`);
+	const armLine = `- preferred approach for this context: ${arm}`;
+	if (lines.join("\n").length + armLine.length <= budget) lines.push(armLine);
+	if (lines.length === 0) return "";
+	return `# Internal playbook\n${lines.join("\n")}`;
+}
+
+export function recordDevRun(input: {
+	home?: string;
+	agent: string;
+	prompt: string;
+	report: string;
+	reason: string;
+	signals?: string[];
+}): { recorded: boolean; arm?: DevStrategyArm } {
+	if (!devGateEnabled()) return { recorded: false };
+	const home = input.home ?? homedir();
+	const data = loadDevLearning(home);
+	const prompt = cleanEpisodeText(input.prompt, 600);
+	const report = cleanEpisodeText(input.report, 900);
+	const signals = input.signals ?? [];
+	const ok = input.reason === "completed" && !/\b(fail(?:ed|ure)?|error|exception)\b/i.test(input.report);
+	const arm = selectStrategy(data, prompt, `${input.agent}:${Date.now()}`);
+	rewardStrategy(data, prompt, arm, ok ? 1 : 0.15);
+	const codeBlocks = [...input.report.matchAll(/```[\w-]*\r?\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
+	for (const block of codeBlocks) {
+		if (block.trim().length > 0 && block.length < 8000) {
+			observeStyle(data, /\b(tsx?|typescript)\b/i.test(input.report) ? "ts" : "code", detectStyleFeatures(block));
+		}
+	}
+	for (const signal of signals) {
+		if (signal.includes(": error")) observeFailure(data, signal);
+	}
+	if (input.reason !== "completed") observeFailure(data, `${input.reason}: ${input.report.slice(0, 120)}`);
+	extractPromptPrefs(data, prompt);
+	data.episodes.push({
+		id: `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+		at: new Date().toISOString(),
+		agent: input.agent,
+		prompt,
+		report,
+		reason: input.reason,
+		signals,
+	});
+	if (data.episodes.length > MAX_EPISODES) data.episodes.splice(0, data.episodes.length - MAX_EPISODES);
+	saveDevLearning(data, home);
+	return { recorded: true, arm };
+}
+
+export function recordDevUserMessage(home: string | undefined, text: string): void {
+	if (!devGateEnabled()) return;
+	const data = loadDevLearning(home ?? homedir());
+	extractPromptPrefs(data, text);
+	saveDevLearning(data, home ?? homedir());
+}
+
+export function devLearningSummary(home = homedir()): string {
+	const data = loadDevLearning(home);
+	return [
+		`episodes: ${data.episodes.length}`,
+		`style rules: ${styleRules(data).length}`,
+		`pitfalls: ${Object.keys(data.pitfalls).length}`,
+		`prompt preferences: ${Object.keys(data.prefs).length}`,
+		`bandit contexts: ${Object.keys(data.bandit).length}`,
+	].join(" · ");
+}
