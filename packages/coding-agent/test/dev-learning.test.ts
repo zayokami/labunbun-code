@@ -65,6 +65,32 @@ describe("local dev learning", () => {
 		expect(rules.some((rule) => rule.startsWith("ts:") && rule.includes("indent=2"))).toBe(true);
 	});
 
+	test("strategy selection stays on a strong leader and probes weak arms with adaptive backoff", () => {
+		const home = mkdtempSync(join(tmpdir(), "lbb-dl-ama-"));
+		try {
+			const data = loadDevLearning(home);
+			const prompt = "fix the failing test";
+			const ctx = armForContext(prompt);
+			data.bandit[ctx] = {
+				minimal: { alpha: 9, beta: 1 },
+				explore: { alpha: 17, beta: 3 },
+				plan: { alpha: 1, beta: 9 },
+				"test-first": { alpha: 1, beta: 9 },
+				"verify-loop": { alpha: 1, beta: 9 },
+			};
+			const counts: Record<string, number> = {};
+			for (let i = 0; i < 400; i++) {
+				const arm = selectStrategy(data, prompt, `seed-${i}`);
+				counts[arm] = (counts[arm] ?? 0) + 1;
+			}
+			expect(counts.minimal ?? 0).toBeGreaterThan(220);
+			expect(counts.explore ?? 0).toBeGreaterThan(counts.plan ?? 0);
+			expect(counts.plan ?? 0).toBeLessThan(40);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
 	test("pitfalls, prompt preferences, bandit and playbook round-trip in a temp home", () => {
 		process.env.LBB_DEV = "1";
 		const home = mkdtempSync(join(tmpdir(), "lbb-dl-on-"));

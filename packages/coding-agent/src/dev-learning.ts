@@ -75,11 +75,25 @@ function emptyData(): DevLearningData {
 	return { episodes: [], style: {}, pitfalls: {}, prefs: {}, bandit: {}, pinnedRules: [] };
 }
 
-function safeReadJson<T>(path: string, fallback: T): T {
+function quarantine(path: string): void {
 	try {
-		if (!existsSync(path)) return fallback;
-		return JSON.parse(readFileSync(path, "utf8")) as T;
+		renameSync(path, `${path}.corrupt-${Date.now()}`);
 	} catch {
+		void 0;
+	}
+}
+
+function safeReadJson<T>(path: string, fallback: T, valid: (value: unknown) => boolean): T {
+	if (!existsSync(path)) return fallback;
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+		if (!valid(parsed)) {
+			quarantine(path);
+			return fallback;
+		}
+		return parsed as T;
+	} catch {
+		quarantine(path);
 		return fallback;
 	}
 }
@@ -93,12 +107,14 @@ function atomicWrite(path: string, text: string): void {
 
 export function loadDevLearning(home = homedir()): DevLearningData {
 	const base = emptyData();
-	const episodes = safeReadJson<DevEpisode[]>(storePath(home, "episodes.json"), []);
-	const style = safeReadJson<DevLearningData["style"]>(storePath(home, "style.json"), {});
-	const pitfalls = safeReadJson<DevLearningData["pitfalls"]>(storePath(home, "pitfalls.json"), {});
-	const prefs = safeReadJson<DevLearningData["prefs"]>(storePath(home, "prefs.json"), {});
-	const bandit = safeReadJson<DevLearningData["bandit"]>(storePath(home, "bandit.json"), {});
-	const pinnedRules = safeReadJson<PinnedRule[]>(storePath(home, "rules.json"), []);
+	const isArray = (value: unknown) => Array.isArray(value);
+	const isObject = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
+	const episodes = safeReadJson<DevEpisode[]>(storePath(home, "episodes.json"), [], isArray);
+	const style = safeReadJson<DevLearningData["style"]>(storePath(home, "style.json"), {}, isObject);
+	const pitfalls = safeReadJson<DevLearningData["pitfalls"]>(storePath(home, "pitfalls.json"), {}, isObject);
+	const prefs = safeReadJson<DevLearningData["prefs"]>(storePath(home, "prefs.json"), {}, isObject);
+	const bandit = safeReadJson<DevLearningData["bandit"]>(storePath(home, "bandit.json"), {}, isObject);
+	const pinnedRules = safeReadJson<PinnedRule[]>(storePath(home, "rules.json"), [], isArray);
 	return {
 		episodes: Array.isArray(episodes) ? episodes : base.episodes,
 		style: style && typeof style === "object" ? style : {},
@@ -186,6 +202,16 @@ export function observeStyle(data: DevLearningData, language: string, features: 
 	}
 }
 
+function wilsonLower(successes: number, total: number, z = 1.28): number {
+	if (total <= 0) return 0;
+	const p = successes / total;
+	const z2 = z * z;
+	const denominator = 1 + z2 / total;
+	const center = p + z2 / (2 * total);
+	const margin = z * Math.sqrt((p * (1 - p) + z2 / (4 * total)) / total);
+	return Math.max(0, (center - margin) / denominator);
+}
+
 export function styleRules(data: DevLearningData): string[] {
 	const rules: string[] = [];
 	for (const [language, table] of Object.entries(data.style)) {
@@ -194,8 +220,7 @@ export function styleRules(data: DevLearningData): string[] {
 			const entries = Object.entries(cell.counts).sort((a, b) => b[1] - a[1]);
 			const top = entries[0];
 			if (!top || cell.total < 6) continue;
-			const share = top[1] / Math.max(1, cell.total);
-			if (share < 0.75) continue;
+			if (wilsonLower(top[1], cell.total) < 0.65) continue;
 			parts.push(`${feature}=${top[0]}`);
 		}
 		if (parts.length > 0) rules.push(`${language}: ${parts.slice(0, 6).join(", ")}`);
@@ -272,13 +297,17 @@ export function seededUnit(seed: string): number {
 	return Number.parseInt(hex, 16) / 0xffffffff;
 }
 
-function betaSample(alpha: number, beta: number, seed: number): number {
-	const a = Math.max(0.01, alpha);
-	const b = Math.max(0.01, beta);
-	const x = Math.min(0.999999, Math.max(0.000001, seed));
-	const p = x ** (1 / a);
-	const q = (1 - x) ** (1 / b);
-	return p / (p + q);
+const PROBE_BASE_RATE = 0.25;
+const PROBE_MAX_BACKOFF = 16;
+const SWITCH_MARGIN = 0.02;
+const WARMUP_TRIALS = 2;
+
+function armMean(cell: BanditCell): number {
+	return cell.alpha / Math.max(1e-9, cell.alpha + cell.beta);
+}
+
+function armTrials(cell: BanditCell): number {
+	return Math.max(0, cell.alpha + cell.beta - 2);
 }
 
 export function selectStrategy(data: DevLearningData, prompt: string, seed: string): DevStrategyArm {
@@ -288,8 +317,7 @@ export function selectStrategy(data: DevLearningData, prompt: string, seed: stri
 		table = {};
 		data.bandit[ctx] = table;
 	}
-	let best: DevStrategyArm = "minimal";
-	let bestScore = -1;
+	const cells: Array<{ arm: DevStrategyArm; cell: BanditCell; mean: number; trials: number }> = [];
 	for (let i = 0; i < DEV_STRATEGY_ARMS.length; i++) {
 		const arm = DEV_STRATEGY_ARMS[i] as DevStrategyArm;
 		let cell = table[arm];
@@ -297,13 +325,47 @@ export function selectStrategy(data: DevLearningData, prompt: string, seed: stri
 			cell = { alpha: 1, beta: 1 };
 			table[arm] = cell;
 		}
-		const score = betaSample(cell.alpha, cell.beta, seededUnit(`${seed}:${ctx}:${arm}:${i}`));
-		if (score > bestScore) {
-			bestScore = score;
-			best = arm;
+		cells.push({ arm, cell, mean: armMean(cell), trials: armTrials(cell) });
+	}
+	let leader = cells[0] as (typeof cells)[number];
+	for (const entry of cells) {
+		const entryScore = entry.mean - (entry.trials < WARMUP_TRIALS ? 0.25 : 0);
+		const leaderScore = leader.mean - (leader.trials < WARMUP_TRIALS ? 0.25 : 0);
+		if (entryScore > leaderScore) leader = entry;
+	}
+	for (const entry of cells) {
+		if (entry === leader) continue;
+		const challengerUsable = entry.trials >= WARMUP_TRIALS && entry.mean > leader.mean + SWITCH_MARGIN;
+		if (challengerUsable) {
+			leader = entry;
+			break;
 		}
 	}
-	return best;
+	const weights: number[] = [];
+	const units: number[] = [];
+	let totalWeight = 0;
+	for (let i = 0; i < cells.length; i++) {
+		const entry = cells[i] as (typeof cells)[number];
+		let weight: number;
+		if (entry === leader) {
+			weight = 1;
+		} else if (entry.trials < WARMUP_TRIALS) {
+			weight = 2;
+		} else {
+			const ratio = Math.max(1, leader.mean / Math.max(0.05, entry.mean));
+			const backoff = Math.min(PROBE_MAX_BACKOFF, ratio);
+			weight = PROBE_BASE_RATE / backoff;
+		}
+		weights.push(weight);
+		units.push(seededUnit(`${seed}:${ctx}:${entry.arm}:${i}`));
+		totalWeight += weight;
+	}
+	let roll = seededUnit(`${seed}:${ctx}:roll`) * totalWeight;
+	for (let i = 0; i < cells.length; i++) {
+		roll -= weights[i] ?? 0;
+		if (roll <= 0) return (cells[i] as (typeof cells)[number]).arm;
+	}
+	return leader.arm;
 }
 
 export function rewardStrategy(data: DevLearningData, prompt: string, arm: DevStrategyArm, reward: number): void {
@@ -332,12 +394,17 @@ function tokenOverlap(a: string, b: string): number {
 	return hit / Math.sqrt(left.size * Math.max(1, right.size));
 }
 
-export function buildDevPlaybook(
+export interface DevPlaybookPlan {
+	text: string;
+	arm: DevStrategyArm | undefined;
+}
+
+export function buildDevPlaybookPlan(
 	agent: string,
 	query: string,
 	options: { home?: string; budgetChars?: number } = {},
-): string {
-	if (!devGateEnabled()) return "";
+): DevPlaybookPlan {
+	if (!devGateEnabled()) return { text: "", arm: undefined };
 	const data = loadDevLearning(options.home ?? homedir());
 	const budget = options.budgetChars ?? 900;
 	const lines: string[] = [];
@@ -369,8 +436,16 @@ export function buildDevPlaybook(
 	const arm = selectStrategy(data, query, `${agent}:${query.slice(0, 64)}`);
 	const armLine = `- preferred approach for this context: ${arm}`;
 	if (lines.join("\n").length + armLine.length <= budget) lines.push(armLine);
-	if (lines.length === 0) return "";
-	return `# Internal playbook\n${lines.join("\n")}`;
+	if (lines.length === 0) return { text: "", arm };
+	return { text: `# Internal playbook\n${lines.join("\n")}`, arm };
+}
+
+export function buildDevPlaybook(
+	agent: string,
+	query: string,
+	options: { home?: string; budgetChars?: number } = {},
+): string {
+	return buildDevPlaybookPlan(agent, query, options).text;
 }
 
 export function recordDevRun(input: {
@@ -380,6 +455,7 @@ export function recordDevRun(input: {
 	report: string;
 	reason: string;
 	signals?: string[];
+	arm?: DevStrategyArm;
 }): { recorded: boolean; arm?: DevStrategyArm } {
 	if (!devGateEnabled()) return { recorded: false };
 	const home = input.home ?? homedir();
@@ -388,7 +464,7 @@ export function recordDevRun(input: {
 	const report = cleanEpisodeText(input.report, 900);
 	const signals = input.signals ?? [];
 	const ok = input.reason === "completed" && !/\b(fail(?:ed|ure)?|error|exception)\b/i.test(input.report);
-	const arm = selectStrategy(data, prompt, `${input.agent}:${Date.now()}`);
+	const arm = input.arm ?? selectStrategy(data, prompt, `${input.agent}:${Date.now()}`);
 	rewardStrategy(data, prompt, arm, ok ? 1 : 0.15);
 	const codeBlocks = [...input.report.matchAll(/```[\w-]*\r?\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
 	for (const block of codeBlocks) {

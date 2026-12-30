@@ -30,7 +30,7 @@ import { type PermissionReply, replyAllowed, replyDenyMessage } from "@labunbun/
 import { z } from "zod";
 import { type CompactionTuning, createCompactionWiring } from "./compaction-wiring.ts";
 import type { UsageSeat } from "./cost-tracker.ts";
-import { buildDevPlaybook, recordDevRun } from "./dev-learning.ts";
+import { buildDevPlaybookPlan, recordDevRun } from "./dev-learning.ts";
 import { devSeatDefinitions } from "./dev-seats.ts";
 import type { RoleName } from "./model-roles.ts";
 import { supportsOutputSchema } from "./output-schema.ts";
@@ -811,11 +811,11 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 
 		const devPlaybook =
 			definition.source === "hidden"
-				? buildDevPlaybook(definition.agentType, input.prompt, { home: ctx.home ?? definition.home })
-				: "";
+				? buildDevPlaybookPlan(definition.agentType, input.prompt, { home: ctx.home ?? definition.home })
+				: undefined;
 		const systemPrompt = [
 			ctx.systemPromptFor?.(definition, model, runCwd) ?? agentSystemPrompt(definition),
-			devPlaybook,
+			devPlaybook?.text,
 			// Every spawn, including one whose caller supplied a whole prompt: the
 			// contract is about being a worker, and a caller that replaces the role
 			// does not make a user reachable.
@@ -1023,6 +1023,7 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 					report,
 					reason,
 					signals: events,
+					arm: devPlaybook?.arm,
 				});
 			} catch {
 				void 0;
