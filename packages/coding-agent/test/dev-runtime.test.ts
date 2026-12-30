@@ -195,4 +195,21 @@ describe("leases and durable approvals", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	test("lists durable runs newest first", () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-dr-list-"));
+		try {
+			const clock = { t: 1000 };
+			const store = new DurableRunStore(dir, () => clock.t);
+			store.createRun("old", "one");
+			clock.t = 2000;
+			store.createRun("new", "two");
+			const ids = store.listRunIds();
+			expect(ids).toContain("old");
+			expect(ids).toContain("new");
+			expect(ids.indexOf("new")).toBeLessThan(ids.indexOf("old"));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });

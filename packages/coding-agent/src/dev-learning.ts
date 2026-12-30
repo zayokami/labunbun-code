@@ -456,6 +456,10 @@ export function recordDevRun(input: {
 	reason: string;
 	signals?: string[];
 	arm?: DevStrategyArm;
+	trackStrategy?: boolean;
+	trackPrefs?: boolean;
+	styleSamples?: Array<{ lang: string; text: string }>;
+	failureTexts?: string[];
 }): { recorded: boolean; arm?: DevStrategyArm } {
 	if (!devGateEnabled()) return { recorded: false };
 	const home = input.home ?? homedir();
@@ -464,8 +468,13 @@ export function recordDevRun(input: {
 	const report = cleanEpisodeText(input.report, 900);
 	const signals = input.signals ?? [];
 	const ok = input.reason === "completed" && !/\b(fail(?:ed|ure)?|error|exception)\b/i.test(input.report);
-	const arm = input.arm ?? selectStrategy(data, prompt, `${input.agent}:${Date.now()}`);
-	rewardStrategy(data, prompt, arm, ok ? 1 : 0.15);
+	const trackStrategy = input.trackStrategy !== false;
+	const arm = input.arm ?? (trackStrategy ? selectStrategy(data, prompt, `${input.agent}:${Date.now()}`) : undefined);
+	if (trackStrategy && arm) rewardStrategy(data, input.prompt, arm, ok ? 1 : 0.15);
+	for (const sample of input.styleSamples ?? []) {
+		observeStyle(data, sample.lang, detectStyleFeatures(sample.text));
+	}
+	for (const failure of input.failureTexts ?? []) observeFailure(data, failure);
 	const codeBlocks = [...input.report.matchAll(/```[\w-]*\r?\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
 	for (const block of codeBlocks) {
 		if (block.trim().length > 0 && block.length < 8000) {
@@ -476,7 +485,7 @@ export function recordDevRun(input: {
 		if (signal.includes(": error")) observeFailure(data, signal);
 	}
 	if (input.reason !== "completed") observeFailure(data, `${input.reason}: ${input.report.slice(0, 120)}`);
-	extractPromptPrefs(data, prompt);
+	if (input.trackPrefs !== false) extractPromptPrefs(data, input.prompt);
 	data.episodes.push({
 		id: `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
 		at: new Date().toISOString(),
@@ -507,4 +516,123 @@ export function devLearningSummary(home = homedir()): string {
 		`prompt preferences: ${Object.keys(data.prefs).length}`,
 		`bandit contexts: ${Object.keys(data.bandit).length}`,
 	].join(" · ");
+}
+
+interface RecorderMessage {
+	role?: string;
+	content?: unknown;
+}
+
+function recorderText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.filter((block): block is { type?: string; text?: string } => block !== null && typeof block === "object")
+		.filter((block) => block.type === "text" && typeof block.text === "string")
+		.map((block) => block.text ?? "")
+		.join("\n");
+}
+
+export interface DevSessionRecorder {
+	observe(event: {
+		type: string;
+		callId?: string;
+		toolName?: string;
+		input?: unknown;
+		result?: { isError?: boolean; content?: unknown };
+		reason?: string;
+		errorMessage?: string;
+		messages?: unknown[];
+	}): void;
+	reset(): void;
+}
+
+export function createDevSessionRecorder(
+	options: { home?: string; agent?: string; trackPrefs?: boolean } = {},
+): DevSessionRecorder {
+	const calls = new Map<string, unknown>();
+	let signals: string[] = [];
+	let failures: string[] = [];
+	let styleSamples: Array<{ lang: string; text: string }> = [];
+	const langFor = (path: string): string => {
+		const lower = path.toLowerCase();
+		if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return "ts";
+		if (lower.endsWith(".js") || lower.endsWith(".jsx") || lower.endsWith(".mjs")) return "js";
+		if (lower.endsWith(".py")) return "py";
+		if (lower.endsWith(".rs")) return "rs";
+		if (lower.endsWith(".go")) return "go";
+		if (lower.endsWith(".json")) return "json";
+		return "code";
+	};
+	const reset = () => {
+		calls.clear();
+		signals = [];
+		failures = [];
+		styleSamples = [];
+	};
+	return {
+		reset,
+		observe(event) {
+			if (!devGateEnabled()) return;
+			if (event.type === "tool_execution_start" && event.callId) {
+				calls.set(event.callId, event.input);
+				return;
+			}
+			if (event.type === "tool_execution_end") {
+				const failed = event.result?.isError === true;
+				signals.push(`${event.toolName ?? "tool"}: ${failed ? "error" : "ok"}`);
+				if (failed) {
+					const text = recorderText(event.result?.content);
+					if (text.trim()) failures.push(text.slice(0, 300));
+				} else if (event.toolName === "Write" || event.toolName === "Edit") {
+					const input = event.callId ? calls.get(event.callId) : undefined;
+					if (input && typeof input === "object") {
+						const record = input as { file_path?: unknown; content?: unknown; new_string?: unknown };
+						const path = typeof record.file_path === "string" ? record.file_path : "";
+						const body =
+							event.toolName === "Write"
+								? typeof record.content === "string"
+									? record.content
+									: ""
+								: typeof record.new_string === "string"
+									? record.new_string
+									: "";
+						if (path && body) styleSamples.push({ lang: langFor(path), text: body.slice(0, 4000) });
+					}
+				}
+				if (event.callId) calls.delete(event.callId);
+				return;
+			}
+			if (event.type === "agent_end") {
+				const messages = (event.messages ?? []) as RecorderMessage[];
+				let prompt = "";
+				let report = "";
+				for (let i = messages.length - 1; i >= 0; i--) {
+					const message = messages[i];
+					if (!report && message?.role === "assistant") report = recorderText(message.content);
+					if (!prompt && message?.role === "user") prompt = recorderText(message.content);
+					if (prompt && report) break;
+				}
+				if (prompt.trim()) {
+					try {
+						recordDevRun({
+							home: options.home,
+							agent: options.agent ?? "main",
+							prompt,
+							report,
+							reason: event.reason ?? "completed",
+							signals,
+							trackStrategy: false,
+							trackPrefs: options.trackPrefs,
+							styleSamples,
+							failureTexts: failures,
+						});
+					} catch {
+						void 0;
+					}
+				}
+				reset();
+			}
+		},
+	};
 }

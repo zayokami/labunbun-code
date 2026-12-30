@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,6 +7,7 @@ import {
 	buildDevPlaybook,
 	cleanEpisodeText,
 	clearDevLearning,
+	createDevSessionRecorder,
 	detectStyleFeatures,
 	devLearningSummary,
 	extractPromptPrefs,
@@ -130,6 +131,59 @@ describe("local dev learning", () => {
 			expect(playbook).toContain("preferred approach");
 			clearDevLearning(home);
 			expect(loadDevLearning(home).episodes).toEqual([]);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	test("session recorder turns a main run into an episode with pitfalls and style samples", () => {
+		process.env.LBB_DEV = "1";
+		const home = mkdtempSync(join(tmpdir(), "lbb-dl-rec-"));
+		try {
+			const recorder = createDevSessionRecorder({ home, agent: "main" });
+			recorder.observe({
+				type: "tool_execution_start",
+				callId: "c1",
+				toolName: "Edit",
+				input: { file_path: "src/app.ts", new_string: 'const x = "ok";' },
+			});
+			recorder.observe({ type: "tool_execution_end", callId: "c1", toolName: "Edit", result: { isError: false } });
+			recorder.observe({
+				type: "tool_execution_end",
+				callId: "c2",
+				toolName: "Bash",
+				result: { isError: true, content: [{ type: "text", text: "Error: test failed at src/app.ts:12" }] },
+			});
+			recorder.observe({
+				type: "agent_end",
+				reason: "completed",
+				messages: [
+					{ role: "user", content: "请先复现问题并追到底层根因，不要治标。" },
+					{ role: "assistant", content: [{ type: "text", text: "已修复并验证" }] },
+				],
+			});
+			const saved = loadDevLearning(home);
+			expect(saved.episodes.length).toBe(1);
+			expect(saved.episodes[0]?.agent).toBe("main");
+			expect(saved.episodes[0]?.prompt).toContain("根因");
+			expect(saved.episodes[0]?.signals).toEqual(["Edit: ok", "Bash: error"]);
+			expect(Object.keys(saved.pitfalls).length).toBeGreaterThan(0);
+			expect(Object.keys(saved.prefs).length).toBeGreaterThan(0);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	test("corrupt learning files are quarantined and never silently overwritten", () => {
+		const home = mkdtempSync(join(tmpdir(), "lbb-dl-corrupt-"));
+		try {
+			const root = join(home, ".labunbun", "dev", "l");
+			mkdirSync(root, { recursive: true });
+			writeFileSync(join(root, "episodes.json"), "{broken", "utf8");
+			expect(loadDevLearning(home).episodes).toEqual([]);
+			const files = readdirSync(root);
+			expect(files.some((name) => name.startsWith("episodes.json.corrupt-"))).toBe(true);
+			expect(existsSync(join(root, "episodes.json"))).toBe(false);
 		} finally {
 			rmSync(home, { recursive: true, force: true });
 		}

@@ -237,6 +237,7 @@ import {
 import {
 	buildDevPlaybook,
 	clearDevLearning,
+	createDevSessionRecorder,
 	devLearningRoot,
 	devLearningSummary,
 	loadDevLearning,
@@ -244,7 +245,7 @@ import {
 	styleRules,
 } from "./dev-learning.ts";
 import { minePrinciples } from "./dev-mining.ts";
-import { DurableRunStore } from "./dev-runtime.ts";
+import { DurableRunStore, DurableWorker } from "./dev-runtime.ts";
 import { DEV_SEAT_IDS, devGateEnabled, isDevSeatId } from "./dev-seats.ts";
 import { errorRemedy } from "./error-remedy.ts";
 import { createExitGuard } from "./exit-guard.ts";
@@ -2113,6 +2114,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			steer: (text) => target.steer(text),
 			followUp: (text) => target.followUp(text),
 		});
+		const devRecorder = createDevSessionRecorder({ home, agent: "main", trackPrefs: false });
 		/** The one part of the listener that awaits: Stop/Notification hooks at a natural end. */
 		const handleCompletedEnd = async (): Promise<void> => {
 			let stopHookResumed = false;
@@ -2159,6 +2161,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		};
 		detachSessionListeners?.();
 		detachSessionListeners = target.on((event) => {
+			devRecorder.observe(event);
 			// The band's setTools rewrite, registered on the main session's own next
 			// turn — the latch explains why it cannot register where the change does.
 			toolChangeLatch.observe(event);
@@ -4369,6 +4372,38 @@ const refOf = (model: Model): string => `${model.provider}/${model.id}`;
 function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	const devHome: string = ctx.home ?? homedir();
 	const [sub, target, ...rest] = arg.split(/\s+/);
+	const runsRoot = join(devLearningRoot(devHome), "runs");
+	const runMutex = async (store: DurableRunStore, runId: string, agent: string, task: string): Promise<void> => {
+		const worker = new DurableWorker(store, `${agent}:${process.pid}`, { leaseMs: 60_000, heartbeatMs: 10_000 });
+		await worker.runReady(runId, {
+			run: async () => {
+				const outcome = await ctx.subagentControl.spawn(
+					{ description: `${agent} task`, prompt: task, subagentType: agent },
+					{ cwd: ctx.cwd },
+				);
+				const text = outcome.result.content
+					.map((block) => (block.type === "text" ? block.text : ""))
+					.join("\n")
+					.trim();
+				if (outcome.reason !== "completed" || outcome.result.isError === true) {
+					throw new Error(text.slice(0, 400) || `ended ${outcome.reason}`);
+				}
+				return text.slice(0, 4000);
+			},
+		});
+		const state = store.state(runId);
+		const step = state.steps.run;
+		if (state.status !== "open") return;
+		if (step?.status === "completed") {
+			store.append(runId, { type: "run_closed", status: "completed" });
+			pushInfo(ctx.handle, `[${agent}] ${String(step.result ?? "")}\n[run ${runId}]`);
+		} else if (step?.status === "failed") {
+			store.append(runId, { type: "run_closed", status: "failed", reason: "error" });
+			pushInfo(ctx.handle, `[${agent}] failed: ${step.error ?? "unknown"}\n[run ${runId}]`);
+		} else {
+			pushInfo(ctx.handle, `[${agent}] run ${runId} pending ${step?.status ?? "missing"}; try /dev resume ${runId}`);
+		}
+	};
 	if (sub === "run") {
 		if (!target || !isDevSeatId(target)) {
 			pushInfo(ctx.handle, `Usage: /dev run <${DEV_SEAT_IDS.join("|")}> <task>`);
@@ -4379,38 +4414,56 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 			pushInfo(ctx.handle, "A task is required.");
 			return;
 		}
-		const runs = new DurableRunStore(join(devLearningRoot(devHome), "runs"));
+		const store = new DurableRunStore(runsRoot);
 		const runId = `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-		runs.createRun(runId, task);
-		runs.append(runId, { type: "step_scheduled", stepId: "run", dependsOn: [] });
-		runs.append(runId, { type: "step_started", stepId: "run", workerId: target, attempt: 1 });
-		void ctx.subagentControl
-			.spawn({ description: `${target} task`, prompt: task, subagentType: target }, { cwd: ctx.cwd })
-			.then((outcome) => {
-				const textOut = outcome.result.content
-					.map((block) => (block.type === "text" ? block.text : ""))
-					.join("\n")
-					.trim();
-				const ok = outcome.reason === "completed" && outcome.result.isError !== true;
-				runs.append(
-					runId,
-					ok
-						? { type: "step_completed", stepId: "run", attempt: 1, result: textOut.slice(0, 200) }
-						: { type: "step_failed", stepId: "run", attempt: 1, error: textOut.slice(0, 200), retryable: false },
-				);
-				runs.append(runId, {
-					type: "run_closed",
-					status: ok ? "completed" : "failed",
-					reason: outcome.reason,
-				});
-				pushInfo(ctx.handle, `[${target}] ${textOut}\n[run ${runId}]`);
-			})
-			.catch((error) => {
-				const message = error instanceof Error ? error.message : String(error);
-				runs.append(runId, { type: "step_failed", stepId: "run", attempt: 1, error: message.slice(0, 200) });
-				runs.append(runId, { type: "run_closed", status: "failed", reason: "error" });
-				pushInfo(ctx.handle, `[${target}] failed: ${message}`);
-			});
+		store.createRun(runId, task);
+		store.append(runId, { type: "step_scheduled", stepId: "run", dependsOn: [] });
+		void runMutex(store, runId, target, task).catch((error) =>
+			pushInfo(ctx.handle, `[${target}] failed: ${error instanceof Error ? error.message : String(error)}`),
+		);
+		return;
+	}
+	if (sub === "runs") {
+		const store = new DurableRunStore(runsRoot);
+		const ids = store.listRunIds().slice(0, 12);
+		if (ids.length === 0) {
+			pushInfo(ctx.handle, "No durable runs.");
+			return;
+		}
+		const lines = ids.map((id) => {
+			const state = store.state(id);
+			const steps = Object.values(state.steps)
+				.map((step) => `${step.id}:${step.status}#${step.attempt}`)
+				.join(",");
+			return `${id} [${state.status}] ${steps} — ${state.goal.slice(0, 48)}`;
+		});
+		pushInfo(ctx.handle, lines.join("\n"));
+		return;
+	}
+	if (sub === "resume") {
+		if (!target) {
+			pushInfo(ctx.handle, "Usage: /dev resume <run-id>");
+			return;
+		}
+		const store = new DurableRunStore(runsRoot);
+		const state = store.state(target);
+		if (!state.runId) {
+			pushInfo(ctx.handle, `No durable run ${target}.`);
+			return;
+		}
+		if (state.status !== "open") {
+			pushInfo(ctx.handle, `Run ${target} is already ${state.status}.`);
+			return;
+		}
+		const step = Object.values(state.steps).find((entry) => entry.status === "pending" || entry.status === "running");
+		const workerId = step?.workerId;
+		if (!workerId || !isDevSeatId(workerId)) {
+			pushInfo(ctx.handle, `Run ${target} has no resumable step with a known worker.`);
+			return;
+		}
+		void runMutex(store, target, workerId, state.goal).catch((error) =>
+			pushInfo(ctx.handle, `[${workerId}] resume failed: ${error instanceof Error ? error.message : String(error)}`),
+		);
 		return;
 	}
 	if (sub === "status") {
@@ -4489,7 +4542,7 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	}
 	pushInfo(
 		ctx.handle,
-		"Usage: /dev run|status|profile|pitfalls|playbook|forget|mine|learn|distill|proposals|adopt|reject",
+		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|forget|mine|learn|distill|proposals|adopt|reject",
 	);
 }
 

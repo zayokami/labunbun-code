@@ -70,6 +70,7 @@ import {
 	resolveCompactionSummarizer,
 } from "./compaction-wiring.ts";
 import { type CostState, CostTracker, costStateFromMessages } from "./cost-tracker.ts";
+import { createDevSessionRecorder } from "./dev-learning.ts";
 import { errorRemedy } from "./error-remedy.ts";
 import { createGeminiCredentials } from "./gemini-auth.ts";
 import { advisoryHookFailures, sessionHookDeps, snapshotHooks } from "./hooks.ts";
@@ -1162,7 +1163,9 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 		process.stdout.write(`${JSON.stringify(payload)}\n`);
 	};
 
+	const devRecorder = createDevSessionRecorder({ home, agent: "main" });
 	session.on((event: AgentEvent) => {
+		devRecorder.observe(event);
 		if (event.type === "turn_start") {
 			turns++;
 			lastAssistantText = "";

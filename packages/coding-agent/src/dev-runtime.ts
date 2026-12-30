@@ -4,9 +4,11 @@ import {
 	existsSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -269,6 +271,26 @@ export class DurableRunStore {
 
 	eventsPath(runId: string): string {
 		return join(this.runDir(runId), "events.jsonl");
+	}
+
+	listRunIds(): string[] {
+		let names: string[];
+		try {
+			names = readdirSync(this.root);
+		} catch {
+			return [];
+		}
+		return names
+			.filter((name) => existsSync(this.eventsPath(name)))
+			.map((name) => {
+				try {
+					return { name, mtime: statSync(this.eventsPath(name)).mtimeMs };
+				} catch {
+					return { name, mtime: 0 };
+				}
+			})
+			.sort((a, b) => b.mtime - a.mtime)
+			.map((entry) => entry.name);
 	}
 
 	ensureRunDir(runId: string): string {
