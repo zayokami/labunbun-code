@@ -53,6 +53,16 @@ tui:
       escInterrupt: "Esc 中断"
       escNormal: "Esc 普通模式"
       escCancel: "Esc 取消"
+  queued:
+    steer: "Enter 引导"
+    queue: "Enter 排队"
+    escInterruptSend: "Esc 中断并发送"
+    escInterrupt: "Esc 中断"
+  commandWheel:
+    title: "命令"
+    empty: "没有命令或短语"
+    footer: "Enter 运行 · ↑/↓ 移动 · PgUp/PgDn 翻页 · Esc 关闭"
+    footerPad: "✕ 运行 · ↑/↓ 移动 · L1/R1 翻页 · ○ 关闭"
   permission:
     allow: "允许 {tool}？"
     waiting: "（另有 {count} 个等待中）"
@@ -91,6 +101,16 @@ tui:
       devLearning: "开发学习"
       language: "语言"
     close: "Esc 关闭"
+    card:
+      model: "模型"
+      directory: "目录"
+      permissions: "权限"
+      session: "会话"
+      context: "上下文"
+      contextUsed: "已用 {percent}%"
+    retrying: "正在重试第 {attempt} 次"
+    retryingCountdown: "正在重试第 {attempt} 次 · {seconds} 秒"
+    escToCancel: "Esc 取消"
     measured: "首轮对话后显示"
     contextDetail: "已用 {used} / {limit} — 接近上限时自动压缩"
     phases:
@@ -110,6 +130,7 @@ tui:
     touchedNote: "{glyph} 表示当天有更早的会话仍在写入"
     streakCurrent: "当前连续"
     streakLongest: "最长连续"
+    streakLongestNote: "范围：{range}"
     activeDays: "活跃天数"
     totals: "总计"
     busiestDay: "最忙的一天"
@@ -136,6 +157,18 @@ tui:
     placeholder: "输入消息，或输入 / 使用命令"
     noMatches: "无匹配项"
     searchHint: "↑↓ 选择 · Enter 使用 · Esc 取消"
+    noMatchingCommands: "没有匹配的命令"
+    fileListFailed: "无法列出文件"
+    suggestionFooter: "↑↓ 选择 · Enter 运行 · Esc 关闭"
+    fileFooter: "↑↓ 选择 · Tab 补全 · Esc 关闭"
+  swarm:
+    summary: "群组 {running}/{total} 运行中{queued} · {turns} · ${cost}"
+    queued: "{count} 个排队"
+    turns:
+      one: "{count} 轮"
+      other: "{count} 轮"
+    seat: "{role} · {model}{effort}{turns}"
+    moreRunning: "  另有 {count} 个运行中 — /swarm status full"
   textPrompt:
     required: "此项为必填。"
     footer: "Enter 确认 · Esc 取消"

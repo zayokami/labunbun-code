@@ -27,6 +27,7 @@ export interface CacheReportInput {
 	records: readonly CacheRequestRecord[];
 	/** The model the session is on now, for the capability row. */
 	model?: Model;
+	familyKey?: string;
 	/** Anything a provider said about the cache settings themselves. */
 	notices?: readonly CacheNotice[];
 }
@@ -57,7 +58,8 @@ export function rewriteCause(action: "compact" | "reduced"): string {
  * them describes what is on screen now. Before the current model has made a
  * request, the latest record is still the most recent thing the user saw.
  */
-function mainFamily(records: readonly CacheRequestRecord[], model?: Model): string | undefined {
+function mainFamily(records: readonly CacheRequestRecord[], model?: Model, familyKey?: string): string | undefined {
+	if (familyKey !== undefined && records.some((record) => record.family === familyKey)) return familyKey;
 	const wanted = model === undefined ? undefined : `${model.provider}/${model.id}`;
 	let newest: CacheRequestRecord | undefined;
 	for (const record of records) {
@@ -87,8 +89,8 @@ function capabilityLine(model: Model): string {
 }
 
 /** The one line `/status` puts on the card. */
-export function cacheStatusLine(records: readonly CacheRequestRecord[], model?: Model): string {
-	const family = mainFamily(records, model);
+export function cacheStatusLine(records: readonly CacheRequestRecord[], model?: Model, familyKey?: string): string {
+	const family = mainFamily(records, model, familyKey);
 	if (family === undefined) return "no requests yet";
 	const mine = records.filter((record) => record.family === family);
 	const totals = sumTokens(mine);
@@ -174,8 +176,8 @@ function noticeLines(notices: readonly CacheNotice[]): string[] {
  * rewind, and someone who has no problem reads the first two and stops.
  */
 export function formatCacheReport(input: CacheReportInput): string {
-	const { records, model, notices = [] } = input;
-	const family = mainFamily(records, model);
+	const { records, model, familyKey, notices = [] } = input;
+	const family = mainFamily(records, model, familyKey);
 	if (family === undefined) {
 		return [
 			"Prompt cache: no request has been made yet.",

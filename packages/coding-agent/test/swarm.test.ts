@@ -6,6 +6,8 @@ import type { AgentSession, AnyTool } from "@labunbun/agent";
 import type { AssistantMessageEvent, Context, Model } from "@labunbun/ai";
 import { resolveModel } from "@labunbun/ai";
 import { TaskStore } from "@labunbun/tools";
+import { CostTracker } from "../src/cost-tracker.ts";
+import { budgetVerdict } from "../src/model-roles.ts";
 import {
 	createSwarmMessageTool,
 	createSwarmNoteTool,
@@ -1053,6 +1055,56 @@ describe("createSwarmSurface", () => {
 			expect(surface.handleInput("swarm it fix the parser")).toBe(true);
 			expect(lines.some((line) => line.includes("Swarm on stage"))).toBe(true);
 			expect(lines.some((line) => line.includes("[lead]"))).toBe(true);
+			surface.shutdown();
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	test("member usage is booked once into the session and project ledger and reaches the main budget", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-swarm-cost-"));
+		const home = mkdtempSync(join(tmpdir(), "lbb-swarm-cost-home-"));
+		try {
+			const costTracker = new CostTracker(dir, home);
+			const booked: Array<{ provider: string; modelId: string; seat: string | undefined }> = [];
+			const surface = createSwarmSurface({
+				notify: () => {},
+				pushUserEntry: () => {},
+				getSession: () => null,
+				pick: async () => null,
+				home,
+				cwd: dir,
+				allTools: [],
+				mcpTools: () => [],
+				streamFn: fakeStream,
+				model: () => MODEL,
+				resolveModel: () => MODEL,
+				canRunModel: () => true,
+				thinkingLevel: () => undefined,
+				permissionMode: () => undefined,
+				sandbox: () => undefined,
+				network: () => undefined,
+				getPermissionRules: () => [],
+				noteToolChange: () => {},
+				taskStore: new TaskStore(),
+				initialAgents: 2,
+				onUsage: (provider, modelId, usage, durationMs, seat) => {
+					booked.push({ provider, modelId, seat: seat?.kind });
+					costTracker.recordUsage(provider, modelId, usage, durationMs, seat);
+					costTracker.persist();
+				},
+			});
+			surface.start("fix the parser");
+			for (let attempt = 0; attempt < 100 && costTracker.sessionState.totalCostUSD === 0; attempt++) {
+				await new Promise<void>((resolve) => setTimeout(resolve, 10));
+			}
+			expect(booked).toEqual([{ provider: MODEL.provider, modelId: MODEL.id, seat: "subagent" }]);
+			expect(costTracker.sessionState.totalCostUSD).toBeGreaterThan(0);
+			expect(costTracker.state.totalCostUSD).toBeCloseTo(costTracker.sessionState.totalCostUSD, 12);
+			expect(budgetVerdict(costTracker.sessionState.totalCostUSD, { role: "main", budgetUSD: 0 }).action).toBe(
+				"blocked",
+			);
 			surface.shutdown();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });

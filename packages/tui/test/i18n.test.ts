@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { rangeName } from "../src/components/ActivityPanel.tsx";
+import { queuedHint } from "../src/components/QueuedMessages.tsx";
 import { helpPanelData } from "../src/help-panel.ts";
 import {
 	catalogParityIssues,
@@ -121,6 +123,25 @@ describe("localized UI surfaces", () => {
 		expect(model?.description).toBe("切换模型");
 		expect(model?.usage).toBe("[provider/id]");
 		expect(panel.groups.flatMap((group) => group.commands).some((command) => command.name === "/help")).toBe(true);
+	});
+
+	test("newly covered activity, queued, wheel, status and prompt strings localize without changing English", () => {
+		expect(t("tui.activity.streakLongestNote", { range: rangeName("30d") })).toBe("in the last 30 days");
+		expect(queuedHint(true)).toBe("Enter steer · Esc interrupt & send");
+		expect(queuedHint(true, true)).toBe("Enter steer · Esc interrupt");
+		setLocale("zh-CN");
+		expect(t("tui.activity.streakLongestNote", { range: rangeName("30d") })).toBe("范围：最近 30 天");
+		expect(queuedHint(true)).toBe("Enter 引导 · Esc 中断并发送");
+		expect(queuedHint(true, true)).toBe("Enter 引导 · Esc 中断");
+		expect(t("tui.commandWheel.title")).toBe("命令");
+		expect(t("tui.commandWheel.empty")).toBe("没有命令或短语");
+		expect(t("tui.commandWheel.footer")).toContain("Esc 关闭");
+		expect(t("tui.prompt.noMatchingCommands")).toBe("没有匹配的命令");
+		expect(t("tui.prompt.fileListFailed")).toBe("无法列出文件");
+		expect(t("tui.prompt.suggestionFooter")).toBe("↑↓ 选择 · Enter 运行 · Esc 关闭");
+		expect(t("tui.prompt.fileFooter")).toBe("↑↓ 选择 · Tab 补全 · Esc 关闭");
+		expect(t("tui.status.retryingCountdown", { attempt: 2, seconds: 5 })).toBe("正在重试第 2 次 · 5 秒");
+		expect(t("tui.status.escToCancel")).toBe("Esc 取消");
 	});
 
 	test("prompt hints and permission choices localize", () => {

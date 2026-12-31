@@ -86,6 +86,7 @@ export const ModelPricingSchema = z.object({
 	cacheRead: z.number().nonnegative().default(0),
 	/** 0 is the norm outside Anthropic: populating a cache is ordinary input. */
 	cacheWrite: z.number().nonnegative().default(0),
+	cacheWrite1h: z.number().nonnegative().optional(),
 });
 
 export const OpenAICompatibleProviderSchema = z.object({
@@ -385,7 +386,7 @@ export const SettingsSchema = z.object({
 		.object({
 			/** Place explicit breakpoints on providers that need them. */
 			explicitBreakpoints: z.boolean().optional(),
-			/** How long a written entry should live; "auto" asks for the long one. */
+			/** How long a written entry should live; "auto" asks for the 5m default. */
 			ttl: z.enum(["auto", "5m", "1h"]).optional(),
 			/** Send the routing key: "auto" follows the provider's own guide. */
 			promptCacheKey: z.enum(["auto", "on", "off"]).optional(),

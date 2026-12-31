@@ -95,7 +95,7 @@ import {
 	createCompactionWiring,
 	resolveCompactionSummarizer,
 } from "./compaction-wiring.ts";
-import { CostTracker, costStateFromMessages } from "./cost-tracker.ts";
+import { CostTracker, costStateFromMessages, costStateFromUsageRecords } from "./cost-tracker.ts";
 import { errorRemedy } from "./error-remedy.ts";
 import { createGeminiCredentials } from "./gemini-auth.ts";
 import { advisoryHookFailures, type HooksRuntime, sessionHookDeps, snapshotHooks } from "./hooks.ts";
@@ -1275,6 +1275,7 @@ class AcpAgent {
 		// already incurred — including, on a resumed conversation, turns an earlier
 		// editor run paid for. In memory only, like the summary accumulator.
 		const droppedUsage = new CostTracker();
+		const checkpointUsage = costStateFromUsageRecords(store.spendCheckpoint());
 		const compactionWiring = createCompactionWiring({
 			model,
 			store,
@@ -1424,6 +1425,7 @@ class AcpAgent {
 					if (budgetUSD === undefined) return { action: "ok" };
 					const spent =
 						costStateFromMessages(session.messages).totalCostUSD +
+						checkpointUsage.totalCostUSD +
 						summaryUsage.state.totalCostUSD +
 						droppedUsage.state.totalCostUSD;
 					return budgetVerdict(spent, { role: "main", budgetUSD });

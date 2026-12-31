@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import { WHEEL_ROWS, type WheelEntry, wheelStart } from "../command-wheel.ts";
+import { useT } from "../i18n.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
@@ -23,6 +24,7 @@ export interface CommandWheelProps {
  * would leave the user pressing ✕ on something they cannot see.
  */
 export function CommandWheel({ entries, index, padHints = false }: CommandWheelProps) {
+	const t = useT();
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	const start = wheelStart(entries.length, index);
@@ -36,9 +38,9 @@ export function CommandWheel({ entries, index, padHints = false }: CommandWheelP
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Commands</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{t("tui.commandWheel.title")}</Text>
 			{entries.length === 0 ? (
-				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>No commands or phrases</Text>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.commandWheel.empty")}</Text>
 			) : (
 				<Box flexDirection="column">
 					{rows.map((entry, row) => {
@@ -68,7 +70,7 @@ export function CommandWheel({ entries, index, padHints = false }: CommandWheelP
 			)}
 			<Box marginTop={1}>
 				<Text {...resolveTextStyle("hint", "default", theme, terminal)} wrap="truncate">
-					{padHints ? "✕ run · ↑/↓ move · L1/R1 page · ○ close" : "Enter run · ↑/↓ move · PgUp/PgDn page · Esc close"}
+					{t(padHints ? "tui.commandWheel.footerPad" : "tui.commandWheel.footer")}
 				</Text>
 			</Box>
 		</Box>

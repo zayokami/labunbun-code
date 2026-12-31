@@ -195,7 +195,7 @@ export interface CachePolicy {
 	// Long-form design notes: docs/dev/ai-layer.md
 	/** Place explicit breakpoints on providers that require them. */
 	explicitBreakpoints?: boolean;
-	/** Which TTL to ask for; "auto" means the long one, with a fallback if refused. */
+	/** Which TTL to ask for; "auto" means the 5m default, with a fallback if refused. */
 	ttl?: "auto" | CacheTtl;
 	// Long-form design notes: docs/dev/ai-layer.md
 	/** Send the routing key that steers a prefix to one cache. */
@@ -232,7 +232,7 @@ export const DEFAULT_CACHE_POLICY: CachePolicy = {
 /** The TTL a policy asks for, resolved. */
 export function resolveCacheTtl(policy?: CachePolicy): CacheTtl {
 	const ttl = policy?.ttl ?? DEFAULT_TTL;
-	return ttl === "auto" ? "1h" : ttl;
+	return ttl === "auto" ? "5m" : ttl;
 }
 
 // Long-form design notes: docs/dev/ai-layer.md

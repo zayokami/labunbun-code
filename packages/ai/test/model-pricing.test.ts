@@ -18,6 +18,7 @@ import {
 	resolveModel,
 	setPricingOverride,
 } from "../src/model.ts";
+import { computeCost } from "../src/pricing.ts";
 
 afterEach(() => {
 	clearCustomModels();
@@ -944,6 +945,23 @@ describe("the built-in catalog", () => {
 		}
 		// Every exception has to be a real one, or it is a loophole in the loop.
 		expect([...offTheRule.values()]).not.toContain(0.1);
+	});
+
+	test("a gateway Claude row bills a one-hour write at twice input and a five-minute write at cacheWrite", () => {
+		const pricing = resolveModel("opencode-zen/claude-opus-5")?.pricing;
+		expect(pricing?.cacheWrite1h).toBeCloseTo((pricing?.input ?? 0) * 2, 10);
+		expect(pricing?.cacheWrite1h).toBe(10);
+		const split = (oneHour: number, fiveMinutes: number) => ({
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: oneHour + fiveMinutes,
+			cacheWriteTtl: { "5m": fiveMinutes, "1h": oneHour },
+		});
+		expect(computeCost(split(1_000_000, 0), pricing).cacheWrite).toBeCloseTo(10, 10);
+		expect(computeCost(split(0, 1_000_000), pricing).cacheWrite).toBeCloseTo(6.25, 10);
+		expect(resolveModel("opencode-zen-oai/claude-opus-5")?.pricing?.cacheWrite1h).toBeUndefined();
+		expect(resolveModel("opencode-zen/gpt-6.1-sol")?.pricing?.cacheWrite1h).toBeUndefined();
 	});
 
 	test("GPT-6.1 Sol is half of GPT-6 Sol on one channel and identical on the rest", () => {

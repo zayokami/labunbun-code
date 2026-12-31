@@ -174,7 +174,7 @@ export interface Theme {
 
 /** The palette color for a swarm seat tag; falls back to the single agent token. */
 export function agentTagColor(theme: Theme, colorIndex: number): string {
-	const palette = theme.agentTags;
+	const palette = theme.agentTags ?? [];
 	if (palette.length === 0) return theme.agent;
 	return palette[((colorIndex % palette.length) + palette.length) % palette.length] ?? theme.agent;
 }

@@ -95,7 +95,7 @@ describe("buildAnthropicRequest", () => {
 		// marker without an error, and a length estimate that undershoots a prefix
 		// just over the floor would lose the slot, so the marker is always sent.
 		expect(params.system).toEqual([
-			{ type: "text", text: "You are helpful.", cache_control: { type: "ephemeral", ttl: "1h" } },
+			{ type: "text", text: "You are helpful.", cache_control: { type: "ephemeral", ttl: "5m" } },
 		]);
 	});
 
@@ -111,7 +111,7 @@ describe("buildAnthropicRequest", () => {
 				name: "read",
 				description: "Read a file",
 				input_schema: { type: "object", properties: {} },
-				cache_control: { type: "ephemeral", ttl: "1h" },
+				cache_control: { type: "ephemeral", ttl: "5m" },
 			},
 		]);
 	});
@@ -646,14 +646,14 @@ describe("previousRequestTail", () => {
 describe("breakpoint placement on the wire", () => {
 	test("system and the last tool carry one; earlier tools do not", () => {
 		const params = buildAnthropicRequest(MODEL, longCtx());
-		expect(cacheControlOf(params.system)).toEqual({ type: "ephemeral", ttl: "1h" });
+		expect(cacheControlOf(params.system)).toEqual({ type: "ephemeral", ttl: "5m" });
 		expect(params.tools?.[0]?.cache_control).toBeUndefined();
-		expect(params.tools?.[1]?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+		expect(params.tools?.[1]?.cache_control).toEqual({ type: "ephemeral", ttl: "5m" });
 	});
 
 	test("the tail message carries one, and it is the last block of it", () => {
 		const params = buildAnthropicRequest(MODEL, longCtx());
-		expect(cacheControlOf(params.messages.at(-1)?.content)).toEqual({ type: "ephemeral", ttl: "1h" });
+		expect(cacheControlOf(params.messages.at(-1)?.content)).toEqual({ type: "ephemeral", ttl: "5m" });
 	});
 
 	test("the previous request's tail carries one, on the block that ended that request", () => {
@@ -672,9 +672,9 @@ describe("breakpoint placement on the wire", () => {
 		// ended at index 0 — the user message — and that is where the third
 		// breakpoint goes. The fourth is on the tail.
 		const wire = params.messages;
-		expect(cacheControlOf(wire[0]?.content)).toEqual({ type: "ephemeral", ttl: "1h" });
+		expect(cacheControlOf(wire[0]?.content)).toEqual({ type: "ephemeral", ttl: "5m" });
 		expect(cacheControlOf(wire[1]?.content)).toBeUndefined();
-		expect(cacheControlOf(wire[2]?.content)).toEqual({ type: "ephemeral", ttl: "1h" });
+		expect(cacheControlOf(wire[2]?.content)).toEqual({ type: "ephemeral", ttl: "5m" });
 	});
 
 	test("a mark on a merged run lands on the block it came from, not on the run", () => {
@@ -701,9 +701,9 @@ describe("breakpoint placement on the wire", () => {
 		// Neutral index 3 is the second tool result, and it is the last of its run, so
 		// the mark belongs on the second block.
 		expect(merged[0]?.cache_control).toBeUndefined();
-		expect(merged[1]?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+		expect(merged[1]?.cache_control).toEqual({ type: "ephemeral", ttl: "5m" });
 		// And the tail mark landed on the last message, not on this one.
-		expect(cacheControlOf(params.messages.at(-1)?.content)).toEqual({ type: "ephemeral", ttl: "1h" });
+		expect(cacheControlOf(params.messages.at(-1)?.content)).toEqual({ type: "ephemeral", ttl: "5m" });
 	});
 
 	test("the policy can turn marking off without changing anything else", () => {
@@ -1310,7 +1310,7 @@ function fakeClient(
 }
 
 describe("createAnthropicStreamFn — the TTL ladder", () => {
-	test("asks for the long TTL first", async () => {
+	test("defaults to the 5m TTL first", async () => {
 		const seen: Array<Record<string, unknown>> = [];
 		const streamFn = createAnthropicStreamFn({
 			clientFactory: fakeClient((params) => {
@@ -1321,13 +1321,14 @@ describe("createAnthropicStreamFn — the TTL ladder", () => {
 		const events = await collect(streamFn(MODEL, longCtx()));
 		expect(events.at(-1)?.type).toBe("done");
 		expect(seen).toHaveLength(1);
-		expect(cacheControlOf(seen[0]?.system)).toEqual({ type: "ephemeral", ttl: "1h" });
+		expect(cacheControlOf(seen[0]?.system)).toEqual({ type: "ephemeral", ttl: "5m" });
 	});
 
-	test("a refused TTL is retried at the short one and reported once", async () => {
+	test("a policy asking for 1h starts the ladder there; a refusal retries at 5m and is reported once", async () => {
 		const seen: Array<Record<string, unknown>> = [];
 		const notices: unknown[] = [];
 		const streamFn = createAnthropicStreamFn({
+			policy: { ttl: "1h" },
 			onCacheNotice: (notice) => notices.push(notice),
 			clientFactory: fakeClient((params, call) => {
 				seen.push(params);
@@ -1350,6 +1351,7 @@ describe("createAnthropicStreamFn — the TTL ladder", () => {
 		// the same thing on every turn.
 		const ttls: unknown[] = [];
 		const streamFn = createAnthropicStreamFn({
+			policy: { ttl: "1h" },
 			clientFactory: fakeClient((params, call) => {
 				ttls.push(cacheControlOf(params.system));
 				if (call === 1) throw statusError(400, "ttl is not supported");
@@ -1369,6 +1371,7 @@ describe("createAnthropicStreamFn — the TTL ladder", () => {
 		const ttls: unknown[] = [];
 		const notices: Array<{ to: unknown }> = [];
 		const streamFn = createAnthropicStreamFn({
+			policy: { ttl: "1h" },
 			onCacheNotice: (notice) => notices.push(notice),
 			clientFactory: fakeClient((params, call) => {
 				ttls.push(cacheControlOf(params.system));

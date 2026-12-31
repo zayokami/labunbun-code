@@ -1038,7 +1038,7 @@ export const PromptInput = memo(function PromptInput({
 						</Text>
 					)}
 					{slashActive && suggestions.length === 0 && (
-						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>No matching commands</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.prompt.noMatchingCommands")}</Text>
 					)}
 					{fileSuggestions.map((path, i) => {
 						const isSelected = fileIndex % fileSuggestions.length === i;
@@ -1054,11 +1054,11 @@ export const PromptInput = memo(function PromptInput({
 						);
 					})}
 					{fileSuggestions.length > 0 ? (
-						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>↑↓ select · Tab complete · Esc close</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.prompt.fileFooter")}</Text>
 					) : fileListingFailed ? (
-						<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>Couldn't list files</Text>
+						<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{t("tui.prompt.fileListFailed")}</Text>
 					) : suggestions.length > 0 ? (
-						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>↑↓ select · Enter run · Esc close</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.prompt.suggestionFooter")}</Text>
 					) : null}
 				</Box>
 			)}

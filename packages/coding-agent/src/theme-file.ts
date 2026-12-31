@@ -142,6 +142,18 @@ export function themeFromFile(file: ThemeFile, path: string): { theme?: Theme; p
 			overrides[key] = groupOverrides(base, key as GroupName, value as Record<string, unknown>, path, problems);
 			continue;
 		}
+		if (key === "agentTags") {
+			if (
+				!Array.isArray(value) ||
+				value.length === 0 ||
+				!value.every((entry) => typeof entry === "string" && entry.trim() !== "")
+			) {
+				problems.push(`${path}: token "${key}" must be a non-empty list of non-empty strings`);
+				continue;
+			}
+			overrides[key] = value;
+			continue;
+		}
 		if (typeof value !== "string" || value.trim() === "") {
 			problems.push(`${path}: token "${key}" must be a non-empty string`);
 			continue;

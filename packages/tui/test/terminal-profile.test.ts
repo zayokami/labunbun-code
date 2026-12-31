@@ -118,6 +118,19 @@ describe("theme projection", () => {
 		expect(eight.accent).toBe("cyan");
 	});
 
+	test("projects agent tag colours and keeps the agent fallback when none survive", () => {
+		const coloured = deriveTheme(DARK_THEME, { agent: "#ff0000", agentTags: ["#ff0000", "#00ff00"] });
+		const eight = projectThemeForTerminal(coloured, resolveTerminalCapabilities({ env: { TERM: "xterm-r6" } }));
+		expect(eight.agentTags).toEqual(["red", "green"]);
+
+		const empty = deriveTheme(DARK_THEME, { agent: "#ff0000", agentTags: [] });
+		const fallback = projectThemeForTerminal(empty, resolveTerminalCapabilities({ env: { TERM: "xterm-r6" } }));
+		expect(fallback.agentTags).toEqual(["red"]);
+
+		const mono = projectThemeForTerminal(coloured, resolveTerminalCapabilities({ env: { TERM: "vt220" } }));
+		expect(mono.agentTags).toEqual([""]);
+	});
+
 	test("glyph helpers preserve widths and switch to ASCII on legacy profiles", () => {
 		const modern = DEFAULT_TERMINAL_CAPABILITIES;
 		const legacy = resolveTerminalCapabilities({ env: { TERM: "vt220" } });

@@ -31,13 +31,14 @@ import {
 	type StreamFn,
 	type ThinkingLevel,
 	textContent,
+	type Usage,
 	userMessage,
 } from "@labunbun/ai";
 import { type AgentTask, createTaskTools, TASK_BOARD_TOOL_NAMES, type TaskStore } from "@labunbun/tools";
 import { z } from "zod";
 import { BlackboardDispatcher, type BoardReport } from "./blackboard.ts";
 import { type CompactionTuning, type CompactionWiring, createCompactionWiring } from "./compaction-wiring.ts";
-import { CostTracker, costStateFromMessages } from "./cost-tracker.ts";
+import { CostTracker, costStateFromMessages, type UsageSeat } from "./cost-tracker.ts";
 import { NO_SIGN_INS, type SubscriptionSignIns, unrunnableSuffix } from "./credential-presence.ts";
 import { offeredModels } from "./model-offer.ts";
 import {
@@ -539,6 +540,7 @@ interface MemberRuntime {
 	effort: ThinkingLevel | undefined;
 	/** Incremental cost cache for the live session: only new messages are priced. */
 	sessionCost: { session: AgentSession; messages: AgentMessage[]; count: number; usd: number } | undefined;
+	reportedUsage: WeakSet<AgentMessage>;
 }
 
 type PendingWake =
@@ -569,6 +571,7 @@ export interface SwarmBandOptions {
 	compactionTuning?: CompactionTuning;
 	maxTurns?: number;
 	maxCostUSD?: number;
+	onUsage?: (provider: string, modelId: string, usage: Usage, durationMs: number, seat?: UsageSeat) => void;
 	/** Maximum seats allowed to run at once; extra wakes wait in a priority queue. */
 	maxConcurrent?: number;
 	stallNoticeMs?: number;
@@ -1296,6 +1299,7 @@ export class SwarmBand {
 			notesThisRun: 0,
 			effort: undefined,
 			sessionCost: undefined,
+			reportedUsage: new WeakSet(),
 		};
 	}
 
@@ -1324,7 +1328,10 @@ export class SwarmBand {
 			tuning: options.compactionTuning,
 			spillOutput,
 			report: (text) => options.report?.(`[swarm] [${seat.tag}]: ${text}`),
-			onSummaryUsage: (provider, modelId, usage) => member.offTranscriptUsage.recordUsage(provider, modelId, usage),
+			onSummaryUsage: (provider, modelId, usage) => {
+				member.offTranscriptUsage.recordUsage(provider, modelId, usage);
+				this.#reportUsage(provider, modelId, usage);
+			},
 			onDroppedUsage: (provider, modelId, usage) => member.offTranscriptUsage.recordUsage(provider, modelId, usage),
 		});
 		const memberTools = this.#memberTools(seat);
@@ -1391,6 +1398,7 @@ export class SwarmBand {
 
 	#disposeMember(member: MemberRuntime): void {
 		const session = member.session;
+		if (session) this.#flushMemberUsage(member, session);
 		const sessionCost = this.#liveCost(member);
 		member.session = undefined;
 		member.wiring = undefined;
@@ -1496,6 +1504,25 @@ export class SwarmBand {
 		return [...table, messageTool, noteTool];
 	}
 
+	#reportUsage(provider: string, modelId: string, usage: Usage): void {
+		this.#options.onUsage?.(provider, modelId, usage, 0, { kind: "subagent" });
+	}
+
+	#reportMessageUsage(member: MemberRuntime, message: AgentMessage): void {
+		if (message.role !== "assistant" || member.reportedUsage.has(message)) return;
+		member.reportedUsage.add(message);
+		this.#reportUsage(message.provider, message.model, message.usage);
+	}
+
+	#flushMemberUsage(member: MemberRuntime, session: AgentSession): void {
+		for (let index = session.messages.length - 1; index >= 0; index--) {
+			const message = session.messages[index];
+			if (message?.role !== "assistant") continue;
+			if (member.reportedUsage.has(message)) break;
+			this.#reportMessageUsage(member, message);
+		}
+	}
+
 	#onMemberEvent(member: MemberRuntime, session: AgentSession, event: AgentEvent): void {
 		if (member.session !== session) return;
 		member.lastEventAt = Date.now();
@@ -1504,10 +1531,12 @@ export class SwarmBand {
 			if (member.state !== "stopped") member.state = "live";
 			if (this.#active) this.#emitState();
 		} else if (event.type === "turn_end") {
+			this.#reportMessageUsage(member, event.message);
 			member.turns++;
 			this.#checkBudget();
 			if (this.#active) this.#emitState();
 		} else if (event.type === "agent_end") {
+			this.#flushMemberUsage(member, session);
 			member.messagesThisRun = 0;
 			member.notesThisRun = 0;
 			if (event.reason === "error" || event.reason === "max_turns") {

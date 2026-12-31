@@ -70,7 +70,7 @@ import {
 	createCompactionWiring,
 	resolveCompactionSummarizer,
 } from "./compaction-wiring.ts";
-import { type CostState, CostTracker, costStateFromMessages } from "./cost-tracker.ts";
+import { type CostState, CostTracker, costStateFromMessages, costStateFromUsageRecords } from "./cost-tracker.ts";
 import { createDevSessionRecorder } from "./dev-learning.ts";
 import { errorRemedy } from "./error-remedy.ts";
 import { createGeminiCredentials } from "./gemini-auth.ts";
@@ -775,6 +775,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 	// resumed from a session file as often as not, which is exactly when the
 	// dropped prefix is someone else's spend. In memory only, like its neighbours.
 	const droppedUsage = new CostTracker();
+	const checkpointUsage = costStateFromUsageRecords(store?.spendCheckpoint() ?? []);
 	// The fleet as the host watches it, the same table the REPL injects: the
 	// close-out note's live count has to be read from the registry the tools
 	// write to, or it would be a claim rather than an observation.
@@ -1028,6 +1029,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 	// the two cannot disagree about the bill.
 	const totalSpendUSD = (): number =>
 		costStateFromMessages(session.messages).totalCostUSD +
+		checkpointUsage.totalCostUSD +
 		subagentUsage.state.totalCostUSD +
 		summaryUsage.state.totalCostUSD +
 		droppedUsage.state.totalCostUSD;
@@ -1353,6 +1355,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 	// the total here — the same reason `cost_usd` has accumulators. Subagent
 	// tokens stay out: their conversations are separate runs, and their money is
 	// reported beside the bill instead.
+	addUsageTotals(usage, checkpointUsage);
 	addUsageTotals(usage, summaryUsage.state);
 	addUsageTotals(usage, droppedUsage.state);
 

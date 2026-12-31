@@ -347,19 +347,19 @@ describe("prefixTierTokens", () => {
 });
 
 describe("cache policy", () => {
-	test("an unset policy asks for the long TTL and marks the prefix", () => {
-		expect(resolveCacheTtl()).toBe("1h");
-		expect(resolveCacheTtl(DEFAULT_CACHE_POLICY)).toBe("1h");
+	test("an unset policy asks for the short TTL and marks the prefix", () => {
+		expect(resolveCacheTtl()).toBe("5m");
+		expect(resolveCacheTtl(DEFAULT_CACHE_POLICY)).toBe("5m");
 		expect(DEFAULT_CACHE_POLICY.explicitBreakpoints).toBe(true);
 	});
 
-	test('"auto" and "1h" agree; an explicit short TTL is honoured', () => {
-		expect(resolveCacheTtl({ ttl: "auto" })).toBe("1h");
+	test('"auto" means the 5m default; explicit tiers are honoured', () => {
+		expect(resolveCacheTtl({ ttl: "auto" })).toBe("5m");
 		expect(resolveCacheTtl({ ttl: "1h" })).toBe("1h");
 		expect(resolveCacheTtl({ ttl: "5m" })).toBe("5m");
 		// Turning breakpoints off says nothing about the TTL, and the TTL says
 		// nothing about breakpoints: they are separate knobs.
-		expect(resolveCacheTtl({ explicitBreakpoints: false })).toBe("1h");
+		expect(resolveCacheTtl({ explicitBreakpoints: false })).toBe("5m");
 	});
 
 	test("the effective TTL follows a refusal the provider announced", () => {
@@ -367,7 +367,7 @@ describe("cache policy", () => {
 		// refused the long tier. A caller planning around an expiry has to use the
 		// second, or it would fire an hour after the entry was already gone.
 		const anthropic = cacheCapability(model());
-		expect(effectiveCacheTtl(undefined, anthropic)).toBe("1h");
+		expect(effectiveCacheTtl(undefined, anthropic)).toBe("5m");
 		expect(effectiveCacheTtl({ ttl: "5m" }, anthropic)).toBe("5m");
 		expect(
 			effectiveCacheTtl({ ttl: "1h" }, anthropic, [{ kind: "ttl-downgrade", from: "1h", to: "5m", reason: "no" }]),

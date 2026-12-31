@@ -53,6 +53,16 @@ tui:
       escInterrupt: "Esc interrupt"
       escNormal: "Esc normal"
       escCancel: "Esc cancel"
+  queued:
+    steer: "Enter steer"
+    queue: "Enter queue"
+    escInterruptSend: "Esc interrupt & send"
+    escInterrupt: "Esc interrupt"
+  commandWheel:
+    title: "Commands"
+    empty: "No commands or phrases"
+    footer: "Enter run · ↑/↓ move · PgUp/PgDn page · Esc close"
+    footerPad: "✕ run · ↑/↓ move · L1/R1 page · ○ close"
   permission:
     allow: "Allow {tool}?"
     waiting: "(+{count} waiting)"
@@ -91,6 +101,16 @@ tui:
       devLearning: "Dev learning"
       language: "Language"
     close: "Esc close"
+    card:
+      model: "Model"
+      directory: "Directory"
+      permissions: "Permissions"
+      session: "Session"
+      context: "Context"
+      contextUsed: "{percent}% used"
+    retrying: "retrying attempt {attempt}"
+    retryingCountdown: "retrying attempt {attempt} · {seconds}s"
+    escToCancel: "esc to cancel"
     measured: "measured after the first turn"
     contextDetail: "{used} of {limit} — auto-compacts near the top"
     phases:
@@ -110,6 +130,7 @@ tui:
     touchedNote: "{glyph} marks a day an earlier session was still being written on"
     streakCurrent: "Current streak"
     streakLongest: "Longest streak"
+    streakLongestNote: "in {range}"
     activeDays: "Active days"
     totals: "Totals"
     busiestDay: "Busiest day"
@@ -136,6 +157,18 @@ tui:
     placeholder: "Type a message, or / for commands"
     noMatches: "No matches"
     searchHint: "↑↓ select · Enter use · Esc cancel"
+    noMatchingCommands: "No matching commands"
+    fileListFailed: "Couldn't list files"
+    suggestionFooter: "↑↓ select · Enter run · Esc close"
+    fileFooter: "↑↓ select · Tab complete · Esc close"
+  swarm:
+    summary: "Swarm {running}/{total} running{queued} · {turns} · ${cost}"
+    queued: "{count} queued"
+    turns:
+      one: "{count} turn"
+      other: "{count} turns"
+    seat: "{role} · {model}{effort}{turns}"
+    moreRunning: "  +{count} more running — /swarm status full"
   textPrompt:
     required: "A value is required."
     footer: "Enter confirm · Esc cancel"

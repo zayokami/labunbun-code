@@ -335,7 +335,10 @@ describe("a conversation's cache hit rate", () => {
 		// nobody can explain.
 		const server = stub({ steps: [{ text: "answered anyway" }], modelId: "claude-opus-5", rejectTtl: true });
 		const noticed: string[] = [];
-		const tracked = createTrackedStreamFn({ onCacheNotice: (notice) => noticed.push(`${notice.from}->${notice.to}`) });
+		const tracked = createTrackedStreamFn({
+			policy: { ttl: "1h" },
+			onCacheNotice: (notice) => noticed.push(`${notice.from}->${notice.to}`),
+		});
 
 		const session = new AgentSession({
 			model: stubModel("anthropic-messages", "anthropic", server.baseUrl, "claude-opus-5"),

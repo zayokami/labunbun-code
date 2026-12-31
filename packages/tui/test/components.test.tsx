@@ -13,8 +13,10 @@ import {
 	toolSummary,
 } from "../src/components/StatusLine.tsx";
 import { RESULT_LEAD, TOOL_DOT } from "../src/figures.ts";
+import { setLocale } from "../src/i18n.ts";
 import { permissionDiff } from "../src/permission-diff.ts";
 import { permissionOptions } from "../src/permission-options.ts";
+import { displayWidth } from "../src/render/width.ts";
 import { shortcutGroups } from "../src/shortcuts.ts";
 import { createStore } from "../src/store.ts";
 import { DARK_THEME, HIGH_CONTRAST_DARK, type Theme, ThemeContext } from "../src/theme.ts";
@@ -573,6 +575,29 @@ describe("StatusCard", () => {
 
 		// An unmeasured threshold must not divide by zero.
 		expect(contextBar(10, 0).filled).toBe(0);
+	});
+
+	test("localizes its labels and keeps wide zh-CN labels aligned", () => {
+		setLocale("zh-CN");
+		try {
+			const frame =
+				render(
+					withTheme(<StatusCard data={{ ...data, context: { usedTokens: 76_000, threshold: 200_000 } }} />),
+				).lastFrame() ?? "";
+			for (const text of ["模型", "目录", "权限", "会话", "上下文", "已用 38%", "Esc 关闭"]) {
+				expect(frame).toContain(text);
+			}
+			const lines = frame.split("\n");
+			const valueColumn = (label: string) => {
+				const line = lines.find((entry) => entry.includes(label)) ?? "";
+				let at = line.indexOf(label) + label.length;
+				while (line[at] === " ") at++;
+				return displayWidth(line.slice(0, at));
+			};
+			expect(valueColumn("模型")).toBe(valueColumn("上下文"));
+		} finally {
+			setLocale("en");
+		}
 	});
 
 	test("a card with no session rows is a card about one other thing", () => {

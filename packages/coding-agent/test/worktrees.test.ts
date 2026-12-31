@@ -10,11 +10,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildTool } from "@labunbun/agent";
-import { FAUX_MODEL, fauxProvider } from "@labunbun/ai";
+import { FAUX_MODEL, fauxProvider, prefixIdentity, promptCacheKeyFor } from "@labunbun/ai";
 import { createAllTools, defaultOperations } from "@labunbun/tools";
 import { z } from "zod";
 import { SubagentRegistry } from "../src/subagent-registry.ts";
-import { createSubagentTools } from "../src/subagents.ts";
+import { agentSystemPrompt, createSubagentTools } from "../src/subagents.ts";
+import { buildSubagentContext } from "../src/system-prompt.ts";
 import {
 	createWorkflowWorktree,
 	removeWorkflowWorktreeIfUnchanged,
@@ -188,5 +189,118 @@ describe("worktree-scoped subagent tools", () => {
 		}
 		expect(reports.join("\n")).toContain("kept worktree:");
 		expect(existsSync(join(recorded[0], "agent.txt"))).toBe(true);
+	});
+
+	test("worktree spawns share a cacheable system prompt and name each worker's own directory", async () => {
+		const repo = makeRepo();
+		const worktreesRoot = tempRoot();
+		const promptCwds: string[] = [];
+		const toolCwds: string[] = [];
+		const ruleCwds: string[] = [];
+		const scopedTool = buildTool({
+			name: "ScopedProbe",
+			description: "probe",
+			inputSchema: z.object({}),
+			call: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
+		});
+		const faux = fauxProvider([{ text: "done" }, { text: "done" }]);
+		const [taskTool] = createSubagentTools({
+			streamFn: faux.streamFn,
+			model: () => FAUX_MODEL,
+			allTools: () => [scopedTool],
+			toolsForCwd: (cwd) => {
+				toolCwds.push(cwd);
+				return [scopedTool];
+			},
+			pathRulesFor: (cwd) => {
+				ruleCwds.push(cwd);
+				return undefined;
+			},
+			parentCwd: repo,
+			worktreesRoot,
+			definitions: () => [{ agentType: "scribe", whenToUse: "Writes", source: "user", body: "ROLE" }],
+			systemPromptFor: (definition, workerModel, cwd) => {
+				promptCwds.push(cwd);
+				return [
+					agentSystemPrompt(definition),
+					buildSubagentContext({
+						cwd,
+						platform: process.platform,
+						isTTY: false,
+						memory: "MEMORY-MARKER",
+						skills: "SKILLS-MARKER",
+						model: workerModel,
+					}),
+				].join("\n\n");
+			},
+		});
+		const call = (prompt: string, callId: string) =>
+			taskTool.call(
+				{ description: "probe", prompt, subagent_type: "scribe", isolation: "worktree" },
+				{
+					callId,
+					signal: new AbortController().signal,
+					cwd: repo,
+					sandbox: "workspace-write",
+					network: { access: "enabled", domains: [] },
+					onUpdate: () => {},
+				},
+			);
+		await call("first task", "t1");
+		await call("second task", "t2");
+
+		expect(promptCwds).toEqual([repo, repo]);
+		expect(toolCwds).toHaveLength(2);
+		expect(ruleCwds).toEqual(toolCwds);
+		expect(toolCwds[0]).not.toBe(repo);
+		expect(toolCwds[1]).not.toBe(repo);
+		expect(toolCwds[0]).not.toBe(toolCwds[1]);
+
+		const first = faux.receivedContexts[0];
+		const second = faux.receivedContexts[1];
+		expect(first).toBeDefined();
+		expect(second).toBeDefined();
+		if (!first || !second) return;
+		expect(first.systemPrompt).toBe(second.systemPrompt);
+		expect(first.systemPrompt).toContain(`- Working directory: ${repo}`);
+		expect(first.systemPrompt).not.toContain(toolCwds[0] ?? "");
+		expect(prefixIdentity(FAUX_MODEL, first)).toBe(prefixIdentity(FAUX_MODEL, second));
+		expect(promptCacheKeyFor(FAUX_MODEL, first)).toBe(promptCacheKeyFor(FAUX_MODEL, second));
+
+		const firstText = String((first.messages[0] as { content?: unknown } | undefined)?.content ?? "");
+		const secondText = String((second.messages[0] as { content?: unknown } | undefined)?.content ?? "");
+		expect(firstText).toContain(`Working directory: ${toolCwds[0]}`);
+		expect(firstText).toContain("first task");
+		expect(secondText).toContain(`Working directory: ${toolCwds[1]}`);
+		expect(secondText).toContain("second task");
+	});
+
+	test("a spawn whose run cwd is the scope cwd keeps the first prompt unchanged", async () => {
+		const repo = makeRepo();
+		const faux = fauxProvider([{ text: "done" }]);
+		const [taskTool] = createSubagentTools({
+			streamFn: faux.streamFn,
+			model: () => FAUX_MODEL,
+			allTools: () => [],
+			parentCwd: repo,
+			definitions: () => [],
+			systemPromptFor: (_definition, _model, cwd) => `PROMPT:${cwd}`,
+		});
+		await taskTool.call(
+			{ description: "plain", prompt: "do it" },
+			{
+				callId: "t1",
+				signal: new AbortController().signal,
+				cwd: repo,
+				sandbox: "workspace-write",
+				network: { access: "enabled", domains: [] },
+				onUpdate: () => {},
+			},
+		);
+		const context = faux.receivedContexts[0];
+		expect(context?.systemPrompt.startsWith(`PROMPT:${repo}`)).toBe(true);
+		const message = JSON.stringify(context?.messages[0]);
+		expect(message).toContain("do it");
+		expect(message).not.toContain("Working directory:");
 	});
 });

@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactionBoundary, SessionStore } from "@labunbun/agent";
 import { assistantMessage, userMessage } from "@labunbun/ai";
+import { CostTracker, costStateFromMessages } from "../src/cost-tracker.ts";
+import { budgetVerdict } from "../src/model-roles.ts";
 import { loadSessionForResume, resolveContinueTarget } from "../src/session-resume.ts";
 
 const roots: string[] = [];
@@ -122,5 +124,59 @@ describe("resuming a compacted session", () => {
 		const empty = SessionStore.startNew(cwd, home);
 		expect(loadSessionForResume(empty.path)?.messages).toEqual([]);
 		expect(loadSessionForResume(join(cwd, "nope.jsonl"))).toBeNull();
+	});
+});
+describe("spend across compaction and resume", () => {
+	test("a reloaded compaction checkpoint and active messages restore the full session spend without double counting", () => {
+		const { home, cwd } = fixture();
+		const store = SessionStore.startNew(cwd, home);
+		const prefixUser = userMessage("old request");
+		const prefixAssistant = assistantMessage({
+			provider: "anthropic",
+			model: "claude-sonnet-5",
+			content: [{ type: "text", text: "old answer" }],
+			usage: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 },
+		});
+		const suffixUser = userMessage("current request");
+		const suffixAssistant = assistantMessage({
+			provider: "anthropic",
+			model: "claude-sonnet-5",
+			content: [{ type: "text", text: "current answer" }],
+			usage: { input: 0, output: 100_000, cacheRead: 0, cacheWrite: 0 },
+		});
+		for (const message of [prefixUser, prefixAssistant, suffixUser, suffixAssistant]) store.appendMessage(message);
+
+		const summaryUsage = { input: 0, output: 100_000, cacheRead: 0, cacheWrite: 0 };
+		const appended = store.appendCompaction({
+			boundary: compactionBoundary("summary"),
+			suffix: [suffixUser, suffixAssistant],
+			summary: "summary",
+			preservedFiles: [],
+			preTokens: 150_000,
+			postTokens: 2_000,
+			model: "claude-sonnet-5",
+			trigger: "auto",
+			spend: [{ provider: "anthropic", modelId: "claude-sonnet-5", usage: summaryUsage }],
+		});
+		expect(appended).not.toBeNull();
+
+		const reloaded = SessionStore.load(store.path);
+		expect(reloaded.spendCheckpoint()).toHaveLength(2);
+		const resumedCost = costStateFromMessages(reloaded.messages(), reloaded.spendCheckpoint()).totalCostUSD;
+		expect(resumedCost).toBeCloseTo(4, 10);
+
+		const live = new CostTracker();
+		live.beginSession([prefixUser, prefixAssistant, suffixUser, suffixAssistant]);
+		live.recordUsage("anthropic", "claude-sonnet-5", summaryUsage);
+		expect(live.sessionState.totalCostUSD).toBeCloseTo(resumedCost, 10);
+
+		const resumed = new CostTracker();
+		resumed.beginSession(reloaded.messages(), reloaded.spendCheckpoint());
+		expect(resumed.sessionState.totalCostUSD).toBeCloseTo(live.sessionState.totalCostUSD, 10);
+		expect(resumed.sessionState.totalCostUSD).toBeCloseTo(4, 10);
+
+		const verdict = budgetVerdict(resumedCost, { role: "main", budgetUSD: 3.5 });
+		expect(verdict.action).toBe("blocked");
+		expect(verdict.action === "blocked" ? verdict.message : "").toContain("$4.0000 spent of the $3.5000 budget");
 	});
 });

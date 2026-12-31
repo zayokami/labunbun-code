@@ -229,5 +229,7 @@ export function projectThemeForTerminal(theme: Theme, capabilities: TerminalCapa
 		bold: theme.bold,
 	};
 	for (const key of colorKeys) projected[key] = project(theme[key] as string);
+	const agentTags = (theme.agentTags ?? []).map(project).filter((color) => color !== "");
+	projected.agentTags = agentTags.length > 0 ? agentTags : [project(theme.agent)];
 	return projected as unknown as Theme;
 }

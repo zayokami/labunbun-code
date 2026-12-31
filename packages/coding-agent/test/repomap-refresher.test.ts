@@ -145,6 +145,53 @@ describe("watchRepoMapPromptSection", () => {
 		}
 	});
 
+	test.skipIf(!RECURSIVE_WATCH)("holds a pending refresh while holdWhile is true, then applies once", async () => {
+		const root = tempRoot();
+		write(root, "src/a.ts", "export function alpha() {\n\treturn 1;\n}\n");
+		const service = new RepoMapService({ root, ops });
+		let current = (await service.promptSection())?.text;
+		const applied: Array<string | undefined> = [];
+		let hold = true;
+		const refresher = watchRepoMapPromptSection({
+			root,
+			service,
+			current: () => current,
+			apply: (text) => {
+				applied.push(text);
+				current = text;
+			},
+			holdWhile: () => hold,
+		});
+		try {
+			const beta = "export function beta() {\n\treturn 2;\n}\n";
+			write(root, "src/b.ts", beta);
+			await settle(
+				() => refresher.refreshIfStale(),
+				() => applied.length > 0,
+				800,
+				() => write(root, "src/b.ts", beta),
+			);
+			expect(applied).toEqual([]);
+			expect(current).not.toContain("beta");
+
+			hold = false;
+			await settle(
+				() => refresher.refreshIfStale(),
+				() => applied.length > 0,
+				15_000,
+				() => write(root, "src/b.ts", beta),
+			);
+			expect(applied).toHaveLength(1);
+			expect(applied[0]).toContain("beta");
+			expect(current).toContain("beta");
+
+			await refresher.refreshIfStale();
+			expect(applied).toHaveLength(1);
+		} finally {
+			refresher.close();
+		}
+	});
+
 	test.skipIf(!RECURSIVE_WATCH)("a closed refresher stops following the tree", async () => {
 		const root = tempRoot();
 		write(root, "src/a.ts", "export function alpha() {\n\treturn 1;\n}\n");

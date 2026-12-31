@@ -10,7 +10,7 @@
  * from the command is not a report.
  */
 import { describe, expect, test } from "bun:test";
-import { type CacheRequestRecord, type Context, withCacheTracker } from "@labunbun/ai";
+import { type CacheRequestRecord, type Context, hash64, prefixIdentity, withCacheTracker } from "@labunbun/ai";
 import { createStore, initialUiState, type UiState } from "@labunbun/tui";
 import { cacheStatusLine, formatCacheReport } from "../src/cache-report.ts";
 import { type AppCommandContext, handleAppCommand } from "../src/interactive.ts";
@@ -308,5 +308,69 @@ describe("/cache", () => {
 		expect(text).toContain("ceiling 50.0%");
 		expect(text).toContain("80.0% of what is reachable");
 		expect(text).toContain("1 extension · 1 cold start");
+	});
+});
+describe("main family attribution", () => {
+	test("uses the designated main family even when a same-label subagent record is newer", () => {
+		const main = [
+			record({ family: "main-key", turn: 1, kind: "first", at: 0, cacheWrite: 1000, promptTotal: 1000 }),
+			record({
+				family: "main-key",
+				turn: 2,
+				kind: "extension",
+				at: 1,
+				cacheRead: 1000,
+				cacheWrite: 100,
+				input: 100,
+				promptTotal: 1200,
+			}),
+		];
+		const sub = record({
+			family: "sub-key",
+			familyLabel: "anthropic/claude-sonnet-5",
+			turn: 1,
+			kind: "first",
+			at: 2,
+			input: 500,
+			promptTotal: 500,
+		});
+		const records = [...main, sub];
+		const text = formatCacheReport({ records, model: MODEL, familyKey: "main-key" });
+		expect(text).toContain("2 requests");
+		expect(text).toContain("45.5% read");
+		expect(text).not.toContain("500 full price");
+		expect(cacheStatusLine(records, MODEL, "main-key")).toBe("45.5% read · ceiling 45.5% · 0 rewinds · explicit");
+	});
+
+	test("a real tracker separates a same-model subagent by its family key", async () => {
+		const mainContext: Context = { systemPrompt: "main system", messages: [] };
+		const subContext: Context = { systemPrompt: "subagent system", messages: [] };
+		const tracked = withCacheTracker(async function* () {
+			yield {
+				type: "done" as const,
+				message: {
+					role: "assistant" as const,
+					content: [],
+					provider: "anthropic",
+					model: "claude-sonnet-5",
+					stopReason: "stop" as const,
+					timestamp: 0,
+					usage: { input: 1000, output: 1, cacheRead: 0, cacheWrite: 0, promptTotal: 1000 },
+				},
+			};
+		});
+		for await (const _event of tracked.streamFn(MODEL, mainContext)) {
+		}
+		for await (const _event of tracked.streamFn(MODEL, subContext)) {
+		}
+		const records = tracked.tracker.records();
+		expect(records).toHaveLength(2);
+		expect(records[0]?.familyLabel).toBe(records[1]?.familyLabel);
+		expect(records[0]?.family).not.toBe(records[1]?.family);
+		const mainKey = hash64(prefixIdentity(MODEL, mainContext));
+		expect(cacheStatusLine(records, MODEL, mainKey)).toBe("0.0% read · 0 rewinds · explicit");
+		const text = formatCacheReport({ records, model: MODEL, familyKey: mainKey });
+		expect(text).toContain("1 request");
+		expect(text).toContain("other families  anthropic/claude-sonnet-5 1");
 	});
 });

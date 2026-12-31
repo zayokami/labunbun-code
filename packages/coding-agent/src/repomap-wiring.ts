@@ -59,6 +59,7 @@ export interface RepoMapPromptRefresherOptions {
 	 * afterwards.
 	 */
 	apply(text: string | undefined): void;
+	holdWhile?(): boolean;
 	/**
 	 * Called once when a watch that started has stopped — an inotify limit, an
 	 * unmounted share, a removed root. The section then stays as it was last
@@ -120,6 +121,7 @@ export function watchRepoMapPromptSection(options: RepoMapPromptRefresherOptions
 		async refreshIfStale() {
 			if (!stale) return;
 			if (inflight) return inflight;
+			if (options.holdWhile?.()) return;
 			// Cleared before the scan: a change that lands while it runs marks the
 			// section stale again, and the next turn asks for another look.
 			stale = false;

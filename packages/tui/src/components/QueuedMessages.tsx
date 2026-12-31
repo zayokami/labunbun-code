@@ -7,6 +7,7 @@
  * into it look identical once they land, and by then it is too late to tell.
  */
 import { Box, Text } from "ink";
+import { t, useT } from "../i18n.ts";
 import { truncateToDisplayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
@@ -39,8 +40,9 @@ export function queuedPreview(text: string): string {
  * it does — a legend that promises a key to be a mode toggle is worse than none.
  */
 export function queuedHint(canSteer: boolean, vim = false): string {
-	const enter = canSteer ? "Enter steer" : "Enter queue";
-	return `${enter} · Esc interrupt${vim ? "" : " & send"}`;
+	const enter = t(canSteer ? "tui.queued.steer" : "tui.queued.queue");
+	const esc = t(vim ? "tui.queued.escInterrupt" : "tui.queued.escInterruptSend");
+	return `${enter} · ${esc}`;
 }
 
 export function QueuedMessages({
@@ -52,6 +54,7 @@ export function QueuedMessages({
 	canSteer: boolean;
 	vim?: boolean;
 }) {
+	useT();
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	if (queued.length === 0) return null;

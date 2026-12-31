@@ -40,6 +40,7 @@
 import { Box, Text } from "ink";
 import { useMemo } from "react";
 import { formatElapsed } from "../elapsed.ts";
+import { useT } from "../i18n.ts";
 import type { PermissionDiff } from "../permission-diff.ts";
 import { codePointWidth, displayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
@@ -771,6 +772,7 @@ export function SplitWorkspace({
 	newBelow?: number;
 	showThinking?: boolean;
 }) {
+	useT();
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	const { watchWidth, leftWidth, bodyWidth, bodyRows } = splitBodySize(columns, height);

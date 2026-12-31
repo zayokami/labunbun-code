@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { legacyCwdSlug, sanitizeCwd } from "@labunbun/agent";
+import { legacyCwdSlug, type SessionUsageRecord, sanitizeCwd } from "@labunbun/agent";
 import { type AgentMessage, computeCost, resolveModel, type Usage } from "@labunbun/ai";
 import { formatTokenTotal } from "@labunbun/tui/format";
 import { ROLE_NAMES, type RoleName } from "./model-roles.ts";
@@ -136,8 +136,18 @@ function accumulate(
  * makes it usable as "this session so far". Durations are not in the messages
  * and come back as zero.
  */
-export function costStateFromMessages(messages: AgentMessage[]): CostState {
+export function costStateFromUsageRecords(records: readonly SessionUsageRecord[]): CostState {
 	const state = emptyCostState();
+	for (const record of records) accumulate(state, record.provider, record.modelId, record.usage, 0);
+	return state;
+}
+
+export function costStateFromMessages(
+	messages: AgentMessage[],
+	checkpoint: readonly SessionUsageRecord[] = [],
+): CostState {
+	const state = emptyCostState();
+	for (const record of checkpoint) accumulate(state, record.provider, record.modelId, record.usage, 0);
 	for (const message of messages) {
 		if (message.role !== "assistant") continue;
 		accumulate(state, message.provider, message.model, message.usage, 0);
@@ -183,8 +193,8 @@ export class CostTracker {
 	 * total has to include that or `/cost` would under-report the moment a
 	 * session is continued.
 	 */
-	beginSession(messages: AgentMessage[] = []): void {
-		this.#session = costStateFromMessages(messages);
+	beginSession(messages: AgentMessage[] = [], checkpoint: readonly SessionUsageRecord[] = []): void {
+		this.#session = costStateFromMessages(messages, checkpoint);
 	}
 
 	/**

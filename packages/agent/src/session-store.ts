@@ -14,7 +14,13 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import type { AgentMessage } from "@labunbun/ai";
+import type { AgentMessage, Usage } from "@labunbun/ai";
+
+export interface SessionUsageRecord {
+	provider: string;
+	modelId: string;
+	usage: Usage;
+}
 
 export type SessionEntry =
 	| {
@@ -56,6 +62,7 @@ export type SessionEntry =
 			/** Which model wrote the summary. */
 			model: string;
 			trigger: CompactionTrigger;
+			spend?: SessionUsageRecord[];
 	  }
 	| { id: string; parentId: string; type: "custom"; timestamp: number; kind: string; data: unknown };
 
@@ -78,6 +85,7 @@ export interface CompactionRecord {
 	postTokens: number;
 	model: string;
 	trigger: CompactionTrigger;
+	spend?: SessionUsageRecord[];
 }
 
 /**
@@ -94,6 +102,10 @@ export type PreservedFile = string | { path: string; hash?: string };
 
 function isMessageEntry(entry: SessionEntry): entry is Extract<SessionEntry, { type: "message" }> {
 	return entry.type === "message";
+}
+
+function billedUsage(usage: Usage): boolean {
+	return usage.input > 0 || usage.output > 0 || usage.cacheRead > 0 || usage.cacheWrite > 0;
 }
 
 // Long-form design notes: docs/dev/session-store.md
@@ -579,6 +591,15 @@ export class SessionStore {
 		return chain;
 	}
 
+	spendCheckpoint(): SessionUsageRecord[] {
+		const linear = this.linearEntries();
+		for (let i = linear.length - 1; i >= 0; i--) {
+			const entry = linear[i];
+			if (entry?.type === "compaction") return entry.spend ?? [];
+		}
+		return [];
+	}
+
 	/** Messages in the linear view (header/compaction/custom filtered). */
 	messages(): AgentMessage[] {
 		return this.linearEntries()
@@ -641,6 +662,22 @@ export class SessionStore {
 		// suffix entries it is about to append. Without them a kill between those
 		// writes is indistinguishable from a branch inside the suffix.
 		const suffixIds = record.suffix.map(() => newEntryId());
+		let priorSpend: SessionUsageRecord[] = [];
+		for (let i = linear.length - 1; i >= 0; i--) {
+			const existing = linear[i];
+			if (existing?.type === "compaction") {
+				priorSpend = existing.spend ?? [];
+				break;
+			}
+		}
+		const droppedSpend: SessionUsageRecord[] = [];
+		const prefixEntries = messageEntries.slice(0, Math.max(0, messageEntries.length - record.suffix.length));
+		for (const prefixEntry of prefixEntries) {
+			const message = prefixEntry.message;
+			if (message.role !== "assistant" || !billedUsage(message.usage)) continue;
+			droppedSpend.push({ provider: message.provider, modelId: message.model, usage: message.usage });
+		}
+		const spend = [...priorSpend, ...droppedSpend, ...(record.spend ?? [])];
 		const entry: SessionEntry = {
 			id: newEntryId(),
 			// The chain's root: the header for a session this store started, or
@@ -656,6 +693,7 @@ export class SessionStore {
 			postTokens: record.postTokens,
 			model: record.model,
 			trigger: record.trigger,
+			...(spend.length > 0 ? { spend } : {}),
 		};
 		const previousLength = this.entries.length;
 		const previousLeafId = this.#leafId;

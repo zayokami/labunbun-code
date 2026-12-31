@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearCustomModels, clearPricingOverrides, resolveModel, THINKING_LEVELS } from "@labunbun/ai";
+import { clearCustomModels, clearPricingOverrides, computeCost, resolveModel, THINKING_LEVELS } from "@labunbun/ai";
 import { formatTokens, getTokenUnit } from "@labunbun/tui/format";
 import { CostTracker, formatCostState } from "../src/cost-tracker.ts";
 import { appendHistory, loadHistory } from "../src/history.ts";
@@ -340,6 +340,52 @@ describe("applyCatalogSettings", () => {
 			// the ordering the two loops depend on.
 			expect(resolveModel("declared/m1")?.pricing?.input).toBe(0.5);
 			expect(resolveModel("declared/m1")?.contextWindow).toBe(128_000);
+		} finally {
+			clearCustomModels();
+			clearPricingOverrides();
+		}
+	});
+
+	test("a settings pricing override keeps cacheWrite1h and bills a one-hour write at that rate", () => {
+		const settings = SettingsSchema.parse({
+			providers: {
+				openaiCompatible: [
+					{
+						id: "custom",
+						baseUrl: "https://api.example.com/v1",
+						apiKeyEnv: "[REDACTED]",
+						models: [
+							{
+								id: "m1",
+								contextWindow: 128000,
+								maxOutputTokens: 8192,
+								pricing: { input: 1, output: 2, cacheWrite1h: 2 },
+							},
+						],
+					},
+				],
+			},
+			pricing: {
+				"anthropic/claude-opus-5": {
+					input: 5,
+					output: 25,
+					cacheRead: 0.5,
+					cacheWrite: 6.25,
+					cacheWrite1h: 12,
+				},
+			},
+		});
+		expect(settings.providers?.openaiCompatible[0].models[0].pricing?.cacheWrite1h).toBe(2);
+		expect(settings.pricing?.["anthropic/claude-opus-5"]?.cacheWrite1h).toBe(12);
+		applyCatalogSettings(settings);
+		try {
+			const pricing = resolveModel("anthropic/claude-opus-5")?.pricing;
+			expect(pricing?.cacheWrite1h).toBe(12);
+			const cost = computeCost(
+				{ input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000, cacheWriteTtl: { "5m": 0, "1h": 1_000_000 } },
+				pricing,
+			);
+			expect(cost.cacheWrite).toBeCloseTo(12, 10);
 		} finally {
 			clearCustomModels();
 			clearPricingOverrides();

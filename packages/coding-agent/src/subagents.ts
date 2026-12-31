@@ -759,6 +759,8 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 				return refused(error instanceof Error ? error.message : String(error));
 			}
 		}
+		const promptCwd = ctx.parentCwd ?? scope.cwd;
+		const firstPrompt = runCwd !== promptCwd ? `Working directory: ${runCwd}\n\n${input.prompt}` : input.prompt;
 		const subagentPathRules = ctx.pathRulesFor?.(runCwd);
 		const allTools = ctx.toolsForCwd ? ctx.toolsForCwd(runCwd) : ctx.allTools();
 		const selectedTools = definition.tools ? allTools.filter((t) => definition.tools?.includes(t.name)) : allTools;
@@ -840,7 +842,7 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 				? buildDevPlaybookPlan(definition.agentType, input.prompt, { home: ctx.home ?? definition.home })
 				: undefined;
 		const systemPrompt = [
-			ctx.systemPromptFor?.(definition, model, runCwd) ?? agentSystemPrompt(definition),
+			ctx.systemPromptFor?.(definition, model, promptCwd) ?? agentSystemPrompt(definition),
 			devPlaybook?.text,
 			// Every spawn, including one whose caller supplied a whole prompt: the
 			// contract is about being a worker, and a caller that replaces the role
@@ -982,7 +984,7 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 		let structuredError: string | undefined;
 		try {
 			store?.appendCustom(SUBAGENT_START_KIND, { sidechainId, agentType: definition.agentType, prompt: input.prompt });
-			reason = await runPrompt(handle, input.prompt, signal, events);
+			reason = await runPrompt(handle, firstPrompt, signal, events);
 			// A structured answer is only owed by a run that finished normally. A
 			// run ended by max-turns, by the budget gate's abort, or by
 			// `/subagents stop` has already been told it will not answer again, and

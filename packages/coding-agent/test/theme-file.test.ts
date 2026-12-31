@@ -105,6 +105,24 @@ describe("themeFromFile", () => {
 		expect(theme?.error).toBe("#00ff00");
 	});
 
+	test("accepts an agentTags palette and rejects malformed palettes", () => {
+		const parsed = ThemeFileSchema.parse({
+			name: "mine",
+			tokens: { agentTags: ["#ff0000", "#00ff00"] },
+		});
+		const { theme, problems } = themeFromFile(parsed, "mine.json");
+		expect(problems).toEqual([]);
+		expect(theme?.agentTags).toEqual(["#ff0000", "#00ff00"]);
+
+		const bad = ThemeFileSchema.parse({
+			name: "mine",
+			tokens: { agentTags: ["#ff0000", ""] },
+		});
+		const rejected = themeFromFile(bad, "mine.json");
+		expect(rejected.problems).toEqual(['mine.json: token "agentTags" must be a non-empty list of non-empty strings']);
+		expect(rejected.theme?.agentTags).toEqual(DARK_THEME.agentTags);
+	});
+
 	test("reports a token given the wrong type instead of passing it through", () => {
 		const parsed = ThemeFileSchema.parse({ name: "mine", tokens: { error: 42, text: "", marks: "nope" } });
 		const { theme, problems } = themeFromFile(parsed, "mine.json");

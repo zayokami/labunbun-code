@@ -249,7 +249,7 @@ export function StatusLine({
 					({modelName}
 					{thinkingPart}
 					{contextPart}
-					{activityCancellable ? " · esc to cancel" : ""})
+					{activityCancellable ? ` · ${t("tui.status.escToCancel")}` : ""})
 				</Text>
 			</Text>
 		);
@@ -262,7 +262,9 @@ export function StatusLine({
 	const retryRemaining = retry === undefined ? 0 : Math.max(0, Math.ceil((retry.untilMs - Date.now()) / 1000));
 	const phaseKey = PHASE_KEY[phase];
 	const label = retry
-		? `retrying attempt ${retry.attempt}${retryRemaining > 0 ? ` · ${retryRemaining}s` : ""}`
+		? retryRemaining > 0
+			? t("tui.status.retryingCountdown", { attempt: retry.attempt, seconds: retryRemaining })
+			: t("tui.status.retrying", { attempt: retry.attempt })
 		: (activityLabel ?? (phaseKey ? t(phaseKey) : ""));
 	return (
 		<Text {...resolveTextStyle("section", retry ? "warning" : "accent", theme, terminal)} wrap="truncate">

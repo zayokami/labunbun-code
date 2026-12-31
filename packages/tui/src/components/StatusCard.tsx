@@ -1,6 +1,7 @@
 import { Box, Text } from "ink";
 import { contextPercentUsed, formatTokens } from "../format.ts";
 import { useT } from "../i18n.ts";
+import { displayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
@@ -56,18 +57,23 @@ export function StatusCard({ data }: { data: StatusCardData }) {
 			})
 		: undefined;
 	const rows: Array<[string, string]> = [
-		...(data.model ? ([["Model", data.model]] as Array<[string, string]>) : []),
-		...(data.directory ? ([["Directory", data.directory]] as Array<[string, string]>) : []),
-		...(data.permissions ? ([["Permissions", data.permissions]] as Array<[string, string]>) : []),
-		...(data.session ? ([["Session", data.session]] as Array<[string, string]>) : []),
+		...(data.model ? ([[t("tui.status.card.model"), data.model]] as Array<[string, string]>) : []),
+		...(data.directory ? ([[t("tui.status.card.directory"), data.directory]] as Array<[string, string]>) : []),
+		...(data.permissions ? ([[t("tui.status.card.permissions"), data.permissions]] as Array<[string, string]>) : []),
+		...(data.session ? ([[t("tui.status.card.session"), data.session]] as Array<[string, string]>) : []),
 		...(context && data.context
-			? ([["Context", `${context.bar} ${context.percent}% used`]] as Array<[string, string]>)
+			? ([
+					[
+						t("tui.status.card.context"),
+						`${context.bar} ${t("tui.status.card.contextUsed", { percent: context.percent })}`,
+					],
+				] as Array<[string, string]>)
 			: []),
 		...data.details,
 	];
 	// Every part of a row is now optional, so a card can arrive with none of them
 	// and an unguarded maximum would be -Infinity.
-	const width = Math.max(0, ...rows.map(([label]) => label.length));
+	const width = Math.max(0, ...rows.map(([label]) => displayWidth(label)));
 
 	return (
 		<Box
@@ -83,7 +89,10 @@ export function StatusCard({ data }: { data: StatusCardData }) {
 					// The label is the row's identity: values change as the turn runs,
 					// and a row that is re-keyed on every measurement loses its place.
 					<Text key={label} {...resolveTextStyle("body", "default", theme, terminal)}>
-						<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{label.padEnd(width)}</Text> {value}
+						<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>
+							{`${label}${" ".repeat(Math.max(0, width - displayWidth(label)))}`}
+						</Text>{" "}
+						{value}
 					</Text>
 				))}
 				{data.context ? (

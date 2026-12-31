@@ -6,9 +6,10 @@
  * walk the branches with a fake picker and a fake main session.
  */
 import type { AgentSession, AnyTool, NetworkAxis, PermissionMode, PermissionRule, SandboxMode } from "@labunbun/agent";
-import type { Model, StreamFn, ThinkingLevel } from "@labunbun/ai";
+import type { Model, StreamFn, ThinkingLevel, Usage } from "@labunbun/ai";
 import type { TaskStore } from "@labunbun/tools";
 import type { CompactionTuning } from "./compaction-wiring.ts";
+import type { UsageSeat } from "./cost-tracker.ts";
 
 /**
  * The tool-block-change cause latch. `setTools` is a cached-prefix rewrite and
@@ -201,6 +202,7 @@ export interface SwarmSurfaceDeps {
 	initialAgents?: number;
 	maxTurns?: number;
 	maxCostUSD?: number;
+	onUsage?: (provider: string, modelId: string, usage: Usage, durationMs: number, seat?: UsageSeat) => void;
 	maxConcurrent?: number;
 	stallNoticeMinutes?: number;
 	maxFixRounds?: number;
@@ -463,6 +465,7 @@ export function createSwarmSurface(deps: SwarmSurfaceDeps): SwarmSurface {
 			compactionTuning: deps.compactionTuning,
 			maxTurns: deps.maxTurns,
 			maxCostUSD: deps.maxCostUSD,
+			onUsage: deps.onUsage,
 			stallNoticeMs: deps.stallNoticeMinutes === undefined ? undefined : deps.stallNoticeMinutes * 60_000,
 			maxFixRounds: deps.maxFixRounds,
 			autoFix: deps.autoFix,

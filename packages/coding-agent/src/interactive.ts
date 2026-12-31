@@ -45,13 +45,19 @@ import {
 import {
 	type AgentMessage,
 	apiKeyEnvNames,
+	CACHE_TTL_MS,
 	type CatalogRefresh,
+	cacheCapability,
+	cacheFamilyState,
 	createTrackedStreamFn,
+	effectiveCacheTtl,
 	formatCatalogNotice,
 	gatewayProvidersFor,
+	hash64,
 	listModels,
 	type Model,
 	missingApiKey,
+	prefixIdentity,
 	refreshModelCatalog,
 	repairToolPairing,
 	resolveModel,
@@ -1850,6 +1856,21 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// rebuilt at the next prompt rather than on the save; `watchRepoMapPromptSection`
 	// says why that boundary matters. A platform with no recursive watch keeps the
 	// old behaviour: the refresher is inert and `/map-refresh` is still the pull.
+	const promptCacheWarm = (): boolean => {
+		const session = sessionRef;
+		if (!session) return false;
+		const activeModel = session.model;
+		const ttl = effectiveCacheTtl(settings.cache, cacheCapability(activeModel), cacheTracker.notices());
+		const fallbackTtlMs = ttl ? CACHE_TTL_MS[ttl] : CACHE_TTL_MS["5m"];
+		const state = cacheFamilyState(
+			cacheTracker.records(),
+			activeModel,
+			session.currentContext(),
+			Date.now(),
+			fallbackTtlMs,
+		);
+		return state?.warm === true;
+	};
 	const repoMapRefresher = watchRepoMapPromptSection({
 		root: cwd,
 		service: repoMap,
@@ -1858,6 +1879,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			repoMapText = text;
 			sessionRef?.setSystemPrompt(buildPrompt(memoryText));
 		},
+		holdWhile: promptCacheWarm,
 		// A watch that stopped is said once, where the user is looking; the
 		// section then waits for the manual pull, which still works.
 		onWatchError: (error) => sayNotice(`${repoMapWatchFailureNotice(error)} /map-refresh still rebuilds the section.`),
@@ -2107,7 +2129,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// "This session" is the conversation being opened, not the project it lives
 	// in: a resumed one arrives having already spent what its messages record, and
 	// leaving that out would make /cost report less the moment a session continues.
-	costTracker.beginSession(store?.messages() ?? []);
+	costTracker.beginSession(store?.messages() ?? [], store?.spendCheckpoint() ?? []);
 	// @-mention file list for the prompt, cached with a short TTL.
 	const fileCompleter = createFileCompleter(cwd);
 	// Read-only tools cannot change the file tree; a text-only or read-only
@@ -2348,7 +2370,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		sessionIdHolder.current = loaded.store.sessionId ?? undefined;
 		// The incoming conversation brings its own spend; without this the new one
 		// would open carrying the totals of the session just left.
-		costTracker.beginSession(loaded.store.messages());
+		costTracker.beginSession(loaded.store.messages(), loaded.store.spendCheckpoint());
 		publishCost();
 		// Its cache history starts over with it. The prefix just loaded has nothing
 		// to do with the one being left, and holding on to the old one would report
@@ -2616,6 +2638,11 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		initialAgents: settings.swarm?.agents,
 		maxTurns: settings.swarm?.maxTurns,
 		maxCostUSD: settings.swarm?.maxCostUSD,
+		onUsage: (provider, modelId, usage, durationMs, seat) => {
+			costTracker.recordUsage(provider, modelId, usage, durationMs, seat);
+			costTracker.persist();
+			publishCost();
+		},
 		maxConcurrent: settings.swarm?.maxConcurrent,
 		stallNoticeMinutes: settings.swarm?.stallNoticeMinutes,
 		maxFixRounds: settings.swarm?.maxFixRounds,
@@ -2968,9 +2995,10 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 						formatCacheReport({
 							records: cacheTracker.records(),
 							model: sessionRef?.model,
+							familyKey: mainCacheFamilyKey(),
 							notices: cacheTracker.notices(),
 						}),
-					statusLine: () => cacheStatusLine(cacheTracker.records(), sessionRef?.model),
+					statusLine: () => cacheStatusLine(cacheTracker.records(), sessionRef?.model, mainCacheFamilyKey()),
 					note: (cause: string) => cacheTracker.note(cause),
 				},
 				baseRules,
@@ -3265,8 +3293,11 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		first: unknown;
 		last: unknown;
 		model: unknown;
+		familyKey: string | undefined;
 		line: string;
 	} | null = null;
+	const mainCacheFamilyKey = (): string | undefined =>
+		sessionRef ? hash64(prefixIdentity(sessionRef.model, sessionRef.currentContext())) : undefined;
 	const publishWatch = () => {
 		// Doubly optional, like publishModeLabel: a hand-built handle that never
 		// learned these methods (a test's, an embedder's) costs itself the watch
@@ -3283,22 +3314,25 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		const records = cacheTracker.records();
 		const firstRecord = records[0];
 		const lastRecord = records[records.length - 1];
+		const familyKey = mainCacheFamilyKey();
 		let cacheLine: string;
 		if (
 			cachedWatchCacheLine !== null &&
 			cachedWatchCacheLine.length === records.length &&
 			cachedWatchCacheLine.first === firstRecord &&
 			cachedWatchCacheLine.last === lastRecord &&
-			cachedWatchCacheLine.model === target.model
+			cachedWatchCacheLine.model === target.model &&
+			cachedWatchCacheLine.familyKey === familyKey
 		) {
 			cacheLine = cachedWatchCacheLine.line;
 		} else {
-			cacheLine = cacheStatusLine(records, target.model);
+			cacheLine = cacheStatusLine(records, target.model, familyKey);
 			cachedWatchCacheLine = {
 				length: records.length,
 				first: firstRecord,
 				last: lastRecord,
 				model: target.model,
+				familyKey,
 				line: cacheLine,
 			};
 		}

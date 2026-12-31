@@ -519,7 +519,7 @@ function Report({
 				<Counter
 					label={t("tui.activity.streakLongest")}
 					value={pluralDays(report.streaks.longest)}
-					note={`in ${rangeName(range)}`}
+					note={t("tui.activity.streakLongestNote", { range: rangeName(range) })}
 				/>
 				<Counter
 					label={t("tui.activity.activeDays")}

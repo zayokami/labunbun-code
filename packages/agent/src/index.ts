@@ -151,6 +151,7 @@ export {
 	type SessionEntry,
 	SessionReadError,
 	SessionStore,
+	type SessionUsageRecord,
 	sanitizeCwd,
 	sessionFilePath,
 	sessionsRoot,

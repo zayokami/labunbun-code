@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	AUTO_THEME_NAME,
+	agentTagColor,
 	BUILT_IN_THEME_NAMES,
 	BUILT_IN_THEMES,
 	DARK_THEME,
@@ -83,6 +84,13 @@ describe("token completeness", () => {
 				expect(color.trim()).not.toBe("");
 			}
 		}
+	});
+
+	test("agentTagColor falls back to agent when the palette is missing or empty", () => {
+		const missing = { ...DARK_THEME, agentTags: undefined } as unknown as Theme;
+		expect(agentTagColor(missing, 3)).toBe(DARK_THEME.agent);
+		expect(agentTagColor(deriveTheme(DARK_THEME, { agentTags: [] }), 3)).toBe(DARK_THEME.agent);
+		expect(agentTagColor(DARK_THEME, -1)).toBe(DARK_THEME.agentTags[DARK_THEME.agentTags.length - 1]);
 	});
 
 	test("every theme colors all five syntax token kinds", () => {

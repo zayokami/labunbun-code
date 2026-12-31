@@ -169,6 +169,10 @@ function anthropicCompatModel(
 		pricing: ModelPricing;
 	},
 ): Model {
+	const pricing =
+		id.startsWith("claude-") && opts.pricing.cacheWrite1h === undefined
+			? { ...opts.pricing, cacheWrite1h: roundPrice(opts.pricing.input * 2) }
+			: opts.pricing;
 	return {
 		id,
 		name,
@@ -184,7 +188,7 @@ function anthropicCompatModel(
 		reasoning: opts.reasoning ?? true,
 		...(opts.thinkingMode ? { thinkingMode: opts.thinkingMode } : {}),
 		...(opts.reasoningEfforts ? { reasoningEfforts: opts.reasoningEfforts } : {}),
-		pricing: opts.pricing,
+		pricing,
 	};
 }
 

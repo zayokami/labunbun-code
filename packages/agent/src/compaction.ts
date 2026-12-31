@@ -32,7 +32,7 @@ import { createHash } from "node:crypto";
 import type { AgentMessage, AssistantMessage, Context, Model, StreamFn, Usage, UserMessage } from "@labunbun/ai";
 import { textContent, userMessage } from "@labunbun/ai";
 import { formatSpillHeader, hasSpillHeader, type SpillWriter } from "./output-limits.ts";
-import type { CompactionTrigger, PreservedFile, SessionStore } from "./session-store.ts";
+import type { CompactionTrigger, PreservedFile, SessionStore, SessionUsageRecord } from "./session-store.ts";
 import { stripTaskScale } from "./task-scale.ts";
 import type { CompactionCheck, TrimmedToolResults } from "./types.ts";
 
@@ -1298,13 +1298,11 @@ export class CompactionManager {
 			// it announces has not started, and the wait is the whole point of saying
 			// it — a summary is a full-prefix request that can take half a minute.
 			await this.#deps.onPhase?.({ kind: "preparing" });
-			const { summary, model } = await this.#summarize(
-				context,
-				prefix,
-				options.focus,
-				options.signal,
-				budgets.summaryTokens,
-			);
+			const {
+				summary,
+				model,
+				spend: summarySpend,
+			} = await this.#summarize(context, prefix, options.focus, options.signal, budgets.summaryTokens);
 			// The reply is in; what remains is rebuilding the transcript it replaces
 			// — boundary, re-injected files, retained suffix. Quick, but it is still
 			// the pass working, and the last chance to say the pass has not ended.
@@ -1436,6 +1434,7 @@ export class CompactionManager {
 							// a summary no one can attribute is a summary no one can trust.
 							model,
 							trigger,
+							spend: summarySpend,
 						}) !== null;
 			const verification: CompactionVerification = {
 				recorded,
@@ -1576,7 +1575,8 @@ export class CompactionManager {
 		focus?: string,
 		signal?: AbortSignal,
 		summaryTokenCap = MAX_OUTPUT_TOKENS_RESERVE_CAP,
-	): Promise<{ summary: string; model: string }> {
+	): Promise<{ summary: string; model: string; spend: SessionUsageRecord[] }> {
+		const spend: SessionUsageRecord[] = [];
 		const rolling = prefix.some(isCompactionBoundary)
 			? "\n\nThis conversation continues from an earlier compaction summary in the transcript. Treat that summary as the current state to update: preserve constraints, decisions, file changes, pending tasks and next step that remain valid, and replace anything the newer messages supersede. Do not restart from scratch or drop a constraint merely because it is not repeated in the newer messages."
 			: "";
@@ -1669,7 +1669,10 @@ export class CompactionManager {
 			// Booked before the ending is decided. Every ending below — a cancel,
 			// an empty reply, a descent to a smaller request — can throw the
 			// summary away; none of them un-sends the request that was billed.
-			if (spent && billedSomething(spent)) this.#deps.onUsage?.(servedProvider, servedBy, spent);
+			if (spent && billedSomething(spent)) {
+				spend.push({ provider: servedProvider, modelId: servedBy, usage: spent });
+				this.#deps.onUsage?.(servedProvider, servedBy, spent);
+			}
 			if (aborted) {
 				// Whatever arrived before the cancel is not a summary — a reply cut
 				// short mid-sentence describes half a conversation — so nothing is
@@ -1690,7 +1693,7 @@ export class CompactionManager {
 				// here as nothing to keep, and then fails — in that order.
 				await this.#deps.onPhase?.({ kind: "validating", summaryChars: summary.length });
 				if (!text.trim()) throw new Error("compaction produced empty summary");
-				return { summary, model: servedBy };
+				return { summary, model: servedBy, spend };
 			}
 
 			// Every step down sends strictly less, so this terminates — at the
