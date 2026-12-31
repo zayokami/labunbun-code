@@ -10,6 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { appendRuleOutcomeToSqlite } from "./dev-store.ts";
 
 export type Condition =
 	| { kind: "all"; conditions: Condition[] }
@@ -1728,6 +1729,11 @@ export function recordRuleOutcome(
 		}
 	}
 	saveHeuristicStore(root, next);
+	try {
+		appendRuleOutcomeToSqlite(root, { ruleId: id, outcome, at: now });
+	} catch {
+		void 0;
+	}
 	return { ok: true, rule, store: next, demoted, promoted };
 }
 

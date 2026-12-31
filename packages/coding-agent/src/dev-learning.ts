@@ -15,6 +15,14 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { redactSecrets } from "@labunbun/ai";
 import {
+	emptyFtrlClassifier,
+	type FtrlMulticlass,
+	ftrlClassify,
+	ftrlModelStats,
+	ftrlTrain,
+	normalizeFtrlClassifier,
+} from "./dev-ftrl.ts";
+import {
 	classifyText,
 	emptyClassifier,
 	extractParamObservations,
@@ -24,6 +32,7 @@ import {
 	trainClassifier,
 } from "./dev-heuristics.ts";
 import { devGateEnabled } from "./dev-seats.ts";
+import { removeSqliteStore, syncLearningToSqlite } from "./dev-store.ts";
 
 export interface DevEpisode {
 	id: string;
@@ -82,6 +91,7 @@ export interface DevLearningData {
 	pinnedRules: PinnedRule[];
 	params: Record<string, Record<string, ParamEntry>>;
 	classifier: NaiveBayesModel;
+	ftrl: FtrlMulticlass;
 }
 
 export const DEV_STRATEGY_ARMS = ["minimal", "explore", "plan", "test-first", "verify-loop"] as const;
@@ -235,7 +245,10 @@ function observeParams(data: DevLearningData, text: string, now: number): void {
 function observeClassifier(data: DevLearningData, text: string): void {
 	const safe = cleanEpisodeText(text, 4000);
 	if (safe.length < 3 || !isSafeLearnedText(safe)) return;
-	trainClassifier(data.classifier, labelUserSegment(safe), safe);
+	const label = labelUserSegment(safe);
+	trainClassifier(data.classifier, label, safe);
+	if (!data.ftrl || typeof data.ftrl !== "object" || !data.ftrl.models) data.ftrl = emptyFtrlClassifier();
+	ftrlTrain(data.ftrl, label, safe);
 }
 
 function atomicWrite(path: string, text: string): void {
@@ -263,6 +276,7 @@ export function loadDevLearning(home = homedir()): DevLearningData {
 			typeof (value as { docs?: unknown }).docs === "number" &&
 			isObject((value as { categories?: unknown }).categories),
 	);
+	const ftrl = safeReadJson<FtrlMulticlass>(storePath(home, "ftrl.json"), emptyFtrlClassifier(), isObject);
 	const isRecord = (value: unknown): value is Record<string, unknown> =>
 		value !== null && typeof value === "object" && !Array.isArray(value);
 	const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -383,6 +397,7 @@ export function loadDevLearning(home = homedir()): DevLearningData {
 		pinnedRules: cleanRules,
 		params: cleanParams,
 		classifier: cleanClassifier,
+		ftrl: normalizeFtrlClassifier(ftrl),
 	};
 }
 
@@ -395,6 +410,12 @@ export function saveDevLearning(data: DevLearningData, home = homedir()): void {
 	atomicWrite(storePath(home, "rules.json"), JSON.stringify(data.pinnedRules));
 	atomicWrite(storePath(home, "params.json"), JSON.stringify(data.params));
 	atomicWrite(storePath(home, "classifier.json"), JSON.stringify(data.classifier));
+	atomicWrite(storePath(home, "ftrl.json"), JSON.stringify(data.ftrl ?? emptyFtrlClassifier()));
+	try {
+		syncLearningToSqlite(devLearningRoot(home), data);
+	} catch {
+		void 0;
+	}
 }
 
 export function clearDevLearning(home = homedir()): void {
@@ -409,6 +430,7 @@ export function clearDevLearning(home = homedir()): void {
 			"rules.json",
 			"params.json",
 			"classifier.json",
+			"ftrl.json",
 		]) {
 			const path = join(root, name);
 			if (existsSync(path)) {
@@ -419,7 +441,9 @@ export function clearDevLearning(home = homedir()): void {
 							? "[]"
 							: name === "classifier.json"
 								? JSON.stringify(emptyClassifier())
-								: "{}",
+								: name === "ftrl.json"
+									? JSON.stringify(emptyFtrlClassifier())
+									: "{}",
 						"utf8",
 					);
 				} catch {
@@ -448,6 +472,7 @@ export function clearDevLearning(home = homedir()): void {
 		} catch {
 			void 0;
 		}
+		removeSqliteStore(root);
 	});
 }
 
@@ -951,7 +976,11 @@ export function recordDevRun(input: {
 		const signalError = signals.some((signal) => /(^|[:\s])(error|fail(?:ed|ure)?|exception)\b/i.test(signal));
 		const ok = input.reason === "completed" && !signalError && !/\b(fail(?:ed|ure)?|error|exception)\b/i.test(report);
 		const trackStrategy = input.trackStrategy !== false;
-		const arm = input.arm ?? (trackStrategy ? selectStrategy(data, prompt, `${input.agent}:${Date.now()}`) : undefined);
+		const arm =
+			input.arm ??
+			(trackStrategy
+				? selectStrategy(data, prompt, `${input.agent}:${data.episodes.length}:${prompt.slice(0, 64)}`)
+				: undefined);
 		if (trackStrategy && arm) rewardStrategy(data, input.prompt, arm, ok ? 1 : 0.15);
 		for (const sample of input.styleSamples ?? []) {
 			observeStyle(data, sample.lang, detectStyleFeatures(sample.text));
@@ -1011,6 +1040,18 @@ export function classifyDevText(home: string, text: string): { category: string;
 	const data = loadDevLearning(home);
 	const result = classifyText(data.classifier, text);
 	return { category: result.category, confidence: result.confidence };
+}
+
+export function classifyDevTextFtrl(home: string, text: string): { category: string; confidence: number } {
+	const data = loadDevLearning(home);
+	const result = ftrlClassify(data.ftrl ?? emptyFtrlClassifier(), text);
+	return { category: result.category, confidence: result.confidence };
+}
+
+export function devFtrlSummary(home = homedir()): string {
+	const data = loadDevLearning(home);
+	const stats = ftrlModelStats(data.ftrl ?? emptyFtrlClassifier());
+	return `ftrl docs=${stats.docs} categories=${stats.categories} weights=${stats.weights}`;
 }
 
 export interface DevArmReplayStat {
@@ -1107,6 +1148,7 @@ export function devLearningSummary(home = homedir()): string {
 		`bandit contexts: ${Object.keys(data.bandit).length}`,
 		`params: ${Object.keys(data.params).length}`,
 		`classifier docs: ${data.classifier.docs}`,
+		`ftrl docs: ${data.ftrl?.docs ?? 0}`,
 	].join(" · ");
 }
 

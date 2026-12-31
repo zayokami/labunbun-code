@@ -2,10 +2,12 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { listProposals } from "./dev-distill.ts";
+import { emptyFtrlClassifier, ftrlModelStats } from "./dev-ftrl.ts";
 import { BUILTIN_REGRESSION_CASES, BUILTIN_RULES, loadHeuristicStore, runRegressionCases } from "./dev-heuristics.ts";
 import { buildDevPlaybookPlan, devLearningRoot, loadDevLearning, replayDevEpisodes } from "./dev-learning.ts";
 import { DurableRunStore } from "./dev-runtime.ts";
 import { DEV_SEAT_IDS, devGateEnabled, devSeatSpecs } from "./dev-seats.ts";
+import { checkSqliteIntegrity, sqliteRuleOutcomeStats, sqliteStoreStats } from "./dev-store.ts";
 
 export interface DevDoctorCheck {
 	name: string;
@@ -71,6 +73,38 @@ export function runDevDoctor(home = homedir(), options: { now?: number } = {}): 
 				`episodes=${data.episodes.length} pitfalls=${Object.keys(data.pitfalls).length} prefs=${Object.keys(data.prefs).length}`,
 			);
 		}
+	});
+	guard("ftrl", () => {
+		const current = data ?? loadDevLearning(home);
+		const stats = ftrlModelStats(current.ftrl ?? emptyFtrlClassifier());
+		if (stats.docs === 0) {
+			add("ftrl", "ok", "online linear model not trained yet");
+		} else if (stats.categories === 0) {
+			add("ftrl", "warn", `docs=${stats.docs} but no category models`);
+		} else {
+			add("ftrl", "ok", `docs=${stats.docs} categories=${stats.categories} weights=${stats.weights}`);
+		}
+	});
+	guard("sqlite", () => {
+		const integrity = checkSqliteIntegrity(root);
+		if (!integrity.ok) {
+			add("sqlite", "fail", `integrity check failed: ${integrity.detail}`);
+			return;
+		}
+		const stats = sqliteStoreStats(root);
+		if (!stats.exists) {
+			add("sqlite", "ok", "mirror not initialized yet");
+			return;
+		}
+		const outcomes = Object.values(sqliteRuleOutcomeStats(root)).reduce(
+			(total, entry) => total + entry.successes + entry.failures,
+			0,
+		);
+		add(
+			"sqlite",
+			"ok",
+			`schema=${stats.schemaVersion} episodes=${stats.episodes} prefs=${stats.prefs} rule_outcomes=${outcomes} synced=${stats.syncedAt}`,
+		);
 	});
 	guard("rules", () => {
 		const store = loadHeuristicStore(root);

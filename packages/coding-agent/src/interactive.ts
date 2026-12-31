@@ -251,6 +251,7 @@ import {
 import {
 	buildDevPlaybook,
 	classifyDevText,
+	classifyDevTextFtrl,
 	clearDevLearning,
 	createDevSessionRecorder,
 	devLearningRoot,
@@ -264,6 +265,8 @@ import {
 import { minePrinciples } from "./dev-mining.ts";
 import { DurableRunStore, DurableWorker } from "./dev-runtime.ts";
 import { DEV_SEAT_IDS, devGateEnabled, isDevSeatId } from "./dev-seats.ts";
+import { checkSqliteIntegrity, querySqliteEpisodes, sqliteStoreStats } from "./dev-store.ts";
+import { formatDecisionTree, mineTreeRulesFromEpisodes } from "./dev-tree.ts";
 import { errorRemedy } from "./error-remedy.ts";
 import { createExitGuard } from "./exit-guard.ts";
 import { sessionToMarkdown } from "./export-session.ts";
@@ -4603,7 +4606,45 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 			return;
 		}
 		const result = classifyDevText(devHome, text);
-		pushInfo(ctx.handle, `Category: ${result.category} (confidence ${(result.confidence * 100).toFixed(1)}%)`);
+		const linear = classifyDevTextFtrl(devHome, text);
+		pushInfo(
+			ctx.handle,
+			`Category: ${result.category} (confidence ${(result.confidence * 100).toFixed(1)}%)\nFTRL: ${linear.category} (${(linear.confidence * 100).toFixed(1)}%)`,
+		);
+		return;
+	}
+	if (sub === "tree") {
+		const data = loadDevLearning(devHome);
+		const mined = mineTreeRulesFromEpisodes(data.episodes, {});
+		if (mined.samples.length === 0) {
+			pushInfo(ctx.handle, "No outcome episodes to mine.");
+			return;
+		}
+		const rules = mined.rules.length > 0 ? `\nmined rules: ${mined.rules.map((rule) => rule.id).join(", ")}` : "";
+		pushInfo(ctx.handle, `${formatDecisionTree(mined.tree)}${rules}`);
+		return;
+	}
+	if (sub === "episodes") {
+		const query = [target, ...rest].filter(Boolean).join(" ").trim();
+		const rows = querySqliteEpisodes(devLearningRoot(devHome), { search: query || undefined, limit: 20 });
+		if (rows.length === 0) {
+			pushInfo(ctx.handle, "No matching episodes in the SQLite mirror.");
+			return;
+		}
+		const lines = rows.map((row) => {
+			const outcome = typeof row.ok === "boolean" ? (row.ok ? "ok" : "fail") : "unrated";
+			return `${row.id} [${row.agent}/${outcome}] ${row.prompt.slice(0, 80)}`;
+		});
+		pushInfo(ctx.handle, lines.join("\n"));
+		return;
+	}
+	if (sub === "db") {
+		const stats = sqliteStoreStats(devLearningRoot(devHome));
+		const integrity = checkSqliteIntegrity(devLearningRoot(devHome));
+		pushInfo(
+			ctx.handle,
+			`sqlite: exists=${stats.exists} schema=${stats.schemaVersion} episodes=${stats.episodes} prefs=${stats.prefs} pitfalls=${stats.pitfalls} params=${stats.params} bandit=${stats.bandit} rules=${stats.pinnedRules} outcomes=${stats.ruleOutcomes} integrity=${integrity.ok ? "ok" : integrity.detail}`,
+		);
 		return;
 	}
 	if (sub === "pitfalls") {
@@ -4665,7 +4706,7 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	}
 	pushInfo(
 		ctx.handle,
-		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|rules|activate|shadow|retire|feedback|explain|replay|doctor|compile|classify|forget|mine|learn|distill|proposals|adopt|reject",
+		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|rules|activate|shadow|retire|feedback|explain|replay|doctor|compile|classify|tree|episodes|db|forget|mine|learn|distill|proposals|adopt|reject",
 	);
 }
 
