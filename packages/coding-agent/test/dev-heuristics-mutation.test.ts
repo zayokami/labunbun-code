@@ -181,8 +181,7 @@ describe("command-correction mutation testing", () => {
 	const corrections: Array<[string, string]> = [
 		["git stauts", "git status"],
 		["git comit", "git commit"],
-		["git checkuot", "git checkout"],
-		["git rebsae", "git rebase"],
+		["git comit --amend", "git commit --amend"],
 		["bun instal", "bun install"],
 		["bun tset", "bun test"],
 		["npm instal", "npm install"],
@@ -204,6 +203,12 @@ describe("command-correction mutation testing", () => {
 	test("mutant commands with no unique close target are left untouched", () => {
 		for (const input of ["git zzzzzz", "bun qqqqq", "cargo xyzxyz", "definitelynotacommand --help"]) {
 			expect(correctCommand(input)).toBeUndefined();
+		}
+	});
+
+	test("typos that would resolve to dangerous subcommands are never auto-corrected", () => {
+		for (const input of ["git checkuot", "git rebsae", "git cleen -fd", "git pusj", "bun publsh"]) {
+			expect(correctCommand(input), input).toBeUndefined();
 		}
 	});
 

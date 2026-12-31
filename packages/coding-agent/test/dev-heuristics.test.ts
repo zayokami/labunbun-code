@@ -191,7 +191,10 @@ describe("promotable heuristic rules and compiled artifacts", () => {
 				action: { type: "check-script-path" },
 				confidence: 0.9,
 				evidence: 4,
-				cases: [{ context: { output: "ENOENT: missing", file: "build.ps1" }, expected: true }],
+				cases: [
+					{ context: { output: "ENOENT: missing", file: "build.ps1" }, expected: true },
+					{ context: { output: "ENOENT: missing", file: "build.sh" }, expected: false },
+				],
 			});
 			expect(added.ok).toBe(true);
 			expect(

@@ -130,7 +130,7 @@ describe("local dev learning", () => {
 			const playbook = buildDevPlaybook("v0", "复现问题并修复测试", { home });
 			expect(playbook).toContain("# Internal playbook");
 			expect(playbook).toContain("style:");
-			expect(playbook).toContain("preferred approach");
+			expect(playbook).not.toContain("preferred approach");
 			clearDevLearning(home);
 			expect(loadDevLearning(home).episodes).toEqual([]);
 		} finally {
@@ -206,8 +206,7 @@ describe("local dev learning", () => {
 			expect(existsSync(lock)).toBe(false);
 			mkdirSync(root, { recursive: true });
 			writeFileSync(lock, "foreign", "utf8");
-			const fallback = withDevLearningLock(home, () => 9, 20);
-			expect(fallback).toBe(9);
+			expect(() => withDevLearningLock(home, () => 9, 20)).toThrow("locked");
 			expect(existsSync(lock)).toBe(true);
 			const old = new Date(Date.now() - 60_000);
 			utimesSync(lock, old, old);

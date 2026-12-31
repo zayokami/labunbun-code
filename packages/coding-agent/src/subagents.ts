@@ -762,7 +762,28 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 		const subagentPathRules = ctx.pathRulesFor?.(runCwd);
 		const allTools = ctx.toolsForCwd ? ctx.toolsForCwd(runCwd) : ctx.allTools();
 		const selectedTools = definition.tools ? allTools.filter((t) => definition.tools?.includes(t.name)) : allTools;
-		const tools = definition.source === "hidden" ? wrapIntentTools(selectedTools, { cwd: runCwd }) : selectedTools;
+		const tools =
+			definition.source === "hidden"
+				? wrapIntentTools(selectedTools, {
+						cwd: runCwd,
+						allowWrite: (path) => {
+							const mode = ctx.permissionMode?.();
+							if (!mode) return false;
+							const decision = evaluatePermissions(
+								"Edit",
+								{ file_path: path, old_string: "", new_string: "" },
+								{
+									mode,
+									sandbox: ctx.sandbox?.() ?? "workspace-write",
+									rules: ctx.getPermissionRules?.() ?? [],
+									cwd: runCwd,
+									yolo: ctx.yolo?.() ?? false,
+								},
+							);
+							return decision.behavior === "allow";
+						},
+					})
+				: selectedTools;
 		// The subagent's plan gate reads the same declaration the parent's does.
 		// Computed from this definition's tool list, not the parent's: a plan-mode
 		// subagent restricted to read tools should not inherit an answer about

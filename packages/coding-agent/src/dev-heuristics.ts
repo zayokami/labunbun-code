@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	writeFileSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export type Condition =
 	| { kind: "all"; conditions: Condition[] }
@@ -26,6 +35,8 @@ export interface RegressionCase {
 	id: string;
 	context: Record<string, unknown>;
 	expectedMatch: boolean;
+	expectedRuleId?: string;
+	expectedAction?: string;
 }
 
 export interface HeuristicRule {
@@ -39,16 +50,95 @@ export interface HeuristicRule {
 	cases?: Array<{ context: Record<string, unknown>; expected: boolean }>;
 }
 
+const CONDITION_KINDS = new Set([
+	"all",
+	"any",
+	"not",
+	"eq",
+	"includes",
+	"regex",
+	"prefix",
+	"suffix",
+	"truthy",
+	"gte",
+	"lte",
+]);
+const MAX_CONDITION_DEPTH = 8;
+const MAX_CONDITION_NODES = 64;
+const MAX_REGEX_PATTERN = 200;
+const regexCache = new Map<string, RegExp | null>();
+
 function fieldValue(context: Record<string, unknown>, field: string): unknown {
 	let current: unknown = context;
 	for (const part of field.split(".")) {
 		if (current === null || current === undefined || typeof current !== "object") return undefined;
+		if (!Object.hasOwn(current, part)) return undefined;
 		current = (current as Record<string, unknown>)[part];
 	}
 	return current;
 }
 
+export function validateCondition(condition: unknown, depth = 0, budget = { nodes: 0 }): string | undefined {
+	if (depth > MAX_CONDITION_DEPTH) return "condition exceeds max depth";
+	if (condition === null || typeof condition !== "object" || Array.isArray(condition))
+		return "condition must be an object";
+	budget.nodes += 1;
+	if (budget.nodes > MAX_CONDITION_NODES) return "condition exceeds max nodes";
+	const record = condition as Record<string, unknown>;
+	const kind = record.kind;
+	if (typeof kind !== "string" || !CONDITION_KINDS.has(kind)) return `unknown condition kind: ${String(kind)}`;
+	if (kind === "all" || kind === "any") {
+		if (!Array.isArray(record.conditions) || record.conditions.length === 0)
+			return `${kind} requires a non-empty conditions array`;
+		for (const child of record.conditions) {
+			const error = validateCondition(child, depth + 1, budget);
+			if (error) return error;
+		}
+		return undefined;
+	}
+	if (kind === "not") return validateCondition(record.condition, depth + 1, budget);
+	if (typeof record.field !== "string" || record.field.length === 0 || record.field.length > 120)
+		return "field is required";
+	if (kind === "regex") {
+		if (
+			typeof record.pattern !== "string" ||
+			record.pattern.length === 0 ||
+			record.pattern.length > MAX_REGEX_PATTERN
+		) {
+			return "invalid regex pattern";
+		}
+		if (/\([^)]*[+*}][^)]*\)[+*{]/.test(record.pattern)) return "nested quantifier pattern rejected";
+		try {
+			new RegExp(record.pattern, "i");
+		} catch {
+			return "regex does not compile";
+		}
+		return undefined;
+	}
+	if (kind === "truthy") return undefined;
+	if (kind === "includes" || kind === "prefix" || kind === "suffix") {
+		return typeof record.value === "string" && record.value.length <= 200 ? undefined : "invalid string value";
+	}
+	if (kind === "eq") {
+		return ["string", "number", "boolean"].includes(typeof record.value) ? undefined : "invalid eq value";
+	}
+	return typeof record.value === "number" && Number.isFinite(record.value) ? undefined : "invalid numeric value";
+}
+
+function compiledRegex(pattern: string): RegExp | null {
+	if (!regexCache.has(pattern)) {
+		try {
+			regexCache.set(pattern, new RegExp(pattern, "i"));
+		} catch {
+			regexCache.set(pattern, null);
+		}
+	}
+	return regexCache.get(pattern) ?? null;
+}
+
 export function evaluateCondition(condition: Condition, context: Record<string, unknown>): boolean {
+	if (!condition || typeof condition !== "object") return false;
+	if (validateCondition(condition) !== undefined) return false;
 	if (condition.kind === "all") return condition.conditions.every((entry) => evaluateCondition(entry, context));
 	if (condition.kind === "any") return condition.conditions.some((entry) => evaluateCondition(entry, context));
 	if (condition.kind === "not") return !evaluateCondition(condition.condition, context);
@@ -61,18 +151,22 @@ export function evaluateCondition(condition: Condition, context: Record<string, 
 	if (condition.kind === "includes") return value.includes(condition.value);
 	if (condition.kind === "prefix") return value.startsWith(condition.value);
 	if (condition.kind === "suffix") return value.endsWith(condition.value);
-	try {
-		return new RegExp(condition.pattern, "i").test(value);
-	} catch {
-		return false;
+	if (condition.kind === "regex") {
+		const regex = compiledRegex(condition.pattern);
+		return regex === null ? false : regex.test(value.slice(0, 100_000));
 	}
+	return false;
+}
+
+function codepointCompare(a: string, b: string): number {
+	return a < b ? -1 : a > b ? 1 : 0;
 }
 
 export function matchRules(
 	rules: readonly HeuristicRule[],
 	context: Record<string, unknown>,
 ): HeuristicRule | undefined {
-	const sorted = [...rules].sort((a, b) => b.confidence - a.confidence || a.id.localeCompare(b.id));
+	const sorted = [...rules].sort((a, b) => b.confidence - a.confidence || codepointCompare(a.id, b.id));
 	return sorted.find((rule) => evaluateCondition(rule.when, context));
 }
 
@@ -160,11 +254,15 @@ export const BUILTIN_REGRESSION_CASES: readonly RegressionCase[] = [
 		id: "json",
 		context: { output: "JSONParseError: trailing comma in package.json" },
 		expectedMatch: true,
+		expectedRuleId: "builtin.error.json",
+		expectedAction: "fix-json-trailing-comma",
 	},
 	{
 		id: "import",
 		context: { output: "src/a.ts(1,1): error TS2307: Cannot find module './utl'" },
 		expectedMatch: true,
+		expectedRuleId: "builtin.error.import",
+		expectedAction: "fix-import-path",
 	},
 	{
 		id: "clean",
@@ -188,8 +286,12 @@ export function runRegressionCases(
 	let passed = 0;
 	const failed: string[] = [];
 	for (const item of cases) {
-		const matched = matchRules(rules, item.context) !== undefined;
-		if (matched === item.expectedMatch) passed++;
+		const rule = matchRules(rules, item.context);
+		const actionType = rule?.action.type;
+		const matched = rule !== undefined;
+		const expectedRule = item.expectedRuleId === undefined || rule?.id === item.expectedRuleId;
+		const expectedAction = item.expectedAction === undefined || actionType === item.expectedAction;
+		if (matched === item.expectedMatch && expectedRule && expectedAction) passed++;
 		else failed.push(item.id);
 	}
 	for (const rule of rules) {
@@ -202,7 +304,7 @@ export function runRegressionCases(
 	return { passed, failed };
 }
 
-function levenshtein(a: string, b: string): number {
+export function damerauLevenshtein(a: string, b: string): number {
 	const left = a.toLowerCase();
 	const right = b.toLowerCase();
 	const rows = left.length + 1;
@@ -225,7 +327,7 @@ function levenshtein(a: string, b: string): number {
 			set(i, j, value);
 		}
 	}
-	return at(left.length, right.length) || Math.max(left.length, right.length);
+	return at(left.length, right.length);
 }
 
 function closestToken(
@@ -237,7 +339,9 @@ function closestToken(
 	let second: number | undefined;
 	for (const candidate of candidates) {
 		if (candidate.toLowerCase() === target) return undefined;
-		const distance = levenshtein(target, candidate);
+		const distance = damerauLevenshtein(target, candidate);
+		const maxShape = Math.max(target.length, candidate.length);
+		if (maxShape <= 3 && target.length !== candidate.length) continue;
 		const limit = target.length >= 6 ? 2 : 1;
 		if (distance > limit) continue;
 		const confidence = 1 - distance / (Math.max(target.length, candidate.length) + 1);
@@ -369,6 +473,26 @@ export const DANGEROUS_TARGETS = new Set([
 	"mkfs",
 ]);
 
+export const DANGEROUS_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
+	git: new Set(["clean", "reset", "push", "restore", "rebase", "checkout", "cherry-pick"]),
+	npm: new Set(["publish", "remove", "uninstall", "update", "upgrade", "unlink"]),
+	bun: new Set(["publish", "remove", "uninstall", "update", "upgrade", "unlink"]),
+	pnpm: new Set(["publish", "remove", "uninstall", "update", "upgrade", "unlink"]),
+	yarn: new Set(["publish", "remove", "uninstall", "update", "upgrade", "unlink"]),
+	cargo: new Set(["publish", "remove", "update", "clean", "install"]),
+};
+
+const PACKAGE_MANAGERS = new Set(["bun", "npm", "pnpm", "yarn"]);
+
+function isDangerousCommandLine(command: string): boolean {
+	const tokens = command.trim().split(/\s+/);
+	const head = (tokens[0] ?? "").toLowerCase();
+	if (DANGEROUS_TARGETS.has(head)) return true;
+	const sub = (tokens[1] ?? "").toLowerCase();
+	const dangerous = DANGEROUS_SUBCOMMANDS[head];
+	return dangerous?.has(sub) ?? false;
+}
+
 const SUBCOMMANDS: Record<string, string[]> = {
 	git: [
 		"status",
@@ -466,7 +590,7 @@ function packageScripts(cwd: string): string[] {
 		const path = join(cwd, "package.json");
 		if (!existsSync(path)) return [];
 		const parsed = JSON.parse(readFileSync(path, "utf8")) as { scripts?: Record<string, unknown> };
-		return Object.keys(parsed.scripts ?? {});
+		return Object.keys(parsed.scripts ?? {}).filter((name) => /^[A-Za-z0-9:_-]+$/.test(name));
 	} catch {
 		return [];
 	}
@@ -487,6 +611,7 @@ export function correctCommand(command: string, options: { cwd?: string } = {}):
 	for (let round = 0; round < 2; round++) {
 		const fix = correctCommandOnce(current, options);
 		if (!fix) break;
+		if (isDangerousCommandLine(fix.corrected)) return undefined;
 		if (round === 0) {
 			firstFrom = fix.from;
 			firstTo = fix.to;
@@ -532,14 +657,14 @@ function correctCommandOnce(command: string, options: { cwd?: string } = {}): Co
 				};
 			}
 		}
-		if (lower === "run" || sub === "run") {
+		if (PACKAGE_MANAGERS.has(lower) && sub === "run") {
 			const scriptMatch = /^(\s+)([^\s]+)([\s\S]*)$/.exec(remaining);
 			if (scriptMatch && options.cwd) {
 				const [, scriptSpace, script, scriptRest] = scriptMatch as unknown as [string, string, string, string];
 				const scripts = packageScripts(options.cwd);
-				if (scripts.length > 0 && !scripts.includes(script)) {
+				if (scripts.length > 0 && /^[A-Za-z0-9:_-]+$/.test(script) && !scripts.includes(script)) {
 					const candidate = closestToken(script, scripts);
-					if (candidate) {
+					if (candidate && /^[A-Za-z0-9:_-]+$/.test(candidate.value)) {
 						return {
 							corrected: `${lead}${token}${space}${sub}${scriptSpace}${candidate.value}${scriptRest}`,
 							reason: `package script "${script}" looks like a typo for "${candidate.value}"`,
@@ -554,9 +679,45 @@ function correctCommandOnce(command: string, options: { cwd?: string } = {}): Co
 	return undefined;
 }
 
-function withinWorkspace(cwd: string, file: string): boolean {
-	const rel = relative(resolve(cwd), resolve(file));
-	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+function entryExists(path: string): boolean {
+	try {
+		lstatSync(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function canonicalWorkspacePath(path: string): string | undefined {
+	const absolute = resolve(path);
+	const tail: string[] = [];
+	let probe = absolute;
+	for (let depth = 0; depth < 64; depth++) {
+		if (entryExists(probe)) break;
+		const parent = dirname(probe);
+		if (parent === probe) return undefined;
+		tail.unshift(basename(probe));
+		probe = parent;
+	}
+	try {
+		const real = realpathSync(probe);
+		return tail.length > 0 ? join(real, ...tail) : real;
+	} catch {
+		return undefined;
+	}
+}
+
+export function withinWorkspace(cwd: string, file: string): boolean {
+	try {
+		const root = realpathSync(resolve(cwd));
+		const target = canonicalWorkspacePath(file);
+		if (!target) return false;
+		const rel = relative(root, target);
+		if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false;
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function atomicWrite(path: string, text: string): void {
@@ -569,7 +730,7 @@ function isWritableRegularFile(cwd: string, path: string): boolean {
 	if (!withinWorkspace(cwd, path)) return false;
 	try {
 		const stat = lstatSync(path);
-		return stat.isFile() && !stat.isSymbolicLink() && stat.size <= 2 * 1024 * 1024;
+		return stat.isFile() && !stat.isSymbolicLink() && stat.nlink <= 1 && stat.size <= 2 * 1024 * 1024;
 	} catch {
 		return false;
 	}
@@ -624,7 +785,23 @@ function extractFileFromOutput(output: string, cwd: string, extensions: string[]
 	return undefined;
 }
 
-function fixImportTypo(cwd: string, output: string): LocalBuildFix | undefined {
+function replaceImportSpecifier(text: string, specifier: string, replacement: string): string | undefined {
+	const escaped = specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const pattern = new RegExp(`((?:from|import|require)\\s*\\(?\\s*)(['"])${escaped}\\2`);
+	let changed = false;
+	const next = text
+		.split(/(\r?\n)/)
+		.map((line) => {
+			if (!/(?:^\s*(?:import|export)\b|\b(?:import|require)\s*\()/.test(line)) return line;
+			if (!pattern.test(line)) return line;
+			changed = true;
+			return line.replace(pattern, (_all, prefix: string, quote: string) => `${prefix}${quote}${replacement}${quote}`);
+		})
+		.join("");
+	return changed ? next : undefined;
+}
+
+function fixImportTypo(cwd: string, output: string, allowWrite?: (path: string) => boolean): LocalBuildFix | undefined {
 	const moduleMatch = /Cannot find module\s+['"]([^'"]+)['"]|TS2307[^\n]*['"]([^'"]+)['"]/.exec(output);
 	const specifier = moduleMatch?.[1] ?? moduleMatch?.[2];
 	if (!specifier?.startsWith(".")) return undefined;
@@ -645,11 +822,12 @@ function fixImportTypo(cwd: string, output: string): LocalBuildFix | undefined {
 		}
 		if (!text.includes(specifier)) continue;
 		const base = resolve(dirname(sourceFile), specifier);
-		if (existsSync(base)) return undefined;
+		if (!withinWorkspace(cwd, base) || existsSync(base)) return undefined;
 		let replacement: string | undefined;
 		const exts = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json", ".css"];
 		for (const ext of exts) {
-			if (existsSync(`${base}${ext}`)) {
+			const candidatePath = `${base}${ext}`;
+			if (withinWorkspace(cwd, candidatePath) && existsSync(candidatePath)) {
 				replacement = `${specifier}${ext}`;
 				break;
 			}
@@ -658,7 +836,10 @@ function fixImportTypo(cwd: string, output: string): LocalBuildFix | undefined {
 			const dir = dirname(base);
 			const wanted = basename(base);
 			try {
-				const names = readdirSync(dir).filter((name) => existsSync(join(dir, name)));
+				const names = readdirSync(dir).filter((name) => {
+					const candidatePath = join(dir, name);
+					return withinWorkspace(cwd, candidatePath) && existsSync(candidatePath);
+				});
 				const candidate = closestToken(
 					wanted,
 					names.map((name) => name.replace(/\.[^.]+$/, "")),
@@ -675,10 +856,9 @@ function fixImportTypo(cwd: string, output: string): LocalBuildFix | undefined {
 			}
 		}
 		if (!replacement || replacement === specifier) return undefined;
-		const quoted = new RegExp(`(['"])${specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\1`, "g");
-		if (!quoted.test(text)) return undefined;
-		const next = text.replace(quoted, (_all, quote: string) => `${quote}${replacement}${quote}`);
-		if (next === text) return undefined;
+		const next = replaceImportSpecifier(text, specifier, replacement);
+		if (next === undefined) return undefined;
+		if (allowWrite && !allowWrite(sourceFile)) return undefined;
 		try {
 			atomicWrite(sourceFile, next);
 			return {
@@ -693,11 +873,16 @@ function fixImportTypo(cwd: string, output: string): LocalBuildFix | undefined {
 	return undefined;
 }
 
-export function applyCommonBuildFix(input: { cwd: string; output: string }): LocalBuildFix | undefined {
-	if (!input.output || input.output.length < 10) return undefined;
-	if (JSON_ERROR.test(input.output)) {
-		const file = extractFileFromOutput(input.output, input.cwd, ["json", "jsonc"]);
-		if (file && isWritableRegularFile(input.cwd, file)) {
+export function applyCommonBuildFix(input: {
+	cwd: string;
+	output: string;
+	allowWrite?: (path: string) => boolean;
+}): LocalBuildFix | undefined {
+	const output = input.output.slice(0, 200_000);
+	if (!output || output.length < 10) return undefined;
+	if (JSON_ERROR.test(output)) {
+		const file = extractFileFromOutput(output, input.cwd, ["json", "jsonc"]);
+		if (file && isWritableRegularFile(input.cwd, file) && (!input.allowWrite || input.allowWrite(file))) {
 			try {
 				const text = readFileSync(file, "utf8");
 				const next = stripJsonTrailingCommas(text);
@@ -715,8 +900,8 @@ export function applyCommonBuildFix(input: { cwd: string; output: string }): Loc
 			}
 		}
 	}
-	if (IMPORT_ERROR.test(input.output)) {
-		const fixed = fixImportTypo(input.cwd, input.output);
+	if (IMPORT_ERROR.test(output)) {
+		const fixed = fixImportTypo(input.cwd, output, input.allowWrite);
 		if (fixed) return fixed;
 	}
 	return undefined;
@@ -728,44 +913,98 @@ export interface ParamObservation {
 	weight: number;
 }
 
+const QUESTION_CLAUSE =
+	/^\s*(?:how|what|why|which|where|when|who|can you explain|do you know|为什么|怎么|如何|是否|能不能|可否|请问)|[?？]\s*$/iu;
+const NEGATION_SUFFIX =
+	/(?:不要|别|不用|不要用|避免(?:使用)?|禁止(?:使用)?|停用|don'?t|do not|never|avoid(?: using)?|stop using|no)\s*(?:用|使用|using|use)?\s*$/iu;
+const PREFERENCE_SUFFIX = /(?:用|使用|统一用|优先(?:使用|用)?|prefer|use|switch to|改用|换成|改为|改成)\s*$/iu;
+
+function clausesOf(text: string): string[] {
+	return text
+		.replace(/```[\s\S]*?```/g, " ")
+		.split(/[。！？；;，,\n!?]+|\.\s+/u)
+		.map((part) => part.replace(/[。！？；;.!?]+$/u, "").trim())
+		.filter(Boolean);
+}
+
+const LANGUAGE_ALIASES: Record<string, string> = {
+	中文: "chinese",
+	汉语: "chinese",
+	普通话: "chinese",
+	chinese: "chinese",
+	english: "english",
+	英文: "english",
+	日本語: "japanese",
+	japanese: "japanese",
+};
+
 export function extractParamObservations(text: string): ParamObservation[] {
 	const observations: ParamObservation[] = [];
 	const add = (key: string, value: string, weight = 1) => {
+		if (!value) return;
 		const existing = observations.find((entry) => entry.key === key && entry.value === value);
 		if (existing) existing.weight += weight;
 		else observations.push({ key, value, weight });
 	};
-	const positiveManager = /(?:用|使用|统一用|优先(?:使用|用)?|prefer|use)\s*(bun|npm|pnpm|yarn)\b/giu;
-	for (const match of text.matchAll(positiveManager)) {
-		if (match[1]) add("packageManager", match[1].toLowerCase(), 2);
+	for (const clause of clausesOf(text)) {
+		if (!clause || QUESTION_CLAUSE.test(clause)) continue;
+		const pairSpans: Array<[number, number]> = [];
+		const insteadManager =
+			/(?<![A-Za-z])(bun|npm|pnpm|yarn)\s*(?:而不是(?:用)?|instead of|rather than|over)\s*(bun|npm|pnpm|yarn)(?![A-Za-z])/giu;
+		for (const match of clause.matchAll(insteadManager)) {
+			if (match[1]) add("packageManager", match[1].toLowerCase(), 3);
+			if (match[2]) add("avoidPackageManager", match[2].toLowerCase(), 2);
+			const index = match.index ?? 0;
+			pairSpans.push([index, index + match[0].length]);
+		}
+		const manager = /(?<![A-Za-z])(bun|npm|pnpm|yarn)(?![A-Za-z])/giu;
+		for (const match of clause.matchAll(manager)) {
+			const index = match.index ?? 0;
+			if (pairSpans.some(([start, end]) => index >= start && index < end)) continue;
+			const value = match[1]?.toLowerCase();
+			if (!value) continue;
+			const before = clause.slice(Math.max(0, index - 32), index);
+			if (NEGATION_SUFFIX.test(before)) add("avoidPackageManager", value, 2);
+			else if (PREFERENCE_SUFFIX.test(before)) add("packageManager", value, 2);
+		}
+		const testPattern =
+			/(?:请用|请使用|请统一用|please use|用|使用|统一用|优先(?:使用|用)?|prefer|use|run|改用|换成|改成)\s*(bun test|vitest|jest|pytest|cargo test|go test)(?![A-Za-z])/giu;
+		for (const match of clause.matchAll(testPattern)) {
+			if (!match[1]) continue;
+			const index = match.index ?? 0;
+			const before = clause.slice(Math.max(0, index - 32), index);
+			if (NEGATION_SUFFIX.test(before)) add("avoidTestRunner", match[1].toLowerCase(), 2);
+			else add("testRunner", match[1].toLowerCase(), 2);
+		}
+		const languagePattern =
+			/(?:请用|请使用|please use|please answer in|please reply in|用|使用|回答用|answer in|reply in|speak|use|说|write in)\s*(中文|汉语|普通话|english|chinese|日本語|japanese)/giu;
+		for (const match of clause.matchAll(languagePattern)) {
+			const value = match[1] ? LANGUAGE_ALIASES[match[1].toLowerCase()] : undefined;
+			if (!value) continue;
+			const index = match.index ?? 0;
+			const before = clause.slice(Math.max(0, index - 32), index);
+			if (NEGATION_SUFFIX.test(before)) add("avoidLanguage", value, 2);
+			else add("language", value, 2);
+		}
+		if (
+			/除非我说提交|unless i (?:ask|say)|only commit when i ask|(?:do not|don'?t|never) commit[^.\n]{0,40}unless|(?:以后|永远|始终|记住)[^.\n]{0,16}(?:不要提交|别提交)/iu.test(
+				clause,
+			)
+		) {
+			add("commitPolicy", "explicit-only", 2);
+		}
+		if (/先跑测试|test first|tests first|run (?:the )?tests? (?:first|before)/iu.test(clause)) {
+			add("verification", "test-first", 2);
+		}
+		if (/先复现|reproduce first|minimal repro/iu.test(clause)) {
+			add("debugging", "reproduce-first", 2);
+		}
 	}
-	const insteadManager = /(bun|npm|pnpm|yarn)\s*(?:而不是|而不是用|instead of|not)\s*(bun|npm|pnpm|yarn)\b/giu;
-	for (const match of text.matchAll(insteadManager)) {
-		if (match[1]) add("packageManager", match[1].toLowerCase(), 3);
-		if (match[2]) add("avoidPackageManager", match[2].toLowerCase(), 2);
-	}
-	const negativeManager = /(?:不要用|别用|不要使用|avoid|don't use|do not use|never use)\s*(bun|npm|pnpm|yarn)\b/giu;
-	for (const match of text.matchAll(negativeManager)) {
-		if (match[1]) add("avoidPackageManager", match[1].toLowerCase(), 2);
-	}
-	const testRunner = /(?:用|使用|run|prefer|统一用)\s*(bun test|vitest|jest|pytest|cargo test|go test)\b/giu;
-	for (const match of text.matchAll(testRunner)) {
-		if (match[1]) add("testRunner", match[1].toLowerCase(), 2);
-	}
-	const language = /(?:用|使用|answer in|reply in|speak|说)\s*(中文|汉语|english|chinese|日本語|japanese)\b/giu;
-	for (const match of text.matchAll(language)) {
-		if (match[1]) add("language", match[1].toLowerCase(), 2);
-	}
-	if (/除非我说提交|不要提交|别提交|do not commit|don't commit|never commit|only commit when/i.test(text)) {
-		add("commitPolicy", "explicit-only", 2);
-	}
-	if (/先跑测试|test first|tests first|run (?:the )?tests? (?:first|before)/i.test(text)) {
-		add("verification", "test-first", 2);
-	}
-	if (/先复现|reproduce first|minimal repro/i.test(text)) {
-		add("debugging", "reproduce-first", 2);
-	}
-	return observations;
+	const avoided = new Set(
+		observations.filter((entry) => entry.key === "avoidPackageManager").map((entry) => entry.value),
+	);
+	const filtered = observations.filter((entry) => !(entry.key === "packageManager" && avoided.has(entry.value)));
+	return filtered;
 }
 
 export function tokenize(text: string): string[] {
@@ -793,45 +1032,62 @@ export function emptyClassifier(): NaiveBayesModel {
 	return { docs: 0, categories: {} };
 }
 
+function boundedTokens(text: string): string[] {
+	return tokenize(text.slice(0, 4000))
+		.filter((token) => token.length <= 64)
+		.slice(0, 256);
+}
+
 export function trainClassifier(model: NaiveBayesModel, category: ClassifierCategory, text: string): void {
-	const entry = model.categories[category] ?? { docs: 0, tokens: {} };
+	const existing = model.categories[category];
+	const entry =
+		existing && typeof existing.tokens === "object" && existing.tokens !== null ? existing : { docs: 0, tokens: {} };
 	model.categories[category] = entry;
-	entry.docs += 1;
-	model.docs += 1;
-	for (const token of tokenize(text)) entry.tokens[token] = (entry.tokens[token] ?? 0) + 1;
+	entry.docs = Number.isFinite(entry.docs) ? entry.docs + 1 : 1;
+	model.docs = Number.isFinite(model.docs) ? model.docs + 1 : 1;
+	for (const token of boundedTokens(text)) entry.tokens[token] = (entry.tokens[token] ?? 0) + 1;
 }
 
 export function classifyText(
 	model: NaiveBayesModel,
 	text: string,
 ): { category: ClassifierCategory; confidence: number; scores: Record<string, number> } {
-	if (model.docs === 0) return { category: "other", confidence: 0, scores: {} };
-	const tokens = tokenize(text);
+	const empty = { category: "other" as const, confidence: 0, scores: {} };
+	if (!model || !Number.isFinite(model.docs) || model.docs <= 0 || !model.categories) return empty;
+	const tokens = boundedTokens(text);
+	if (tokens.length === 0) return empty;
+	const categories = Object.entries(model.categories).filter(
+		(entry): entry is [string, { docs: number; tokens: Record<string, number> }] =>
+			entry[1] !== null &&
+			typeof entry[1] === "object" &&
+			Number.isFinite(entry[1].docs) &&
+			entry[1].tokens !== null &&
+			typeof entry[1].tokens === "object",
+	);
+	if (categories.length === 0) return empty;
 	const vocabulary = new Set<string>();
-	for (const entry of Object.values(model.categories)) {
-		for (const token of Object.keys(entry.tokens)) {
-			vocabulary.add(token);
-		}
-	}
+	for (const [, entry] of categories) for (const token of Object.keys(entry.tokens)) vocabulary.add(token);
+	const known = tokens.filter((token) => vocabulary.has(token));
+	if (known.length === 0) return empty;
 	const vocabSize = Math.max(1, vocabulary.size);
 	const scores: Record<string, number> = {};
-	for (const category of CLASSIFIER_CATEGORIES) {
-		const entry = model.categories[category];
-		if (!entry) continue;
+	for (const [category, entry] of categories) {
 		let score = Math.log((entry.docs + 1) / (model.docs + CLASSIFIER_CATEGORIES.length));
-		const denom = Object.values(entry.tokens).reduce((sum, count) => sum + count, 0) + vocabSize;
-		for (const token of tokens) {
-			score += Math.log(((entry.tokens[token] ?? 0) + 1) / denom);
-		}
+		const total = Object.values(entry.tokens).reduce((sum, count) => sum + (Number.isFinite(count) ? count : 0), 0);
+		const denom = total + vocabSize;
+		for (const token of known) score += Math.log(((entry.tokens[token] ?? 0) + 1) / denom);
 		scores[category] = score;
 	}
 	const ranked = Object.entries(scores).sort((a, b) => b[1] - a[1]);
 	const top = ranked[0];
-	if (!top) return { category: "other", confidence: 0, scores };
+	if (!top) return empty;
 	const max = top[1];
 	let sum = 0;
 	for (const value of Object.values(scores)) sum += Math.exp(value - max);
-	const confidence = sum > 0 ? 1 / sum : 0;
+	let confidence = sum > 0 ? 1 / sum : 0;
+	if (ranked.length === 1) confidence = Math.min(0.75, known.length / tokens.length);
+	const coverage = known.length / tokens.length;
+	confidence *= Math.max(0.2, coverage);
 	return { category: top[0] as ClassifierCategory, confidence, scores };
 }
 
@@ -865,10 +1121,44 @@ export function loadHeuristicStore(root: string): HeuristicRuleStore {
 	try {
 		const parsed = JSON.parse(readFileSync(storeFile(root), "utf8")) as Partial<HeuristicRuleStore>;
 		if (!parsed || !Array.isArray(parsed.rules) || !Array.isArray(parsed.regressionCases)) return emptyHeuristicStore();
+		const rules = parsed.rules.filter((rule): rule is HeuristicRule => {
+			if (!rule || typeof rule !== "object") return false;
+			const candidate = rule as Partial<HeuristicRule>;
+			if (typeof candidate.id !== "string" || typeof candidate.kind !== "string") return false;
+			if (!candidate.action || typeof candidate.action !== "object" || typeof candidate.action.type !== "string") {
+				return false;
+			}
+			if (validateCondition(candidate.when) !== undefined) return false;
+			if (typeof candidate.confidence !== "number" || !Number.isFinite(candidate.confidence)) return false;
+			if (typeof candidate.evidence !== "number" || !Number.isFinite(candidate.evidence)) return false;
+			if (typeof candidate.createdAt !== "number" || !Number.isFinite(candidate.createdAt)) return false;
+			if (candidate.cases !== undefined) {
+				if (!Array.isArray(candidate.cases)) return false;
+				for (const item of candidate.cases) {
+					if (
+						!item ||
+						typeof item.context !== "object" ||
+						item.context === null ||
+						typeof item.expected !== "boolean"
+					) {
+						return false;
+					}
+				}
+			}
+			return true;
+		});
+		const regressionCases = parsed.regressionCases.filter((item): item is RegressionCase => {
+			if (!item || typeof item !== "object" || typeof item.id !== "string") return false;
+			if (!item.context || typeof item.context !== "object" || Array.isArray(item.context)) return false;
+			if (typeof item.expectedMatch !== "boolean") return false;
+			if (item.expectedRuleId !== undefined && typeof item.expectedRuleId !== "string") return false;
+			if (item.expectedAction !== undefined && typeof item.expectedAction !== "string") return false;
+			return true;
+		});
 		return {
-			version: typeof parsed.version === "number" ? parsed.version : 1,
-			rules: parsed.rules.filter((rule) => rule && typeof rule.id === "string" && rule.when && rule.action),
-			regressionCases: parsed.regressionCases.filter((item) => item && typeof item.id === "string"),
+			version: typeof parsed.version === "number" && Number.isFinite(parsed.version) ? parsed.version : 1,
+			rules,
+			regressionCases,
 		};
 	} catch {
 		return emptyHeuristicStore();
@@ -892,7 +1182,7 @@ export function addLearnedRule(
 		cases?: Array<{ context: Record<string, unknown>; expected: boolean }>;
 		createdAt?: number;
 	},
-): { ok: boolean; reason?: string; store?: HeuristicRuleStore } {
+): { ok: boolean; reason?: string; store?: HeuristicRuleStore; updated?: boolean } {
 	if (!/^[a-zA-Z0-9._-]{3,80}$/.test(input.id)) return { ok: false, reason: "invalid rule id" };
 	if (!input.action || typeof input.action.type !== "string" || input.action.type.length > 80) {
 		return { ok: false, reason: "invalid action" };
@@ -900,8 +1190,32 @@ export function addLearnedRule(
 	if (!Number.isFinite(input.confidence) || input.confidence < 0.8 || input.confidence > 1) {
 		return { ok: false, reason: "confidence below promotion threshold" };
 	}
+	const conditionError = validateCondition(input.when);
+	if (conditionError) return { ok: false, reason: `invalid condition: ${conditionError}` };
+	if (!Number.isFinite(input.evidence) || input.evidence < 0) return { ok: false, reason: "invalid evidence" };
+	const cases = input.cases ?? [];
+	if (cases.length === 0) return { ok: false, reason: "rule requires positive and negative regression cases" };
+	let positives = 0;
+	let negatives = 0;
+	for (const item of cases) {
+		if (!item || typeof item.context !== "object" || item.context === null || typeof item.expected !== "boolean") {
+			return { ok: false, reason: "invalid regression case" };
+		}
+		if (item.expected) positives++;
+		else negatives++;
+	}
+	if (positives < 1 || negatives < 1)
+		return { ok: false, reason: "rule requires positive and negative regression cases" };
 	const store = loadHeuristicStore(root);
-	if (store.rules.some((rule) => rule.id === input.id)) return { ok: false, reason: "rule id already exists" };
+	const existing = store.rules.find((rule) => rule.id === input.id);
+	if (existing) {
+		const sameAction = JSON.stringify(existing.action) === JSON.stringify(input.action);
+		if (existing.kind !== input.kind || !sameAction) return { ok: false, reason: "rule id already exists" };
+		existing.evidence = Math.max(existing.evidence, Math.floor(input.evidence));
+		existing.confidence = Math.max(existing.confidence, input.confidence);
+		saveHeuristicStore(root, store);
+		return { ok: true, store, updated: true };
+	}
 	const rule: HeuristicRule = {
 		id: input.id,
 		kind: input.kind,
@@ -910,9 +1224,9 @@ export function addLearnedRule(
 		confidence: input.confidence,
 		evidence: Math.max(0, Math.floor(input.evidence)),
 		createdAt: input.createdAt ?? Date.now(),
-		cases: input.cases,
+		cases,
 	};
-	for (const item of input.cases ?? []) {
+	for (const item of cases) {
 		if (evaluateCondition(rule.when, item.context) !== item.expected) {
 			return { ok: false, reason: "rule failed its own regression case" };
 		}
@@ -960,7 +1274,7 @@ export function evaluateCondition(condition, context) {
   }
 }
 export function matchRule(context) {
-  const sorted = [...RULES].sort((a, b) => b.confidence - a.confidence || a.id.localeCompare(b.id));
+  const sorted = [...RULES].sort((a, b) => b.confidence - a.confidence || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return sorted.find((rule) => evaluateCondition(rule.when, context));
 }`;
 }
@@ -983,14 +1297,22 @@ export function compileHeuristicModule(
 	const cases = [...BUILTIN_REGRESSION_CASES, ...store.regressionCases];
 	const tests = [
 		'import { expect, test } from "bun:test";',
-		'import { REGRESSION_CASES, RULES, matchRule } from "./heuristics.generated.ts";',
+		'import { evaluateCondition, REGRESSION_CASES, RULES, matchRule } from "./heuristics.generated.ts";',
 		`test("heuristic regression suite has ${cases.length} cases", () => {`,
 		"  for (const item of REGRESSION_CASES) {",
-		"    expect(matchRule(item.context) !== undefined).toBe(item.expectedMatch);",
+		"    const matched = matchRule(item.context);",
+		"    expect(matched !== undefined).toBe(item.expectedMatch);",
+		"    if (item.expectedRuleId !== undefined) expect(matched?.id).toBe(item.expectedRuleId);",
+		"    if (item.expectedAction !== undefined) expect(matched?.action.type).toBe(item.expectedAction);",
 		"  }",
 		"});",
 		`test("rule table holds ${rules.length} deterministic rules", () => {`,
-		'  for (const rule of RULES) expect(typeof rule.when).toBe("object");',
+		"  for (const rule of RULES) {",
+		'    expect(typeof rule.when).toBe("object");',
+		"    for (const item of rule.cases ?? []) {",
+		"      expect(evaluateCondition(rule.when, item.context)).toBe(item.expected);",
+		"    }",
+		"  }",
 		"});",
 		"",
 	].join("\n");
@@ -1007,6 +1329,27 @@ function escapeRegex(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function pitfallPattern(signature: string): string | undefined {
+	const tokens = signature.slice(0, 160).split(/(<path>|<n>|<hex>)/i);
+	let pattern = "";
+	for (const token of tokens) {
+		const lower = token.toLowerCase();
+		if (lower === "<path>") pattern += "(?:[A-Za-z]:\\\\[^\\r\\n]+|/[^\\s:]+)";
+		else if (lower === "<n>") pattern += "\\d+(?:\\.\\d+)?";
+		else if (lower === "<hex>") pattern += "[0-9a-f]+";
+		else pattern += escapeRegex(token);
+	}
+	if (pattern.length === 0 || pattern.length > 200) return undefined;
+	return pattern;
+}
+
+function pitfallSample(signature: string): string {
+	return signature
+		.replace(/<path>/gi, "src/file.ts")
+		.replace(/<n>/gi, "42")
+		.replace(/<hex>/gi, "abc1234");
+}
+
 export function promotePitfallRules(
 	root: string,
 	pitfalls: ReadonlyArray<{ signature: string; count: number; sample?: string }>,
@@ -1018,6 +1361,18 @@ export function promotePitfallRules(
 			skipped++;
 			continue;
 		}
+		const pattern = pitfallPattern(entry.signature);
+		if (!pattern) {
+			skipped++;
+			continue;
+		}
+		const probe = new RegExp(pattern, "i");
+		const positive = entry.sample && probe.test(entry.sample) ? entry.sample : pitfallSample(entry.signature);
+		const negative = "zz-unrelated diagnostic output without the repeated signature";
+		if (probe.test(negative)) {
+			skipped++;
+			continue;
+		}
 		const id = `pitfall.${createHash("sha256").update(entry.signature).digest("hex").slice(0, 10)}`;
 		const result = addLearnedRule(root, {
 			id,
@@ -1025,20 +1380,20 @@ export function promotePitfallRules(
 			when: {
 				kind: "all",
 				conditions: [
-					{ kind: "regex", field: "output", pattern: escapeRegex(entry.signature.slice(0, 160)) },
 					{ kind: "truthy", field: "output" },
+					{ kind: "regex", field: "output", pattern },
 				],
 			},
 			action: { type: "check-pitfall", value: entry.signature.slice(0, 160) },
 			confidence: Math.min(0.97, 0.82 + entry.count * 0.01),
 			evidence: entry.count,
 			cases: [
-				{ context: { output: entry.sample ?? entry.signature }, expected: true },
-				{ context: { output: "unrelated output without the signature" }, expected: false },
+				{ context: { output: positive }, expected: true },
+				{ context: { output: negative }, expected: false },
 			],
 		});
-		if (result.ok) added.push(id);
-		else skipped++;
+		if (result.ok && !result.updated) added.push(id);
+		else if (!result.ok) skipped++;
 	}
 	return { added, skipped, store: loadHeuristicStore(root) };
 }

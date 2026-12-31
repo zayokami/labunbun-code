@@ -4,6 +4,7 @@ import {
 	existsSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	readFileSync,
 	renameSync,
 	rmSync,
@@ -111,19 +112,6 @@ function storePath(home: string, name: string): string {
 	return join(devLearningRoot(home), name);
 }
 
-function emptyData(): DevLearningData {
-	return {
-		episodes: [],
-		style: {},
-		pitfalls: {},
-		prefs: {},
-		bandit: {},
-		pinnedRules: [],
-		params: {},
-		classifier: emptyClassifier(),
-	};
-}
-
 function quarantine(path: string): void {
 	try {
 		renameSync(path, `${path}.corrupt-${Date.now()}`);
@@ -173,6 +161,7 @@ export function withDevLearningLock<T>(home: string, fn: () => T, timeoutMs = 15
 			}
 		}
 	}
+	if (!held) throw new Error("dev learning store is locked");
 	try {
 		return fn();
 	} finally {
@@ -241,8 +230,9 @@ function observeParams(data: DevLearningData, text: string, now: number): void {
 }
 
 function observeClassifier(data: DevLearningData, text: string): void {
-	if (!isSafeLearnedText(text)) return;
-	trainClassifier(data.classifier, labelUserSegment(text), text);
+	const safe = cleanEpisodeText(text, 4000);
+	if (safe.length < 3 || !isSafeLearnedText(safe)) return;
+	trainClassifier(data.classifier, labelUserSegment(safe), safe);
 }
 
 function atomicWrite(path: string, text: string): void {
@@ -253,7 +243,6 @@ function atomicWrite(path: string, text: string): void {
 }
 
 export function loadDevLearning(home = homedir()): DevLearningData {
-	const base = emptyData();
 	const isArray = (value: unknown) => Array.isArray(value);
 	const isObject = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
 	const episodes = safeReadJson<DevEpisode[]>(storePath(home, "episodes.json"), [], isArray);
@@ -271,15 +260,122 @@ export function loadDevLearning(home = homedir()): DevLearningData {
 			typeof (value as { docs?: unknown }).docs === "number" &&
 			isObject((value as { categories?: unknown }).categories),
 	);
+	const isRecord = (value: unknown): value is Record<string, unknown> =>
+		value !== null && typeof value === "object" && !Array.isArray(value);
+	const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+	const cleanEpisodes = Array.isArray(episodes)
+		? episodes
+				.filter((entry): entry is DevEpisode => isRecord(entry) && typeof entry.id === "string")
+				.map((entry) => ({
+					id: entry.id,
+					at: typeof entry.at === "string" ? entry.at : "",
+					agent: typeof entry.agent === "string" ? entry.agent : "",
+					prompt: typeof entry.prompt === "string" ? entry.prompt.slice(0, 1200) : "",
+					report: typeof entry.report === "string" ? entry.report.slice(0, 1200) : "",
+					reason: typeof entry.reason === "string" ? entry.reason : "",
+					signals: Array.isArray(entry.signals)
+						? entry.signals.filter((signal): signal is string => typeof signal === "string").slice(0, 50)
+						: [],
+				}))
+		: [];
+	const cleanStyle: DevLearningData["style"] = {};
+	if (isRecord(style)) {
+		for (const [language, table] of Object.entries(style)) {
+			if (!isRecord(table)) continue;
+			const cleanTable: Record<string, StyleCell> = {};
+			for (const [feature, cell] of Object.entries(table)) {
+				if (!isRecord(cell) || !finite(cell.total) || !isRecord(cell.counts)) continue;
+				const counts: Record<string, number> = {};
+				for (const [value, count] of Object.entries(cell.counts)) {
+					if (finite(count) && count >= 0) counts[value] = count;
+				}
+				cleanTable[feature] = { counts, total: cell.total };
+			}
+			if (Object.keys(cleanTable).length > 0) cleanStyle[language] = cleanTable;
+		}
+	}
+	const cleanPitfalls: DevLearningData["pitfalls"] = {};
+	if (isRecord(pitfalls)) {
+		for (const [key, value] of Object.entries(pitfalls)) {
+			if (isRecord(value) && typeof value.signature === "string" && finite(value.count) && finite(value.lastSeen)) {
+				cleanPitfalls[key] = {
+					signature: value.signature,
+					sample: typeof value.sample === "string" ? value.sample : "",
+					count: value.count,
+					successes: finite(value.successes) ? value.successes : 0,
+					lastSeen: value.lastSeen,
+				};
+			}
+		}
+	}
+	const cleanPrefs: DevLearningData["prefs"] = {};
+	if (isRecord(prefs)) {
+		for (const [key, value] of Object.entries(prefs)) {
+			if (isRecord(value) && typeof value.text === "string" && finite(value.count) && finite(value.lastSeen)) {
+				cleanPrefs[key] = { text: value.text, count: value.count, lastSeen: value.lastSeen };
+			}
+		}
+	}
+	const cleanParams: DevLearningData["params"] = {};
+	if (isRecord(params)) {
+		for (const [key, table] of Object.entries(params)) {
+			if (!isRecord(table)) continue;
+			const cleanTable: Record<string, ParamEntry> = {};
+			for (const [value, entry] of Object.entries(table)) {
+				if (isRecord(entry) && finite(entry.count) && finite(entry.lastSeen)) {
+					cleanTable[value] = { count: entry.count, lastSeen: entry.lastSeen };
+				}
+			}
+			if (Object.keys(cleanTable).length > 0) cleanParams[key] = cleanTable;
+		}
+	}
+	const cleanBandit: DevLearningData["bandit"] = {};
+	if (isRecord(bandit)) {
+		for (const [ctx, table] of Object.entries(bandit)) {
+			if (!isRecord(table)) continue;
+			const cleanTable: Record<string, BanditCell> = {};
+			for (const [arm, cell] of Object.entries(table)) {
+				if (isRecord(cell) && finite(cell.alpha) && finite(cell.beta) && cell.alpha >= 0 && cell.beta >= 0) {
+					cleanTable[arm] = { alpha: cell.alpha, beta: cell.beta };
+				}
+			}
+			if (Object.keys(cleanTable).length > 0) cleanBandit[ctx] = cleanTable;
+		}
+	}
+	const cleanRules = Array.isArray(pinnedRules)
+		? pinnedRules.filter(
+				(rule): rule is PinnedRule =>
+					isRecord(rule) &&
+					typeof rule.id === "string" &&
+					typeof rule.kind === "string" &&
+					typeof rule.text === "string" &&
+					finite(rule.createdAt) &&
+					isSafeLearnedText(rule.text),
+			)
+		: [];
+	let cleanClassifier = emptyClassifier();
+	if (classifier && isRecord(classifier) && finite(classifier.docs) && isRecord(classifier.categories)) {
+		const categories: NaiveBayesModel["categories"] = {};
+		for (const [category, entry] of Object.entries(classifier.categories)) {
+			if (isRecord(entry) && finite(entry.docs) && isRecord(entry.tokens)) {
+				const tokens: Record<string, number> = {};
+				for (const [token, count] of Object.entries(entry.tokens)) {
+					if (finite(count) && count >= 0 && token.length <= 64) tokens[token] = count;
+				}
+				if (Object.keys(tokens).length > 0) categories[category] = { docs: entry.docs, tokens };
+			}
+		}
+		cleanClassifier = { docs: classifier.docs, categories };
+	}
 	return {
-		episodes: Array.isArray(episodes) ? episodes : base.episodes,
-		style: style && typeof style === "object" ? style : {},
-		pitfalls: pitfalls && typeof pitfalls === "object" ? pitfalls : {},
-		prefs: prefs && typeof prefs === "object" ? prefs : {},
-		bandit: bandit && typeof bandit === "object" ? bandit : {},
-		pinnedRules: Array.isArray(pinnedRules) ? pinnedRules : [],
-		params: params && typeof params === "object" ? params : {},
-		classifier: classifier ?? emptyClassifier(),
+		episodes: cleanEpisodes,
+		style: cleanStyle,
+		pitfalls: cleanPitfalls,
+		prefs: cleanPrefs,
+		bandit: cleanBandit,
+		pinnedRules: cleanRules,
+		params: cleanParams,
+		classifier: cleanClassifier,
 	};
 }
 
@@ -323,6 +419,27 @@ export function clearDevLearning(home = homedir()): void {
 					void 0;
 				}
 			}
+		}
+		for (const name of ["heuristics.json", "distill.json"]) {
+			try {
+				rmSync(join(root, name), { force: true });
+			} catch {
+				void 0;
+			}
+		}
+		for (const name of ["proposals", "compiled"]) {
+			try {
+				rmSync(join(root, name), { recursive: true, force: true });
+			} catch {
+				void 0;
+			}
+		}
+		try {
+			for (const name of readdirSync(root)) {
+				if (name.includes(".corrupt-")) rmSync(join(root, name), { force: true });
+			}
+		} catch {
+			void 0;
 		}
 	});
 }
@@ -430,18 +547,21 @@ export function observeFailure(data: DevLearningData, error: string, now = Date.
 }
 
 export function extractPromptPrefs(data: DevLearningData, text: string, now = Date.now()): void {
-	const parts = redactSecrets(text)
-		.split(/\r?\n|(?<=[.!?。！？；;])\s+/u)
+	const prose = redactSecrets(text)
+		.replace(/```[\s\S]*?```/g, " ")
+		.replace(/`[^`\n]*`/g, " ");
+	const parts = prose
+		.split(/\r?\n|(?<=[。！？；;])|(?<=[.!?])\s+/u)
 		.map((part) => part.replace(/\s+/g, " ").trim())
 		.filter((part) => part.length >= 4 && part.length <= 160);
+	const persistent =
+		/(\b(?:always|never|prefer|remember|avoid|must|don't|do not|from now on|from now on|by default|unless i ask)\b|以后|今后|永远|总是|不要|别用|别再|记住|必须|优先|避免|默认|除非我)/iu;
+	const oneOff = /^(?:please\s+)?(?:fix|debug|check|review|run|open|show|explain|帮我|请|麻烦)(?:\s|$)/iu;
 	for (const part of parts) {
-		if (
-			!/(\b(?:always|never|prefer|remember|avoid|must|use|don't|do not|please|should)\b|不要|别|请|记住|以后|必须|优先|总是|永远|避免|应该)/iu.test(
-				part,
-			)
-		) {
+		if (!persistent.test(part)) continue;
+		if (oneOff.test(part) && !/(不要|别|记住|以后|永远|总是|避免|always|never|prefer|avoid|remember)/iu.test(part))
 			continue;
-		}
+		if (/[?？]$/.test(part)) continue;
 		const textOut = part.slice(0, 160);
 		if (!isSafeLearnedText(textOut)) continue;
 		const rawKey = textOut
@@ -466,15 +586,19 @@ export function extractPromptPrefs(data: DevLearningData, text: string, now = Da
 	for (const [key] of ranked.slice(MAX_PREFS)) delete data.prefs[key];
 }
 
+function hasArmKeyword(text: string, words: string, cjk: string): boolean {
+	return new RegExp(`\\b(?:${words})\\b`, "iu").test(text) || new RegExp(cjk, "u").test(text);
+}
+
 export function armForContext(prompt: string): string {
 	const lower = prompt.toLowerCase();
-	const kind = /\b(explain|why|what|how|review|分析|为什么|怎么|解释)/iu.test(lower) ? "answer" : "change";
-	const scale = /\b(every|all|entire|refactor|rewrite|migrate|所有|全部|重构|迁移)/iu.test(lower)
+	const kind = hasArmKeyword(lower, "explain|why|what|how|review", "分析|为什么|怎么|解释|审查") ? "answer" : "change";
+	const scale = hasArmKeyword(lower, "every|all|entire|refactor|rewrite|migrate", "所有|全部|重构|迁移")
 		? "complex"
 		: prompt.length < 140
 			? "small"
 			: "standard";
-	const error = /\b(error|fail|exception|bug|报错|失败|异常)/iu.test(lower) ? "err" : "ok";
+	const error = hasArmKeyword(lower, "error|fail|exception|bug", "报错|失败|异常") ? "err" : "ok";
 	return `${kind}:${scale}:${error}`;
 }
 
@@ -592,48 +716,75 @@ export function buildDevPlaybookPlan(
 ): DevPlaybookPlan {
 	if (!devGateEnabled()) return { text: "", arm: undefined };
 	const data = loadDevLearning(options.home ?? homedir());
-	const budget = options.budgetChars ?? 900;
+	const budget = Math.max(0, options.budgetChars ?? 900);
 	const lines: string[] = [];
+	const header = "# Internal playbook\n";
+	let used = 0;
+	const push = (line: string): boolean => {
+		const extra = line.length + (lines.length > 0 ? 1 : header.length);
+		if (used + extra > budget) return false;
+		lines.push(line);
+		used += extra;
+		return true;
+	};
 	for (const rule of data.pinnedRules) {
 		if (!isSafeLearnedText(rule.text)) continue;
-		const line = `- rule (${rule.kind}): ${rule.text}`;
-		if (lines.join("\n").length + line.length > budget) break;
-		lines.push(line);
+		if (!push(`- rule (${rule.kind}): ${rule.text}`)) break;
 	}
 	for (const rule of styleRules(data)) {
-		if (lines.join("\n").length + rule.length > budget) break;
-		lines.push(`- style: ${rule}`);
+		if (!push(`- style: ${rule}`)) break;
 	}
 	const pitfalls = Object.values(data.pitfalls)
 		.sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
 		.slice(0, 24);
 	for (const entry of pitfalls) {
 		if (!isSafeLearnedText(entry.signature)) continue;
-		const line = `- pitfall (${entry.count}x): when "${entry.signature}" appears, check the prior fix before retrying.`;
-		if (lines.join("\n").length + line.length > budget) break;
-		if (entry.count >= 2 || tokenOverlap(entry.signature, query) > 0.08) lines.push(line);
+		if (entry.count < 2 && tokenOverlap(entry.signature, query) <= 0.08) continue;
+		push(`- pitfall (${entry.count}x): when "${entry.signature}" appears, check the prior fix before retrying.`);
+	}
+	const avoided = new Map<string, Set<string>>();
+	for (const [key, table] of Object.entries(data.params)) {
+		if (!/^avoid/.test(key)) continue;
+		const base = key.slice(5);
+		const first = base.charAt(0);
+		const positiveKey = first ? first.toLowerCase() + base.slice(1) : base;
+		const values = avoided.get(positiveKey) ?? new Set<string>();
+		for (const [value, entry] of Object.entries(table)) {
+			if (entry.count >= 2) values.add(value.toLowerCase());
+		}
+		avoided.set(positiveKey, values);
+	}
+	for (const [key, table] of Object.entries(data.params)) {
+		const ranked = Object.entries(table).sort((a, b) => b[1].count - a[1].count || b[1].lastSeen - a[1].lastSeen);
+		const top = ranked[0];
+		const second = ranked[1];
+		if (!top || top[1].count < 2) continue;
+		if (second && second[1].count >= top[1].count) continue;
+		if (avoided.get(key)?.has(top[0].toLowerCase())) continue;
+		if (!isSafeLearnedText(`${key}:${top[0]}`)) continue;
+		const avoid = /^avoid/i.test(key);
+		const label = avoid
+			? `- avoid ${key.replace(/^avoid/i, "").replace(/^[A-Z]/, (c) => c.toLowerCase())}`
+			: `- param ${key}`;
+		push(`${label}: ${top[0]} (${top[1].count}x)`);
 	}
 	const prefs = Object.values(data.prefs)
 		.sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
 		.slice(0, 40);
-	for (const [key, table] of Object.entries(data.params)) {
-		const top = Object.entries(table).sort((a, b) => b[1].count - a[1].count || b[1].lastSeen - a[1].lastSeen)[0];
-		if (!top || top[1].count < 2 || !isSafeLearnedText(`${key}:${top[0]}`)) continue;
-		const line = `- param ${key}: ${top[0]} (${top[1].count}x)`;
-		if (lines.join("\n").length + line.length > budget) break;
-		lines.push(line);
-	}
 	for (const pref of prefs) {
 		if (!isSafeLearnedText(pref.text)) continue;
-		const line = `- user preference: ${pref.text}`;
-		if (lines.join("\n").length + line.length > budget) break;
-		if (pref.count >= 2 || tokenOverlap(pref.text, query) > 0.08) lines.push(line);
+		if (pref.count < 2 && tokenOverlap(pref.text, query) <= 0.08) continue;
+		push(`- user preference: ${pref.text}`);
 	}
-	const arm = selectStrategy(data, query, `${agent}:${query.slice(0, 64)}`);
-	const armLine = `- preferred approach for this context: ${arm}`;
-	if (lines.join("\n").length + armLine.length <= budget) lines.push(armLine);
-	if (lines.length === 0) return { text: "", arm };
-	return { text: `# Internal playbook\n${lines.join("\n")}`, arm };
+	const ctx = keyFor(armForContext(query));
+	const table = data.bandit[ctx];
+	let arm: DevStrategyArm | undefined;
+	if (table && Object.values(table).some((cell) => armTrials(cell) >= WARMUP_TRIALS)) {
+		arm = selectStrategy(data, query, `${agent}:${query.slice(0, 64)}`);
+		if (arm) push(`- preferred approach for this context: ${arm}`);
+	}
+	if (lines.length === 0) return { text: "", arm: undefined };
+	return { text: `${header}${lines.join("\n")}`, arm };
 }
 
 export function buildDevPlaybook(
@@ -663,8 +814,9 @@ export function recordDevRun(input: {
 		const data = loadDevLearning(home);
 		const prompt = cleanEpisodeText(input.prompt, 600);
 		const report = cleanEpisodeText(input.report, 900);
-		const signals = input.signals ?? [];
-		const ok = input.reason === "completed" && !/\b(fail(?:ed|ure)?|error|exception)\b/i.test(input.report);
+		const signals = (input.signals ?? []).map((signal) => cleanEpisodeText(signal, 200));
+		const signalError = signals.some((signal) => /(^|[:\s])(error|fail(?:ed|ure)?|exception)\b/i.test(signal));
+		const ok = input.reason === "completed" && !signalError && !/\b(fail(?:ed|ure)?|error|exception)\b/i.test(report);
 		const trackStrategy = input.trackStrategy !== false;
 		const arm = input.arm ?? (trackStrategy ? selectStrategy(data, prompt, `${input.agent}:${Date.now()}`) : undefined);
 		if (trackStrategy && arm) rewardStrategy(data, input.prompt, arm, ok ? 1 : 0.15);
@@ -683,9 +835,9 @@ export function recordDevRun(input: {
 		}
 		if (input.reason !== "completed") observeFailure(data, `${input.reason}: ${input.report.slice(0, 120)}`);
 		if (input.trackPrefs !== false) {
-			extractPromptPrefs(data, input.prompt);
-			observeParams(data, input.prompt, Date.now());
-			observeClassifier(data, input.prompt);
+			extractPromptPrefs(data, prompt);
+			observeParams(data, prompt, Date.now());
+			observeClassifier(data, prompt);
 		}
 		data.episodes.push({
 			id: `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
@@ -705,14 +857,19 @@ export function recordDevRun(input: {
 export function recordDevUserMessage(home: string | undefined, text: string): void {
 	if (!devGateEnabled()) return;
 	const root = home ?? homedir();
-	withDevLearningLock(root, () => {
-		const data = loadDevLearning(root);
-		extractPromptPrefs(data, text);
-		observeParams(data, text, Date.now());
-		observeClassifier(data, text);
-		pruneLearning(data, Date.now());
-		saveDevLearning(data, root);
-	});
+	try {
+		withDevLearningLock(root, () => {
+			const data = loadDevLearning(root);
+			const safe = cleanEpisodeText(text, 4000);
+			extractPromptPrefs(data, safe);
+			observeParams(data, safe, Date.now());
+			observeClassifier(data, safe);
+			pruneLearning(data, Date.now());
+			saveDevLearning(data, root);
+		});
+	} catch {
+		void 0;
+	}
 }
 
 export function classifyDevText(home: string, text: string): { category: string; confidence: number } {

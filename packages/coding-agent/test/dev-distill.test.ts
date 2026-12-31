@@ -119,10 +119,31 @@ describe("learning proposals and distillation", () => {
 				now: 5000,
 			});
 			expect(outcome.error).toContain("no valid rules");
-			const fauxGood = fauxProvider([
+			const withBad = fauxProvider([
 				{
 					text: JSON.stringify({
 						rules: [{ kind: "strategy", text: "Prefer smallest verifiable change first.", evidence: [] }],
+					}),
+				},
+			]);
+			const rejected = await distillWithModel({
+				home,
+				streamFn: withBad.streamFn,
+				model: FAUX_MODEL,
+				maxPerDay: 1,
+				now: 5500,
+			});
+			expect(rejected.error).toContain("no valid rules");
+			const fauxGood = fauxProvider([
+				{
+					text: JSON.stringify({
+						rules: [
+							{
+								kind: "strategy",
+								text: "Prefer smallest verifiable change first.",
+								evidence: ["episode v0 completed: x => ok"],
+							},
+						],
 					}),
 				},
 			]);

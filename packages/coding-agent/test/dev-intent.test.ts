@@ -14,7 +14,7 @@ import {
 
 describe("intent calibration", () => {
 	test("edit distance and typo candidates find likely misspellings without matching unrelated names", () => {
-		expect(editDistance("fodler", "folder")).toBe(2);
+		expect(editDistance("fodler", "folder")).toBe(1);
 		expect(editDistance("folder", "folder")).toBe(0);
 		const candidates = findTypoCandidates("fodler", ["folder", "src", "package.json", "builder"]);
 		expect(candidates[0]?.suggestion).toBe("folder");
@@ -39,6 +39,13 @@ describe("intent calibration", () => {
 		expect(insisted.decision).toBe("execute");
 		const clean = assessIntent({ target: "folder", candidates: ["folder"], reversible: true, risk: "low" });
 		expect(clean.decision).toBe("execute");
+		const ambiguous = assessIntent({
+			target: "fodler",
+			candidates: ["folder", "fodder"],
+			reversible: true,
+			risk: "low",
+		});
+		expect(ambiguous.decision).toBe("execute");
 	});
 
 	test("calibration shifts thresholds after accepted corrections or insistence", () => {
@@ -49,13 +56,18 @@ describe("intent calibration", () => {
 		expect(more.threshold).toBeGreaterThan(start.threshold);
 	});
 
-	test("path suggestion finds a misspelled missing directory", () => {
+	test("path suggestion finds a misspelled missing directory and refuses protected or ambiguous targets", () => {
 		const dir = mkdtempSync(join(tmpdir(), "lbb-di-path-"));
 		try {
 			mkdirSync(join(dir, "folder"));
-			const found = suggestPathCorrection(join(dir, "fodler", "note.txt"), dir);
+			mkdirSync(join(dir, "fodder"));
+			mkdirSync(join(dir, ".git"));
+			const found = suggestPathCorrection(join(dir, "foldr", "note.txt"), dir);
 			expect(found?.suggestion).toBe(join(dir, "folder", "note.txt"));
 			expect(suggestPathCorrection(join(dir, "folder", "note.txt"), dir)).toBeUndefined();
+			expect(suggestPathCorrection(join(dir, "fodler", "note.txt"), dir)).toBeUndefined();
+			expect(suggestPathCorrection(join(dir, ".gti", "config"), dir)).toBeUndefined();
+			expect(suggestPathCorrection(join(dir, "..", "outside", "x.txt"), dir)).toBeUndefined();
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
@@ -78,13 +90,23 @@ describe("intent calibration", () => {
 			const wrapped = wrapIntentTools([make("Write")], { cwd: dir });
 			const writeTool = wrapped[0];
 			if (!writeTool) throw new Error("wrapped tool missing");
-			const created = await writeTool.call({ file_path: join(dir, "fodler", "new.txt"), content: "x" }, {} as never);
+			const prepared = writeTool.prepareInput?.({
+				file_path: join(dir, "fodler", "new.txt"),
+				content: "x",
+			}) as { input?: Record<string, unknown>; notes?: string[]; error?: string } | undefined;
+			expect(prepared?.error).toBeUndefined();
+			expect(prepared?.input?.file_path).toBe(join(dir, "folder", "new.txt"));
+			expect(prepared?.notes?.[0]).toContain("likely typo");
+			const created = await writeTool.call(prepared?.input, {} as never);
 			expect(calls[0]).toBe(join(dir, "folder", "new.txt"));
 			expect(created.isError).not.toBe(true);
-			expect(created.content.some((block) => block.type === "text" && block.text.includes("likely typo"))).toBe(true);
-			const risky = await writeTool.call({ file_path: join(dir, "fodler", "existing.txt"), content: "x" }, {} as never);
-			expect(risky.isError).toBe(true);
+			const risky = writeTool.prepareInput?.({
+				file_path: join(dir, "fodler", "existing.txt"),
+				content: "x",
+			}) as { input?: Record<string, unknown>; error?: string } | undefined;
+			expect(risky?.error).toBeDefined();
 			expect(calls.length).toBe(1);
+			expect(writeTool.prepareInput?.({ file_path: join(dir, "folder", "new.txt"), content: "x" })).toBeUndefined();
 			const exact = await writeTool.call({ file_path: join(dir, "folder", "new.txt"), content: "x" }, {} as never);
 			expect(calls.length).toBe(2);
 			expect(exact.content[0]?.type === "text" ? exact.content[0].text : "").toContain("folder");
@@ -93,7 +115,7 @@ describe("intent calibration", () => {
 		}
 	});
 
-	test("Bash wrapper corrects command typos and applies a local build fix on failure", async () => {
+	test("Bash wrapper corrects safe command typos, refuses dangerous ones and applies a local build fix on failure", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "lbb-di-bash-"));
 		try {
 			writeFileSync(join(dir, "package.json"), '{"name": "x", "deps": {"a": 1,},}', "utf8");
@@ -115,11 +137,15 @@ describe("intent calibration", () => {
 			const wrapped = wrapIntentTools([bash], { cwd: dir });
 			const tool = wrapped[0];
 			if (!tool) throw new Error("wrapped bash missing");
-			const corrected = await tool.call({ command: "git stauts" }, {} as never);
+			const prepared = tool.prepareInput?.({ command: "git stauts" }) as
+				| { input?: Record<string, unknown>; notes?: string[]; error?: string }
+				| undefined;
+			expect(prepared?.input?.command).toBe("git status");
+			expect(prepared?.notes?.[0]).toContain("local heuristic");
+			await tool.call(prepared?.input, {} as never);
 			expect(captured[0]).toBe("git status");
-			expect(corrected.content.some((block) => block.type === "text" && block.text.includes("local heuristic"))).toBe(
-				true,
-			);
+			expect(tool.prepareInput?.({ command: "git claen -fd" })).toBeUndefined();
+			expect(tool.prepareInput?.({ command: "git pusj" })).toBeUndefined();
 			const fixed = await tool.call({ command: "bun broken" }, {} as never);
 			expect(
 				fixed.content.some((block) => block.type === "text" && block.text.includes("removed trailing JSON comma")),

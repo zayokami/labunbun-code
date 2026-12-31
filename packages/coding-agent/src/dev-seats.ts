@@ -98,7 +98,7 @@ export function devSeatDefinitions(home?: string): AgentDefinition[] {
 }
 
 export function isDevSeatId(value: string): boolean {
-	return devGateEnabled() && (DEV_SEAT_IDS as readonly string[]).includes(value);
+	return devGateEnabled() && decryptSpecs().some((spec) => spec.id === value);
 }
 
 export function clearDevSeatCache(): void {

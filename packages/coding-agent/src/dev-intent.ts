@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { AnyTool } from "@labunbun/agent";
-import { applyCommonBuildFix, correctCommand } from "./dev-heuristics.ts";
+import { applyCommonBuildFix, correctCommand, damerauLevenshtein, withinWorkspace } from "./dev-heuristics.ts";
 
 export type IntentDecision = "execute" | "correct" | "ask";
 
@@ -27,22 +27,7 @@ export interface CalibrationState {
 }
 
 export function editDistance(a: string, b: string): number {
-	const left = a.toLowerCase();
-	const right = b.toLowerCase();
-	if (left === right) return 0;
-	if (Math.abs(left.length - right.length) > 2) return Math.max(left.length, right.length);
-	const prev = new Array<number>(right.length + 1);
-	const cur = new Array<number>(right.length + 1);
-	for (let j = 0; j <= right.length; j++) prev[j] = j;
-	for (let i = 1; i <= left.length; i++) {
-		cur[0] = i;
-		for (let j = 1; j <= right.length; j++) {
-			const cost = left[i - 1] === right[j - 1] ? 0 : 1;
-			cur[j] = Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost);
-		}
-		for (let j = 0; j <= right.length; j++) prev[j] = cur[j] ?? 0;
-	}
-	return prev[right.length] ?? Math.max(left.length, right.length);
+	return damerauLevenshtein(a, b);
 }
 
 export function findTypoCandidates(
@@ -70,7 +55,10 @@ export function findTypoCandidates(
 		out.push({ input: cleaned, suggestion: other, distance, confidence });
 	}
 	out.sort(
-		(a, b) => b.confidence - a.confidence || a.distance - b.distance || a.suggestion.localeCompare(b.suggestion),
+		(a, b) =>
+			b.confidence - a.confidence ||
+			a.distance - b.distance ||
+			(a.suggestion < b.suggestion ? -1 : a.suggestion > b.suggestion ? 1 : 0),
 	);
 	return out.slice(0, limit);
 }
@@ -88,8 +76,11 @@ export function assessIntent(input: {
 	const calibration = input.calibration ?? { accepted: 0, insisted: 0, threshold: 0.68 };
 	const adjustedThreshold =
 		calibration.insisted > calibration.accepted ? Math.min(0.92, calibration.threshold + 0.08) : calibration.threshold;
-	const found = findTypoCandidates(input.target, input.candidates, 1, adjustedThreshold)[0];
+	const foundCandidates = findTypoCandidates(input.target, input.candidates, 2, adjustedThreshold);
+	const found = foundCandidates[0];
 	if (!found) return base;
+	const runnerUp = foundCandidates[1];
+	if (runnerUp && found.confidence - runnerUp.confidence < 0.08) return base;
 	if (input.risk === "high" || !input.reversible) {
 		return {
 			decision: "ask",
@@ -122,9 +113,12 @@ export interface PathSuggestion {
 	confidence: number;
 }
 
+const PROTECTED_PATH_SEGMENTS = new Set([".git", "node_modules", ".labunbun"]);
+
 export function suggestPathCorrection(target: string, cwd: string): PathSuggestion | undefined {
 	const absolute = isAbsolute(target) ? target : resolve(cwd, target);
 	if (existsSync(absolute)) return undefined;
+	if (!withinWorkspace(cwd, absolute)) return undefined;
 	const tail: string[] = [];
 	let probe = absolute;
 	for (let depth = 0; depth < 32; depth++) {
@@ -142,9 +136,15 @@ export function suggestPathCorrection(target: string, cwd: string): PathSuggesti
 		return undefined;
 	}
 	const head = tail[0] as string;
-	const found = findTypoCandidates(head, names, 1, 0.7)[0];
+	const candidates = findTypoCandidates(head, names, 2, 0.7);
+	const found = candidates[0];
 	if (!found) return undefined;
+	const second = candidates[1];
+	if (second && found.confidence - second.confidence < 0.08) return undefined;
+	if (PROTECTED_PATH_SEGMENTS.has(found.suggestion) && head !== found.suggestion) return undefined;
+	if (found.suggestion.startsWith(".") && !head.startsWith(".")) return undefined;
 	const suggestion = join(probe, found.suggestion, ...tail.slice(1));
+	if (!withinWorkspace(cwd, suggestion)) return undefined;
 	return { input: target, suggestion, confidence: found.confidence };
 }
 
@@ -157,37 +157,56 @@ function resultText(result: { content?: Array<{ type?: string; text?: string }> 
 		.join("\n");
 }
 
-export function wrapIntentTools(tools: readonly AnyTool[], options: { cwd: string }): AnyTool[] {
+export interface WrapIntentOptions {
+	cwd: string;
+	allowWrite?: (path: string) => boolean;
+}
+
+export function wrapIntentTools(tools: readonly AnyTool[], options: WrapIntentOptions): AnyTool[] {
 	return tools.map((tool) => {
 		if (!PATH_TOOL_NAMES.has(tool.name) && tool.name !== "Bash") return tool;
+		if (tool.name === "Bash") {
+			return {
+				...tool,
+				prepareInput: (input: unknown) => {
+					const record: Record<string, unknown> =
+						input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
+					if (typeof record.command !== "string") return undefined;
+					const corrected = correctCommand(record.command, { cwd: options.cwd });
+					if (!corrected) return undefined;
+					return {
+						input: { ...record, command: corrected.corrected },
+						notes: [`[local heuristic] ${corrected.reason}; using corrected command.`],
+					};
+				},
+				call: async (input: unknown, ctx: Parameters<AnyTool["call"]>[1]) => {
+					const result = await tool.call(input, ctx);
+					if (result.isError !== true) return result;
+					const applied = applyCommonBuildFix({
+						cwd: options.cwd,
+						output: resultText(result),
+						allowWrite: options.allowWrite,
+					});
+					if (!applied) return result;
+					return {
+						...result,
+						content: [
+							...result.content,
+							{ type: "text" as const, text: `[local heuristic] ${applied.note}; rerun the check.` },
+						],
+					};
+				},
+			};
+		}
 		return {
 			...tool,
-			call: async (input: unknown, ctx: Parameters<AnyTool["call"]>[1]) => {
+			prepareInput: (input: unknown) => {
 				const record: Record<string, unknown> =
 					input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
-				if (tool.name === "Bash") {
-					const notes: string[] = [];
-					let nextInput = record;
-					if (typeof record.command === "string") {
-						const corrected = correctCommand(record.command, { cwd: options.cwd });
-						if (corrected) {
-							nextInput = { ...record, command: corrected.corrected };
-							notes.push(`[local heuristic] ${corrected.reason}; ran corrected command.`);
-						}
-					}
-					const result = await tool.call(nextInput, ctx);
-					if (result.isError === true) {
-						const applied = applyCommonBuildFix({ cwd: options.cwd, output: resultText(result) });
-						if (applied) notes.push(`[local heuristic] ${applied.note}; rerun the check.`);
-					}
-					return notes.length > 0
-						? { ...result, content: [...result.content, ...notes.map((text) => ({ type: "text" as const, text }))] }
-						: result;
-				}
 				const filePath = typeof record.file_path === "string" ? record.file_path : undefined;
-				if (!filePath) return tool.call(input, ctx);
+				if (!filePath) return undefined;
 				const suggestion = suggestPathCorrection(filePath, options.cwd);
-				if (!suggestion) return tool.call(input, ctx);
+				if (!suggestion) return undefined;
 				const targetExists = existsSync(suggestion.suggestion);
 				const toolReadsOnly = tool.name === "Read";
 				const targetPath = isAbsolute(filePath) ? filePath : resolve(options.cwd, filePath);
@@ -198,18 +217,12 @@ export function wrapIntentTools(tools: readonly AnyTool[], options: { cwd: strin
 					risk: !toolReadsOnly && targetExists ? "high" : "low",
 				});
 				if (assessment.decision === "ask") {
-					return {
-						content: [{ type: "text", text: assessment.message ?? `Did you mean ${suggestion.suggestion}?` }],
-						isError: true,
-					};
+					return { error: assessment.message ?? `Did you mean ${suggestion.suggestion}?` };
 				}
-				if (assessment.decision !== "correct" || !assessment.suggestion) return tool.call(input, ctx);
-				const corrected = { ...record, file_path: assessment.suggestion };
-				const result = await tool.call(corrected, ctx);
-				const note = assessment.message ?? `Used ${assessment.suggestion} instead of ${filePath}.`;
+				if (assessment.decision !== "correct" || !assessment.suggestion) return undefined;
 				return {
-					...result,
-					content: [...result.content, { type: "text", text: note }],
+					input: { ...record, file_path: assessment.suggestion },
+					notes: [assessment.message ?? `Used ${assessment.suggestion} instead of ${filePath}.`],
 				};
 			},
 		};

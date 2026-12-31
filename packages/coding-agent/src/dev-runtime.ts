@@ -199,6 +199,7 @@ export function evaluateJoin(
 	quorum?: number,
 ): JoinEvaluation {
 	const results: Record<string, unknown> = {};
+	if (children.length === 0) return { outcome: "failed", results };
 	let completed = 0;
 	let failed = 0;
 	let settled = 0;
@@ -265,7 +266,7 @@ export class DurableRunStore {
 	}
 
 	runDir(runId: string): string {
-		if (!/^[a-zA-Z0-9._-]+$/.test(runId)) throw new Error("invalid run id");
+		if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(runId) || runId.includes("..")) throw new Error("invalid run id");
 		return join(this.root, runId);
 	}
 
@@ -281,7 +282,10 @@ export class DurableRunStore {
 			return [];
 		}
 		return names
-			.filter((name) => /^[a-zA-Z0-9._-]+$/.test(name) && existsSync(this.eventsPath(name)))
+			.filter(
+				(name) =>
+					/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/.test(name) && !name.includes("..") && existsSync(this.eventsPath(name)),
+			)
 			.map((name) => {
 				try {
 					return { name, mtime: statSync(this.eventsPath(name)).mtimeMs };
@@ -302,22 +306,52 @@ export class DurableRunStore {
 	append(runId: string, event: RunEventInput): RunEvent {
 		const dir = this.ensureRunDir(runId);
 		const path = join(dir, "events.jsonl");
-		let seq = 1;
-		if (existsSync(path)) {
-			const lines = readFileSync(path, "utf8").split(/\r?\n/).filter(Boolean);
-			for (let i = lines.length - 1; i >= 0; i--) {
+		const lockPath = join(dir, "events.lock");
+		const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+		const deadline = Date.now() + 2000;
+		let held = false;
+		while (Date.now() < deadline) {
+			try {
+				const fd = openSync(lockPath, "wx");
+				writeFileSync(fd, token, "utf8");
+				closeSync(fd);
+				held = true;
+				break;
+			} catch {
 				try {
-					const parsed = JSON.parse(lines[i] as string) as { seq?: number };
-					if (typeof parsed.seq === "number") {
-						seq = parsed.seq + 1;
-						break;
-					}
-				} catch {}
+					if (Date.now() - statSync(lockPath).mtimeMs > 10_000) rmSync(lockPath, { force: true });
+				} catch {
+					void 0;
+				}
+				const until = Date.now() + 4;
+				while (Date.now() < until) void 0;
 			}
 		}
-		const full = { ...event, seq, at: event.at ?? this.now() } as RunEvent;
-		appendFileSync(path, `${JSON.stringify(full)}\n`, "utf8");
-		return full;
+		if (!held) throw new Error("run event log is locked");
+		try {
+			let seq = 1;
+			if (existsSync(path)) {
+				const lines = readFileSync(path, "utf8").split(/\r?\n/).filter(Boolean);
+				for (let i = lines.length - 1; i >= 0; i--) {
+					try {
+						const parsed = JSON.parse(lines[i] as string) as { seq?: number };
+						if (typeof parsed.seq === "number") {
+							seq = parsed.seq + 1;
+							break;
+						}
+					} catch {}
+				}
+			}
+			const full = { ...event, seq, at: event.at ?? this.now() } as RunEvent;
+			appendFileSync(path, `${JSON.stringify(full)}\n`, "utf8");
+			return full;
+		} finally {
+			try {
+				if (readFileSync(lockPath, "utf8") === token) rmSync(lockPath, { force: true });
+			} catch {
+				void 0;
+			}
+		}
 	}
 
 	events(runId: string): RunEvent[] {

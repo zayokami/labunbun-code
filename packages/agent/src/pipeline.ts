@@ -81,9 +81,19 @@ function redactToolMessage(message: ToolResultMessage): ToolResultMessage {
 
 export async function runToolPipeline(options: PipelineRunOptions): Promise<ToolResultMessage> {
 	const { callId, tool, rawInput, deps, ctx, permissionContext } = options;
+	const preparedNotes: string[] = [];
 	const finish = (result: ToolResult): ToolResultMessage =>
 		bound(
-			redactToolMessage(toolResultMessage(callId, tool.name, result.content, result.isError ?? false)),
+			redactToolMessage(
+				toolResultMessage(
+					callId,
+					tool.name,
+					preparedNotes.length > 0
+						? [...result.content, ...preparedNotes.map((note) => textContent(note))]
+						: result.content,
+					result.isError ?? false,
+				),
+			),
 			tool,
 			deps.spillOutput,
 		);
@@ -125,6 +135,33 @@ export async function runToolPipeline(options: PipelineRunOptions): Promise<Tool
 			});
 		}
 		let input: unknown = parsed.data;
+
+		if (tool.prepareInput) {
+			const prepared = tool.prepareInput(input);
+			if (prepared?.error) {
+				return finish({ content: [textContent(`InputPreparationError: ${prepared.error}`)], isError: true });
+			}
+			if (prepared?.input !== undefined) {
+				const reparsed = tool.inputSchema.safeParse(prepared.input);
+				if (!reparsed.success) {
+					const issue = reparsed.error.issues[0];
+					const path = issue?.path?.length ? ` at "${issue.path.join(".")}"` : "";
+					return finish({
+						content: [
+							textContent(
+								`InputValidationError: ${issue?.message ?? "invalid input"}${path}\nInput was: ${JSON.stringify(prepared.input)}`,
+							),
+						],
+						isError: true,
+					});
+				}
+				input = reparsed.data;
+			}
+			for (const note of (prepared?.notes ?? []).slice(0, 4)) {
+				const text = redactSecrets(String(note)).slice(0, 300);
+				if (text) preparedNotes.push(text);
+			}
+		}
 
 		// 3. Semantic validation
 		if (tool.validateInput) {

@@ -4459,12 +4459,13 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 		}
 		const step = Object.values(state.steps).find((entry) => entry.status === "pending" || entry.status === "running");
 		const workerId = step?.workerId;
-		if (!workerId || !isDevSeatId(workerId)) {
+		const seat = workerId?.split(":")[0];
+		if (!workerId || !seat || !isDevSeatId(seat)) {
 			pushInfo(ctx.handle, `Run ${target} has no resumable step with a known worker.`);
 			return;
 		}
-		void runMutex(store, target, workerId, state.goal).catch((error) =>
-			pushInfo(ctx.handle, `[${workerId}] resume failed: ${error instanceof Error ? error.message : String(error)}`),
+		void runMutex(store, target, seat, state.goal).catch((error) =>
+			pushInfo(ctx.handle, `[${seat}] resume failed: ${error instanceof Error ? error.message : String(error)}`),
 		);
 		return;
 	}

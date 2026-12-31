@@ -290,6 +290,12 @@ export interface ToolResult {
 	details?: unknown;
 }
 
+export interface ToolInputPreparation {
+	input?: unknown;
+	notes?: string[];
+	error?: string;
+}
+
 /**
  * A tool. `inputSchema` is the single source of truth: zod validates model
  * input and `z.toJSONSchema` produces the wire schema at registry build time.
@@ -316,6 +322,7 @@ export interface Tool<TInput extends z.ZodType = z.ZodType> {
 	isEnabled?: () => boolean;
 	isReadOnly?: (input: z.infer<TInput>) => boolean;
 	isConcurrencySafe?: (input: z.infer<TInput>) => boolean;
+	prepareInput?: (input: z.infer<TInput>) => ToolInputPreparation | undefined;
 	/** Semantic validation after schema parsing, before permissions. */
 	validateInput?: (input: z.infer<TInput>) => Promise<string | null>;
 	call: (input: z.infer<TInput>, ctx: ToolCallContext) => Promise<ToolResult>;
