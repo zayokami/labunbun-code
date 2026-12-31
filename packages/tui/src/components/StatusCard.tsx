@@ -1,5 +1,6 @@
 import { Box, Text } from "ink";
 import { contextPercentUsed, formatTokens } from "../format.ts";
+import { useT } from "../i18n.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
@@ -45,6 +46,7 @@ export function contextBar(
  * and the model and directory belong on the card the user asked for them on.
  */
 export function StatusCard({ data }: { data: StatusCardData }) {
+	const t = useT();
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	const context = data.context
@@ -75,7 +77,7 @@ export function StatusCard({ data }: { data: StatusCardData }) {
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{data.title ?? "Status"}</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{data.title ?? t("tui.status.title")}</Text>
 			<Box flexDirection="column" marginTop={1}>
 				{rows.map(([label, value]) => (
 					// The label is the row's identity: values change as the turn runs,
@@ -86,18 +88,19 @@ export function StatusCard({ data }: { data: StatusCardData }) {
 				))}
 				{data.context ? (
 					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-						{`${" ".repeat(width + 1)}${formatTokens(data.context.usedTokens)} of ${formatTokens(
-							data.context.threshold,
-						)} — auto-compacts near the top`}
+						{`${" ".repeat(width + 1)}${t("tui.status.contextDetail", {
+							used: formatTokens(data.context.usedTokens),
+							limit: formatTokens(data.context.threshold),
+						})}`}
 					</Text>
 				) : (
 					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-						{`${" ".repeat(width + 1)}measured after the first turn`}
+						{`${" ".repeat(width + 1)}${t("tui.status.measured")}`}
 					</Text>
 				)}
 			</Box>
 			<Box marginTop={1}>
-				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Esc close</Text>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.status.close")}</Text>
 			</Box>
 		</Box>
 	);

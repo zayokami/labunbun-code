@@ -7,6 +7,7 @@
  * into it look identical once they land, and by then it is too late to tell.
  */
 import { Box, Text } from "ink";
+import { truncateToDisplayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
@@ -21,7 +22,7 @@ export const QUEUED_PREVIEW_CHARS = 72;
 /** One line, folded and elided — the preview is a reminder, not the message. */
 export function queuedPreview(text: string): string {
 	const oneLine = text.replace(/\s+/g, " ").trim();
-	return oneLine.length > QUEUED_PREVIEW_CHARS ? `${oneLine.slice(0, QUEUED_PREVIEW_CHARS - 1)}…` : oneLine;
+	return truncateToDisplayWidth(oneLine, QUEUED_PREVIEW_CHARS);
 }
 
 /**

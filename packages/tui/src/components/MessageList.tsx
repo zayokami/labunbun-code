@@ -1,4 +1,4 @@
-import { Box, Static, Text, useWindowSize } from "ink";
+import { Box, Static, Text } from "ink";
 import { memo, type ReactNode, useMemo, useRef } from "react";
 import { formatElapsed } from "../elapsed.ts";
 import { formatTokens } from "../format.ts";
@@ -10,6 +10,7 @@ import type { DiffLineKind, PermissionDiff } from "../permission-diff.ts";
 import { displayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle, dotGlyph, resultIndent, resultLead } from "../terminal-glyphs.ts";
+import { useTerminalSize } from "../terminal-size.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
 import { agentTagColor, type Theme, useTheme } from "../theme.ts";
 import { type CacheChannels, RESULT_TEXT_CAP, type UiEntry } from "../ui-state.ts";
@@ -1017,7 +1018,7 @@ function streamPreviewTail(text: string): string {
 export function StreamingPreview({ text }: { text: string; thinking?: string }) {
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
-	const { columns, rows } = useWindowSize();
+	const { columns, rows } = useTerminalSize();
 	const cacheRef = useRef<{
 		theme: Theme;
 		entries: Map<string, { signature: string; node: ReactNode }>;

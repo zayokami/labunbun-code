@@ -1,0 +1,304 @@
+common:
+  on: "开启"
+  off: "关闭"
+tui:
+  welcome:
+    tips:
+      model: "切换模型"
+      yoshi: "导入已有配置"
+      swarm: "Agent 集群"
+      mode: "切换模式"
+  help:
+    title: "命令"
+    matchingTitle: '匹配 "{query}" 的命令：'
+    summary_commands:
+      one: "{count} 条命令 · Tab 补全 · ? 快捷键"
+      other: "{count} 条命令 · Tab 补全 · ? 快捷键"
+    summary_matches:
+      one: '匹配 "{query}" 的 {count} 条命令 · Tab 补全 · ? 快捷键'
+      other: '匹配 "{query}" 的 {count} 条命令 · Tab 补全 · ? 快捷键'
+    groups:
+      session: "会话"
+      model: "模型与权限"
+      context: "上下文与任务"
+      workspace: "工作区与工具"
+      interface: "界面"
+      skills: "技能与插件"
+      other: "其他"
+    keysTitle: "快捷键"
+    keys:
+      thinkingShort: "思考"
+      enter: "发送"
+      newline: "换行"
+      history: "历史记录"
+      interrupt: "中断"
+      transcript: "查看会话记录"
+      thinking: "显示或隐藏思考内容"
+      exit: "退出（空闲时按两次）"
+    emptyMatch: '没有匹配 "{query}" 的命令。输入 /help 查看全部命令。'
+    noMatchesFound: '没有匹配 "{query}" 的命令。输入 /help 查看全部命令。'
+    editor:
+      vim: "i/a 插入 · v/V 选择 · Esc 普通模式"
+      emacs: "C-a/e 行首行尾 · C-f/b 字符 · M-f/b 单词 · C-k 删至行尾 · C-w 删选区 · C-x u 撤销"
+  shortcuts:
+    title: "快捷键"
+    close: "Esc 关闭"
+    hint:
+      enterSend: "Enter 发送"
+      enterSteer: "Enter 引导"
+      enterQueue: "Enter 排队"
+      tabQueue: "Tab 排队"
+      keys: "? 快捷键"
+      help: "/help"
+      escInterrupt: "Esc 中断"
+      escNormal: "Esc 普通模式"
+      escCancel: "Esc 取消"
+  permission:
+    allow: "允许 {tool}？"
+    waiting: "（另有 {count} 个等待中）"
+    requestedBy: "请求来源 "
+    yesOnce: "允许，仅此一次"
+    yesAlways: "允许，并且本会话不再询问 {scope}"
+    yesAsk: "允许，但本会话每次仍询问 {scope}"
+    yesEscalated: "允许，仅此次在沙箱外运行"
+    noFeedback: "拒绝，并告诉模型该怎么做"
+    scope:
+      anyCommand: "任何命令"
+      tool: "针对 {tool}"
+      exactCommand: "针对 `{command}`"
+      prefixCommand: "针对以 `{command}` 开头的命令"
+      filesUnder: "针对 `{directory}` 下的文件"
+    tellModel: "告诉模型该如何调整："
+    feedbackEmpty: "Enter 发送（留空 = 拒绝）· Esc 返回"
+    feedbackFilled: "Enter 发送 · Esc 返回"
+    padFeedback: " · ✕ 拒绝 · ○ 返回"
+    controls: "↑↓ 选择 · Enter 确认 · Esc 拒绝"
+    expand: "Ctrl+A 展开完整输入"
+    collapse: "Ctrl+A 收起"
+    padConfirm: "✕ 确认"
+    padHoldRow: "长按 ✕ 选择第 {row} 项"
+    padDeny: "○ 拒绝"
+    padMayNotApprove: "手柄无权批准"
+  status:
+    title: "状态"
+    fields:
+      cost: "费用"
+      cache: "缓存"
+      thinking: "思考"
+      autonomy: "自主程度"
+      theme: "主题"
+      mcp: "MCP"
+      devLearning: "开发学习"
+      language: "语言"
+    close: "Esc 关闭"
+    measured: "首轮对话后显示"
+    contextDetail: "已用 {used} / {limit} — 接近上限时自动压缩"
+    phases:
+      thinking: "思考中…"
+      responding: "回复中…"
+      tools: "运行工具中…"
+    backgroundShells:
+      one: "{count} 个后台 shell · /ps 查看 · /stop 关闭"
+      other: "{count} 个后台 shell · /ps 查看 · /stop 关闭"
+  activity:
+    title: "活动"
+    loading: "正在读取活动记录…"
+    readError: "无法读取会话历史。"
+    footer: "r 切换范围 · Esc 关闭"
+    legendLess: "较少 "
+    legendMore: " 较多"
+    touchedNote: "{glyph} 表示当天有更早的会话仍在写入"
+    streakCurrent: "当前连续"
+    streakLongest: "最长连续"
+    activeDays: "活跃天数"
+    totals: "总计"
+    busiestDay: "最忙的一天"
+    truncated: "未显示此时间窗之前的历史。"
+    activeNote: "（活跃日均 {messages} 条消息 · {tools} 次工具调用）"
+    days:
+      one: "{count} 天"
+      other: "{count} 天"
+    ranges:
+      last7: "最近 7 天"
+      last30: "最近 30 天"
+      all: "全部时间"
+    counts:
+      sessions:
+        one: "{count} 个会话"
+        other: "{count} 个会话"
+      messages:
+        one: "{count} 条消息"
+        other: "{count} 条消息"
+      toolCalls:
+        one: "{count} 次工具调用"
+        other: "{count} 次工具调用"
+  prompt:
+    placeholder: "输入消息，或输入 / 使用命令"
+    noMatches: "无匹配项"
+    searchHint: "↑↓ 选择 · Enter 使用 · Esc 取消"
+  textPrompt:
+    required: "此项为必填。"
+    footer: "Enter 确认 · Esc 取消"
+    footerOptional: "Enter 确认 · Esc 取消 · 留空跳过"
+    footerPad: " · ○ 取消"
+  dialog:
+    pickHint: "↑↓ 选择 · Enter 确认 · Esc 取消"
+app:
+  language:
+    usage: "用法：/language [en|zh-CN] — 不带参数时显示当前语言"
+    current: "当前语言：{label}（{code}）· 可用：{available}"
+    changed: "当前语言：{label}（{code}）{shadowed}"
+    unknown: '未知语言 "{input}"。可用：{available} · 用法：/language [en|zh-CN]'
+    notSaved: "当前语言：{label}（{code}）{shadowed}（未保存：{error}）"
+  wizard:
+    welcome: "欢迎使用 labunbun — 首次设置。按 Enter 接受默认值。\n项目目录：{cwd}"
+    foundOnMachine: "在这台机器上发现："
+    importHint: "  可在下方导入它们的设置与 API Key。"
+    firstRunNote: "  （未记录首次运行信息：{error}）"
+    pleaseAnswer: "  请从以下选项中选择：{choices}"
+    apiKeyWhitespace: "API Key 不能包含空白字符 — 请检查粘贴内容后重试（Ctrl+C 取消）。"
+    typeHelp: "在会话中输入 /help 查看命令。"
+    paymentQuestion: "你想如何使用 labunbun？"
+    paymentRows:
+      claude: "  1. 使用 Claude 订阅登录               打开浏览器；无需 API Key"
+      chatgpt: "  2. 使用 ChatGPT 订阅登录              使用你的套餐中的 ChatGPT 模型"
+      apiKey: "  3. 使用 API Key                       现在粘贴，或稍后自行导出环境变量"
+      endpoint: "  4. 使用其他端点或网关                 DeepSeek、Kimi、GLM、OpenRouter、本地服务"
+      skip: "  5. 暂时跳过                           直接启动会话，之后再配置"
+    signInFailed: "  登录未完成 — 继续。可在会话中运行 {command} 重试。"
+    detectedEnv: "  检测到环境变量 {names} — 此处无需再输入 Key。"
+    apiKeyPrompt: "API Key（Enter 跳过；可粘贴或输入；稍后也可自行导出）："
+    wireQuestion: "接口协议？"
+    wireRows:
+      chat: "  1. OpenAI Chat Completions      /chat/completions"
+      responses: "  2. OpenAI Responses             /responses"
+      messages: "  3. Anthropic Messages           /v1/messages"
+    baseUrlPrompt: "Base URL（例如 https://api.example.com{v1}）："
+    envNamePrompt: "保存 API Key 的环境变量名 [CUSTOM_API_KEY]："
+    modelIdPrompt: "模型 ID（按服务商命名填写）："
+    contextWindowPrompt: "上下文窗口 token 数 [128000]："
+    maxOutputPrompt: "最大输出 token 数 [8192]："
+    reasoningQuestion: "是否为推理模型？"
+    pasteKeyPrompt: "现在粘贴要保存的 Key，或按 Enter 稍后自行设置 {name}："
+    themeQuestion: "主题"
+    themeGuide: "dark/light… 或 auto"
+    editingQuestion: "编辑模式"
+    editingGuide: "vim、emacs 或 none"
+    settingsWritten: "设置已写入 {path}。"
+    setupSkipped: "\n已跳过设置 — 会话仍会启动。可在会话中运行 /login 或 /yoshi，或编辑 {path}。"
+    importFailed: "\n导入未完成（{error}）。请在会话中运行 /yoshi 重试。"
+    importDeclined: "未写入任何内容（仅试运行）。"
+    importNothing: "没有可写入的内容 — 原因见上方报告。"
+    importOffer: "从 {names} 导入？包括设置（含 API Key）、MCP 服务器、技能和 Agent。已有 API Key 会保留 — 导入只补全缺失项。写入前会显示完整计划。"
+    applyQuestion: "应用这些 {count} 个文件？"
+  commands:
+    clear:
+      desc: "清空会话记录"
+    exit:
+      desc: "退出"
+    quit:
+      desc: "退出"
+    help:
+      desc: "列出命令"
+    activity:
+      desc: "使用热力图与连续天数"
+    agents:
+      desc: "列出或加载 Agent"
+    autocompact:
+      desc: "自动压缩设置"
+    autonomy:
+      desc: "Agent 自主程度"
+    cache:
+      desc: "提示缓存统计"
+    checkpoint:
+      desc: "工具记录与改动文件"
+    compact:
+      desc: "总结对话并保留最新一轮"
+    btw:
+      desc: "旁支提问，不写入历史"
+    explain:
+      desc: "解释文件或选中内容"
+    yoshi:
+      desc: "从其他 Agent 工具导入"
+    init:
+      desc: "为当前项目创建 LABUNBUN.md"
+    hal:
+      desc: "抱歉，Dave，我不能这么做。"
+    help_uganda:
+      desc: "Vim 的乌干达慈善说明"
+    trim:
+      desc: "用预览替换旧的工具结果"
+    map:
+      desc: "查看仓库地图"
+    map_refresh:
+      desc: "重建仓库地图"
+    config:
+      desc: "服务商、密钥和端点"
+    context:
+      desc: "上下文窗口明细"
+    cost:
+      desc: "会话与项目费用"
+    doctor:
+      desc: "环境诊断"
+    emacs:
+      desc: "Emacs 编辑模式"
+    export:
+      desc: "导出会话为 Markdown"
+    fork:
+      desc: "从指定条目分叉会话"
+    gamepad:
+      desc: "DualShock/Xbox 手柄"
+    login:
+      desc: "登录"
+    logout:
+      desc: "退出登录"
+    mcp:
+      desc: "MCP 服务器、提示与资源"
+    memory:
+      desc: "编辑记忆文件"
+    mode:
+      desc: "权限模式"
+    model:
+      desc: "切换模型"
+    permissions:
+      desc: "权限模式与规则"
+    plan:
+      desc: "已记录的计划"
+    ps:
+      desc: "后台 shell 与输出"
+    rename:
+      desc: "重命名会话"
+    resume:
+      desc: "恢复先前的会话"
+    rewind:
+      desc: "从检查点恢复文件"
+    snow:
+      desc: "雪花效果"
+    fireworks:
+      desc: "烟花效果"
+    status:
+      desc: "会话概览"
+    stop:
+      desc: "停止后台 shell"
+    subagents:
+      desc: "子 Agent"
+    swarm:
+      desc: "Agent 集群"
+    tasks:
+      desc: "任务树"
+    theme:
+      desc: "主题"
+    think:
+      desc: "思考强度"
+    todo:
+      desc: "任务看板"
+    tokens:
+      desc: "Token 单位"
+    tree:
+      desc: "会话分支树"
+    vim:
+      desc: "Vim 编辑模式"
+    yolo:
+      desc: "关闭权限确认"
+    language:
+      desc: "界面与回答语言"

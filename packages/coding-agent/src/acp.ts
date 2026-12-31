@@ -84,6 +84,7 @@ import {
 	ReadFileState,
 	TaskStore,
 } from "@labunbun/tools";
+import { setLocale } from "@labunbun/tui";
 import { permissionOptions, ruleSpecifierFor } from "@labunbun/tui/permission-options";
 import { createChatGptCredentials } from "./chatgpt-auth.ts";
 import { createClaudeCredentials } from "./claude-auth.ts";
@@ -1033,6 +1034,7 @@ class AcpAgent {
 
 		const loadedSettings = loadSettings(cwd, options.flagSettings, home);
 		const { settings } = loadedSettings;
+		setLocale(settings.language);
 		const ignoredNotice = formatIgnoredKeysNotice(loadedSettings.ignoredKeys);
 		if (ignoredNotice) process.stderr.write(`Warning: ${ignoredNotice}\n`);
 		for (const line of formatSettingsDiagnostics(loadedSettings)) process.stderr.write(`Warning: ${line}\n`);

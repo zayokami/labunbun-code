@@ -1,7 +1,9 @@
-import { Box, Text, useWindowSize } from "ink";
+import { Box, Text } from "ink";
+import { useT } from "../i18n.ts";
 import { SHORTCUT_TWO_COLUMN_MIN_COLUMNS, type ShortcutGroup, splitShortcutGroups } from "../shortcuts.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
+import { useTerminalSize } from "../terminal-size.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 
@@ -23,8 +25,9 @@ export function ShortcutOverlay({
 	columns?: number;
 }) {
 	const theme = useTheme();
+	const t = useT();
 	const terminal = useTerminalCapabilities();
-	const { columns: windowColumns } = useWindowSize();
+	const { columns: windowColumns } = useTerminalSize();
 	const columns = measured ?? windowColumns;
 	const layout = columns >= SHORTCUT_TWO_COLUMN_MIN_COLUMNS ? splitShortcutGroups(groups) : [groups];
 
@@ -36,7 +39,7 @@ export function ShortcutOverlay({
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Shortcuts</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{t("tui.shortcuts.title")}</Text>
 			<Box flexDirection="row">
 				{layout.map((column, i) => (
 					// biome-ignore lint/suspicious/noArrayIndexKey: the layout is a fixed pair of columns
@@ -47,7 +50,7 @@ export function ShortcutOverlay({
 					</Box>
 				))}
 			</Box>
-			<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Esc close</Text>
+			<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.shortcuts.close")}</Text>
 		</Box>
 	);
 }

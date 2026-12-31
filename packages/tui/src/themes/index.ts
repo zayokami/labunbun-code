@@ -9,6 +9,7 @@ import { DARK_THEME } from "./dark.ts";
 import { HALLOWEEN } from "./halloween.ts";
 import { HIGH_CONTRAST_DARK, HIGH_CONTRAST_LIGHT } from "./high-contrast.ts";
 import { LIGHT_THEME } from "./light.ts";
+import { NEW_YEAR_2027 } from "./newyear2027.ts";
 import { SPIDERMAN } from "./spiderman.ts";
 import { SPLATOON } from "./splatoon.ts";
 import type { Theme } from "./tokens.ts";
@@ -33,6 +34,7 @@ const THEMES: readonly Theme[] = [
 	SPLATOON,
 	HALLOWEEN,
 	CHRISTMAS,
+	NEW_YEAR_2027,
 ];
 
 export const BUILT_IN_THEMES: ReadonlyMap<string, Theme> = new Map(THEMES.map((theme) => [theme.name, theme]));
@@ -67,6 +69,7 @@ export {
 	HIGH_CONTRAST_DARK,
 	HIGH_CONTRAST_LIGHT,
 	LIGHT_THEME,
+	NEW_YEAR_2027,
 	SPIDERMAN,
 	SPLATOON,
 	TRITANOPIA_DARK,

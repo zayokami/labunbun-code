@@ -417,6 +417,7 @@ export interface UiState {
 	 * seeds it at mount; the animation itself lives inside `Snowfall`.
 	 */
 	snow: boolean;
+	fireworks: boolean;
 	/**
 	 * Asked-for repaints of the transcript. `<Static>` prints its children once
 	 * and only prints them again when the list remounts, so anything that wipes
@@ -592,7 +593,7 @@ export interface PlanReviewDialogState {
  */
 export const RESULT_TEXT_CAP = 16_000;
 
-export function initialUiState(vim = false, emacs = false, modeLabel = "", snow = false): UiState {
+export function initialUiState(vim = false, emacs = false, modeLabel = "", snow = false, fireworks = false): UiState {
 	return {
 		entries: [],
 		startupNotes: [],
@@ -622,6 +623,7 @@ export function initialUiState(vim = false, emacs = false, modeLabel = "", snow 
 		vim,
 		emacs,
 		snow,
+		fireworks,
 		paint: 0,
 		paintFrom: 0,
 	};

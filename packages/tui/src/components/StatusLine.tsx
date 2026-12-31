@@ -3,8 +3,8 @@ import { batteryFull, type PadBattery, type PadServiceStatus, padBatteryLow } fr
 import { Text } from "ink";
 import { useEffect, useState } from "react";
 import { formatElapsed } from "../elapsed.ts";
-import { THINKING_LABEL } from "../flavor.ts";
 import { contextPercentUsed, formatTokens } from "../format.ts";
+import { tn, useT } from "../i18n.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { batteryGlyphs, spinnerFrames } from "../terminal-glyphs.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
@@ -84,11 +84,11 @@ function BatterySegment({ pad }: { pad: PadServiceStatus | undefined }) {
 	);
 }
 
-const PHASE_LABEL: Record<StatusPhase, string> = {
-	idle: "",
-	thinking: THINKING_LABEL,
-	responding: "Responding…",
-	tools: "Running tools…",
+const PHASE_KEY: Record<StatusPhase, string | undefined> = {
+	idle: undefined,
+	thinking: "tui.status.phases.thinking",
+	responding: "tui.status.phases.responding",
+	tools: "tui.status.phases.tools",
 };
 
 /** Rough live output size in tokens — chars/4, the usual English heuristic. */
@@ -119,7 +119,7 @@ export function toolSummary(tools: PendingTool[]): string {
 export function backgroundShellRow(shells: UiBackgroundShell[]): string | null {
 	const running = shells.filter((shell) => shell.status === "running").length;
 	if (running === 0) return null;
-	return `${running} background shell${running === 1 ? "" : "s"} · /ps view · /stop close`;
+	return tn("tui.status.backgroundShells", running, { count: running });
 }
 
 export function StatusLine({
@@ -177,6 +177,7 @@ export function StatusLine({
 	/** The controller's status, when there is a controller. */
 	pad?: PadServiceStatus;
 }) {
+	const t = useT();
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	const frames = spinnerFrames(terminal);
@@ -242,7 +243,7 @@ export function StatusLine({
 		// offered only when it is wired to the command — a manual compaction can
 		// be cancelled, a summarization the loop started on its own cannot.
 		return (
-			<Text {...resolveTextStyle("section", "accent", theme, terminal)}>
+			<Text {...resolveTextStyle("section", "accent", theme, terminal)} wrap="truncate">
 				{frames[frame % frames.length]} {activityLabel}{" "}
 				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 					({modelName}
@@ -259,11 +260,12 @@ export function StatusLine({
 	// for Esc. Once the wait is up the attempt word stays until the stream
 	// actually resumes, because "retrying" is still true then.
 	const retryRemaining = retry === undefined ? 0 : Math.max(0, Math.ceil((retry.untilMs - Date.now()) / 1000));
+	const phaseKey = PHASE_KEY[phase];
 	const label = retry
 		? `retrying attempt ${retry.attempt}${retryRemaining > 0 ? ` · ${retryRemaining}s` : ""}`
-		: (activityLabel ?? PHASE_LABEL[phase]);
+		: (activityLabel ?? (phaseKey ? t(phaseKey) : ""));
 	return (
-		<Text {...resolveTextStyle("section", retry ? "warning" : "accent", theme, terminal)}>
+		<Text {...resolveTextStyle("section", retry ? "warning" : "accent", theme, terminal)} wrap="truncate">
 			{frames[frame % frames.length]} {label}{" "}
 			<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
 				({formatElapsed(elapsedMs)} · {modelName}

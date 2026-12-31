@@ -1,6 +1,7 @@
 import type { PadBridge } from "@labunbun/gamepad";
 import { Box, Text, useInput } from "ink";
 import { useRef, useState } from "react";
+import { useT } from "../i18n.ts";
 import { isAimedAt, usePadAction } from "../pad.ts";
 import type { DiffLineKind, PermissionDiff } from "../permission-diff.ts";
 import { type PermissionOption, permissionOptions } from "../permission-options.ts";
@@ -75,6 +76,7 @@ export function PermissionDialog({
 	pad,
 }: PermissionDialogProps) {
 	const theme = useTheme();
+	const t = useT();
 	const terminal = useTerminalCapabilities();
 	const [selected, setSelected] = useState(0);
 	/**
@@ -246,7 +248,10 @@ export function PermissionDialog({
 			marginBottom={1}
 		>
 			<Text {...resolveTextStyle("title", "permission", theme, terminal)}>
-				Allow {toolName}?{queueLength !== undefined && queueLength > 1 ? ` (+${queueLength - 1} waiting)` : ""}
+				{t("tui.permission.allow", { tool: toolName })}
+				{queueLength !== undefined && queueLength > 1
+					? ` ${t("tui.permission.waiting", { count: queueLength - 1 })}`
+					: ""}
 			</Text>
 			{source ? (
 				// The label stays dim and the source wears the agent token, as
@@ -255,7 +260,7 @@ export function PermissionDialog({
 				// color could not stand on its own. Who is asking is the fact this
 				// line exists for — the session's own asks carry no source at all.
 				<Text>
-					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Requested by </Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.permission.requestedBy")}</Text>
 					<Text {...resolveTextStyle("body", "agent", theme, terminal)}>{source}</Text>
 				</Text>
 			) : null}
@@ -295,20 +300,18 @@ export function PermissionDialog({
 			</Box>
 			{feedback !== null ? (
 				<Box flexDirection="column" marginTop={1}>
-					<Text {...resolveTextStyle("body", "permission", theme, terminal)}>
-						Tell the model what to do differently:
-					</Text>
+					<Text {...resolveTextStyle("body", "permission", theme, terminal)}>{t("tui.permission.tellModel")}</Text>
 					<Text {...resolveTextStyle("body", "default", theme, terminal)}>{feedback.length > 0 ? feedback : " "}</Text>
 					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-						Enter send{feedback.trim() ? "" : " (empty = deny)"} · Esc back
-						{pad ? " · ✕ deny · ○ back" : ""}
+						{feedback.trim() ? t("tui.permission.feedbackFilled") : t("tui.permission.feedbackEmpty")}
+						{pad ? t("tui.permission.padFeedback") : ""}
 					</Text>
 				</Box>
 			) : (
 				<Box marginTop={1}>
 					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-						↑↓ select · Enter confirm · Esc deny
-						{inputFull ? ` · Ctrl+A ${expanded ? "collapse" : "full input"}` : ""}
+						{t("tui.permission.controls")}
+						{inputFull ? ` · ${expanded ? t("tui.permission.collapse") : t("tui.permission.expand")}` : ""}
 						{/* The pad's answers, named next to the keyboard's the way the wheel
 						    and the on-screen keyboard name them. The hold is the part that has
 						    to be said out loud: nobody holds a button by accident, so the one
@@ -321,8 +324,8 @@ export function PermissionDialog({
 						    that can answer the question. */}
 						{pad
 							? pad.allowApprove
-								? ` · ✕ confirm${standing >= 0 ? ` · hold ✕ row ${standing + 1}` : ""} · ○ deny`
-								: " · pad may not approve · ○ deny"
+								? ` · ${t("tui.permission.padConfirm")}${standing >= 0 ? ` · ${t("tui.permission.padHoldRow", { row: standing + 1 })}` : ""} · ${t("tui.permission.padDeny")}`
+								: ` · ${t("tui.permission.padMayNotApprove")} · ${t("tui.permission.padDeny")}`
 							: ""}
 					</Text>
 				</Box>

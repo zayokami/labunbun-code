@@ -1,4 +1,6 @@
 import { Box, Text } from "ink";
+import { useT } from "../i18n.ts";
+import { displayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
@@ -63,7 +65,6 @@ export const WELCOME_TIPS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const TIP_KEY_WIDTH = 10;
-const TIPS_WIDTH = TIP_KEY_WIDTH + Math.max(...WELCOME_TIPS.map(([, description]) => description.length));
 const TIPS_GAP = 4;
 
 /**
@@ -95,7 +96,15 @@ export function WelcomeBanner({
 	modelName: string;
 }) {
 	const theme = useTheme();
+	const t = useT();
 	const terminal = useTerminalCapabilities();
+	const tips: ReadonlyArray<readonly [string, string]> = [
+		["/model", t("tui.welcome.tips.model")],
+		["/yoshi", t("tui.welcome.tips.yoshi")],
+		["/swarm", t("tui.welcome.tips.swarm")],
+		["shift+tab", t("tui.welcome.tips.mode")],
+	];
+	const tipsWidth = TIP_KEY_WIDTH + Math.max(...tips.map(([, description]) => displayWidth(description)));
 	const rawLayout = welcomeLayout(columns, Math.max(0, rows - noticeRows));
 	// The mascot is block-drawing art; a legacy terminal gets the compact
 	// orientation lines instead of a row of replacement boxes.
@@ -138,7 +147,7 @@ export function WelcomeBanner({
 			</Box>
 		);
 	}
-	const textWidth = Math.max(1, contentWidth - MASCOT_WIDTH - 2 - TIPS_GAP - TIPS_WIDTH);
+	const textWidth = Math.max(1, contentWidth - MASCOT_WIDTH - 2 - TIPS_GAP - tipsWidth);
 	return (
 		<Box marginBottom={1} paddingX={1} flexDirection="row" alignItems="center" width={columns}>
 			<Box marginRight={2} flexShrink={0}>
@@ -147,8 +156,8 @@ export function WelcomeBanner({
 			<Box flexDirection="column" width={textWidth}>
 				{textLines(textWidth)}
 			</Box>
-			<Box marginLeft={TIPS_GAP} flexDirection="column" flexShrink={0} width={TIPS_WIDTH}>
-				{WELCOME_TIPS.map(([key, description]) => (
+			<Box marginLeft={TIPS_GAP} flexDirection="column" flexShrink={0} width={tipsWidth}>
+				{tips.map(([key, description]) => (
 					<Text key={key} {...resolveTextStyle("hint", "default", theme, terminal)}>
 						{key.padEnd(TIP_KEY_WIDTH)}
 						{description}

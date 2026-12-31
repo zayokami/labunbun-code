@@ -35,7 +35,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { apiKeyEnvNames, type CustomProviderApiId, listModels } from "@labunbun/ai";
-import { AUTO_THEME_NAME, BUILT_IN_THEME_NAMES } from "@labunbun/tui";
+import { AUTO_THEME_NAME, BUILT_IN_THEME_NAMES, t } from "@labunbun/tui";
 import { runChatGptLoginCli } from "./chatgpt-login.ts";
 import { runClaudeLoginCli } from "./claude-login.ts";
 import { detectSubscriptionSignIns, type SubscriptionSignIns } from "./credential-presence.ts";
@@ -275,7 +275,7 @@ export function importOfferLine(sources: readonly MigrationSourceId[]): string |
 	// category carries the sources' `env` entries, and a user with a key in
 	// another CLI should not have to find that out by reading the plan's file
 	// list. The count-less phrasing stays true whether or not a source holds one.
-	return `Import from ${names}? Settings (including API keys), MCP servers, skills and agents. Existing API keys are kept — import only fills missing values. You will see the full plan before anything is written.`;
+	return t("app.wizard.importOffer", { names });
 }
 
 type Ask = (question: string) => Promise<string>;
@@ -299,7 +299,7 @@ export async function askChoice(
 		const answer = (await ask(`${prompt} (${hint ?? valid.join("/")}) [${fallback}]: `)).trim().toLowerCase();
 		if (answer === "") return fallback;
 		if (valid.includes(answer)) return answer;
-		console.log(`  Please answer one of: ${valid.join(", ")}`);
+		console.log(t("app.wizard.pleaseAnswer", { choices: valid.join(", ") }));
 	}
 }
 
@@ -315,7 +315,7 @@ export function normalizeApiKeyInput(raw: string): { value: string; error?: stri
 		.replace(/[\uFEFF\u200B\u200C\u200D]/g, "")
 		.trim();
 	if (/\s/.test(value)) {
-		return { value, error: "API keys cannot contain whitespace — check the paste and try again (Ctrl+C cancels)." };
+		return { value, error: t("app.wizard.apiKeyWhitespace") };
 	}
 	return { value };
 }
@@ -466,7 +466,7 @@ async function offerImport(
 	// Nothing to confirm: the report above already says why each candidate was
 	// left alone, and asking to apply zero files is a question with one answer.
 	if (preview.plan.writes.length === 0) {
-		console.log("Nothing to write — the report above says why.");
+		console.log(t("app.wizard.importNothing"));
 		return false;
 	}
 
@@ -478,7 +478,7 @@ async function offerImport(
 		"apply/cancel",
 	);
 	if (confirm !== "apply") {
-		console.log("Nothing written (dry run only).");
+		console.log(t("app.wizard.importDeclined"));
 		return false;
 	}
 
@@ -535,7 +535,7 @@ function messageOf(error: unknown): string {
  * blank the answers that just landed.
  */
 export async function runWizard(cwd: string, home = homedir()): Promise<void> {
-	console.log(`Welcome to labunbun — first-time setup. Press Enter to accept [defaults].\nProject directory: ${cwd}\n`);
+	console.log(`${t("app.wizard.welcome", { cwd })}\n`);
 
 	const openPrompt = () => createInterface({ input: process.stdin, output: process.stdout });
 	let rl = openPrompt();
@@ -570,13 +570,13 @@ export async function runWizard(cwd: string, home = homedir()): Promise<void> {
 		const signedIn = { ...signIns };
 		const found = wizardDetectionLines({ sources, envKeys, signIns });
 		if (found.length > 0) {
-			console.log("Found on this machine:");
+			console.log(t("app.wizard.foundOnMachine"));
 			for (const line of found) console.log(`  ${line}`);
 			// Said before the payment question rather than at the offer: the
 			// point of listing the sources is that the user may not need to
 			// answer that question at all, and a key copied out of another CLI
 			// below is the cheapest way through the wizard there is.
-			if (sources.length > 0) console.log("  Their settings and API keys can be imported below.");
+			if (sources.length > 0) console.log(t("app.wizard.importHint"));
 			console.log("");
 		}
 
@@ -588,15 +588,22 @@ export async function runWizard(cwd: string, home = homedir()): Promise<void> {
 			} catch (error) {
 				// One line, never fatal: the file is already written and the session
 				// starts on it; a note that cannot land is not worth a failed start.
-				console.log(`  (first-run note not recorded: ${messageOf(error)})`);
+				console.log(t("app.wizard.firstRunNote", { error: messageOf(error) }));
 			}
 		};
 
 		// Screen B: one question with five answers, defaulted to the row that is
 		// already true here.
+		const paymentRows = [
+			t("app.wizard.paymentRows.claude"),
+			t("app.wizard.paymentRows.chatgpt"),
+			t("app.wizard.paymentRows.apiKey"),
+			t("app.wizard.paymentRows.endpoint"),
+			t("app.wizard.paymentRows.skip"),
+		];
 		const row = await askChoice(
 			ask,
-			["How do you want to use labunbun?", ...WIZARD_PROVIDER_ROWS].join("\n"),
+			[t("app.wizard.paymentQuestion"), ...paymentRows].join("\n"),
 			WIZARD_PROVIDER_CHOICES,
 			wizardProviderDefault({
 				claudeConfigured: sources.includes("claude-code"),
@@ -619,9 +626,7 @@ export async function runWizard(cwd: string, home = homedir()): Promise<void> {
 			wrote = true;
 			const imported = await offerImport(ask, { home, cwd, sources });
 			recordFirstRun(imported);
-			console.log(
-				"\nSetup skipped — the session starts anyway. Run /login or /yoshi in it, or edit ~/.labunbun/settings.json.",
-			);
+			console.log(t("app.wizard.setupSkipped", { path: userSettingsPath(home) }));
 			return;
 		}
 
@@ -648,22 +653,20 @@ export async function runWizard(cwd: string, home = homedir()): Promise<void> {
 				else signedIn.chatgpt = true;
 			} else {
 				const retry = row === "1" ? "/login" : "/login chatgpt";
-				console.log(`  Sign-in did not finish — continuing. Run ${retry} in a session to retry.`);
+				console.log(t("app.wizard.signInFailed", { command: retry }));
 			}
 		} else if (row === "3") {
 			// The env pre-detection Codex's key screen has (`auth.rs:710-718`): a
 			// variable that is already set skips the paste and says so.
 			const detected = detectedAnthropicEnv();
 			if (detected.length > 0) {
-				console.log(`  Detected ${detected.join(" or ")} in the environment — no key needed here.`);
+				console.log(t("app.wizard.detectedEnv", { names: detected.join(" or ") }));
 			} else {
 				// None of the row's variables is set, so Enter here means "skip":
 				// the old wording promised a fallback that this branch had already
 				// ruled out, and a user who pressed Enter on that promise wrote a
 				// settings file with no key for the model it named.
-				const pasted = await withTerminal(() =>
-					readMasked("API key (Enter to skip; paste or type; export it yourself later): "),
-				);
+				const pasted = await withTerminal(() => readMasked(t("app.wizard.apiKeyPrompt")));
 				apiKey = pasted.trim() === "" ? null : pasted.trim();
 			}
 		} else {
@@ -675,44 +678,48 @@ export async function runWizard(cwd: string, home = homedir()): Promise<void> {
 				await askChoice(
 					ask,
 					[
-						"Wire protocol?",
-						"  1. OpenAI Chat Completions      /chat/completions",
-						"  2. OpenAI Responses             /responses",
-						"  3. Anthropic Messages           /v1/messages",
+						t("app.wizard.wireQuestion"),
+						t("app.wizard.wireRows.chat"),
+						t("app.wizard.wireRows.responses"),
+						t("app.wizard.wireRows.messages"),
 					].join("\n"),
 					WIZARD_PROVIDER_API_CHOICES,
 					WIZARD_PROVIDER_API_DEFAULT,
 					"1/2/3",
 				),
 			);
-			baseUrl = (
-				await ask(
-					api === "anthropic-messages"
-						? "Base URL (e.g. https://api.example.com): "
-						: "Base URL (e.g. https://api.example.com/v1): ",
-				)
-			).trim();
-			apiKeyEnvName = (await ask(`Env var NAME holding your API key [CUSTOM_API_KEY]: `)).trim() || "CUSTOM_API_KEY";
-			modelId = (await ask("Model id as the provider names it: ")).trim();
-			const ctxAnswer = Number(await ask(`Context window in tokens [128000]: `));
+			baseUrl = (await ask(t("app.wizard.baseUrlPrompt", { v1: api === "anthropic-messages" ? "" : "/v1" }))).trim();
+			apiKeyEnvName = (await ask(t("app.wizard.envNamePrompt"))).trim() || "CUSTOM_API_KEY";
+			modelId = (await ask(t("app.wizard.modelIdPrompt"))).trim();
+			const ctxAnswer = Number(await ask(t("app.wizard.contextWindowPrompt")));
 			contextWindow = Number.isFinite(ctxAnswer) && ctxAnswer > 0 ? ctxAnswer : 128_000;
-			const outAnswer = Number(await ask(`Max output tokens [8192]: `));
+			const outAnswer = Number(await ask(t("app.wizard.maxOutputPrompt")));
 			maxOutputTokens = Number.isFinite(outAnswer) && outAnswer > 0 ? outAnswer : 8_192;
-			reasoning = (await askChoice(ask, "Reasoning-capable model?", ["y", "n"], "n")).startsWith("y");
-			const pasted = await withTerminal(() =>
-				readMasked(`Paste the key value to store now, or Enter to set ${apiKeyEnvName} yourself later: `),
-			);
+			reasoning = (await askChoice(ask, t("app.wizard.reasoningQuestion"), ["y", "n"], "n")).startsWith("y");
+			const pasted = await withTerminal(() => readMasked(t("app.wizard.pasteKeyPrompt", { name: apiKeyEnvName })));
 			apiKey = pasted.trim() === "" ? null : pasted.trim();
 		}
 
 		// Asked, validated and re-asked rather than read as free text: a name that
 		// is not a theme used to be rewritten to "auto" without a word, so the
 		// setting the user then found in settings.json was one they never chose.
-		const theme = await askChoice(ask, "Theme", WIZARD_THEME_CHOICES, WIZARD_THEME_DEFAULT, "dark/light… or auto");
+		const theme = await askChoice(
+			ask,
+			t("app.wizard.themeQuestion"),
+			WIZARD_THEME_CHOICES,
+			WIZARD_THEME_DEFAULT,
+			t("app.wizard.themeGuide"),
+		);
 		// One question with three answers rather than two yes/no ones. Two questions
 		// can both be answered "yes" and the file would then hold two settings that
 		// exclude each other, discovered the first time a key did the wrong thing.
-		const editing = await askChoice(ask, "Editing model", WIZARD_EDITOR_CHOICES, "none", "vim, emacs, or none");
+		const editing = await askChoice(
+			ask,
+			t("app.wizard.editingQuestion"),
+			WIZARD_EDITOR_CHOICES,
+			"none",
+			t("app.wizard.editingGuide"),
+		);
 
 		const settings = buildWizardSettings({
 			provider,
@@ -733,7 +740,7 @@ export async function runWizard(cwd: string, home = homedir()): Promise<void> {
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
 		wrote = true;
-		console.log(`\nSettings written to ${path}.`);
+		console.log(`\n${t("app.wizard.settingsWritten", { path })}`);
 
 		// Screen C, after the write — the ordering reasoning is in offerImport.
 		const imported = await offerImport(ask, { home, cwd, sources });
@@ -742,20 +749,18 @@ export async function runWizard(cwd: string, home = homedir()): Promise<void> {
 		// patch so it cannot disturb the answers just written.
 		recordFirstRun(imported);
 
-		console.log("Type /help in a session to see commands.");
+		console.log(t("app.wizard.typeHelp"));
 	} catch (error) {
 		if (wrote) {
 			// The throw came after the write — the import half. The file stands;
 			// say where to finish the job rather than pretending nothing happened.
-			console.log(`\nThe import did not finish (${messageOf(error)}). Run /yoshi in a session to try again.`);
+			console.log(t("app.wizard.importFailed", { error: messageOf(error) }));
 		} else {
 			// Cancel writes an empty object so the wizard does not re-trigger on
 			// every start. The second clause is the changed part: the session
 			// starts regardless now, so the repair happens inside it.
 			writeSettingsFile(userSettingsPath(home), {});
-			console.log(
-				"\nSetup skipped — the session starts anyway. Run /login or /yoshi in it, or edit ~/.labunbun/settings.json.",
-			);
+			console.log(t("app.wizard.setupSkipped", { path: userSettingsPath(home) }));
 		}
 	} finally {
 		rl.close();

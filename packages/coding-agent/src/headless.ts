@@ -53,6 +53,7 @@ import {
 	ReadFileState,
 	TaskStore,
 } from "@labunbun/tools";
+import { setLocale } from "@labunbun/tui";
 import { createChatGptCredentials } from "./chatgpt-auth.ts";
 import {
 	createToolLedger,
@@ -289,6 +290,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
 
 	const loadedSettings = loadSettings(cwd, options.flagSettings, home);
 	const { settings } = loadedSettings;
+	setLocale(settings.language);
 	const ignoredNotice = formatIgnoredKeysNotice(loadedSettings.ignoredKeys);
 	if (ignoredNotice) console.error(`Warning: ${ignoredNotice}`);
 	// stderr, like every other startup notice here: stdout is the answer, and a

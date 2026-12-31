@@ -113,10 +113,12 @@ import {
 	AUTO_THEME_NAME,
 	describeEditor,
 	editorShadowNotice,
+	getLocale,
 	getTokenUnit,
 	installStdinTrace,
 	installTerminalOutputAdapter,
 	liveOutputLines,
+	localeLabel,
 	mountRepl,
 	opposingEditorKey,
 	type PermissionReply,
@@ -126,12 +128,16 @@ import {
 	replyDenyMessage,
 	resolveBuiltInTheme,
 	resolveEditingMode,
+	resolveLocale,
 	resolveTerminalCapabilities,
 	ruleSpecifierFor,
+	setLocale,
 	setTokenUnit,
+	supportedLocaleList,
 	type TerminalCapabilities,
 	TOKEN_UNITS,
 	type TokenUnit,
+	t as translate,
 	type UiStartupNote,
 } from "@labunbun/tui";
 import { activitySummaryLine } from "./activity-report.ts";
@@ -550,6 +556,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 	// ---- settings & providers ----
 	const loadedSettings = loadSettings(cwd, options.flagSettings, home);
 	const { settings } = loadedSettings;
+	setLocale(settings.language);
 	// Held for the transcript rather than printed: in a TUI, stderr is the screen
 	// the REPL is about to draw over.
 	startupNotices.push(...formatSettingsDiagnostics(loadedSettings));
@@ -2675,6 +2682,7 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 		// Unset follows the Christmas theme: /theme christmas turns the effect
 		// on so the theme arrives with its snow, and /snow overrides it.
 		snow: settings.snow ?? resolvedTheme.theme.name === "christmas",
+		fireworks: settings.fireworks ?? resolvedTheme.theme.name === "2027元旦",
 		// Both the registry commands and the app-level ones, so /help and Tab
 		// completion cover everything that actually dispatches.
 		commandSuggestions: [
@@ -2826,7 +2834,14 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 			// REPL's push) and delivers; hooks do not run for it, because it is not
 			// a prompt to this session. Nothing intercepts when no band is active.
 			if (swarmSurface.handleInput(text)) return { handled: true };
-			recordDevUserMessage(home, text);
+			const devTimer = setTimeout(() => {
+				try {
+					recordDevUserMessage(home, text);
+				} catch {
+					void 0;
+				}
+			}, 0);
+			(devTimer as unknown as { unref?: () => void }).unref?.();
 			// A save made outside the session since the last prompt refreshes the
 			// repository section here, before the request is built: the model sees
 			// what is on disk now, and a burst of saves costs one scan rather than
@@ -3053,6 +3068,11 @@ export async function runInteractive(options: InteractiveOptions = {}): Promise<
 				setThinkingLevel,
 				autonomy: () => autonomyLevel,
 				setAutonomy: setAutonomyLevel,
+				setLanguage: (language) => {
+					settings.language = language;
+					setLocale(language);
+					sessionRef?.setSystemPrompt(buildPrompt(memoryText));
+				},
 				swarm: swarmSurface,
 			}),
 		// Every exit request the REPL serves -- /exit, /quit, the idle double
@@ -3932,6 +3952,7 @@ interface AppCommandContext {
 	 * pretending the change took.
 	 */
 	setAutonomy?(level: AutonomyLevel): void;
+	setLanguage?(language: string): void;
 	/**
 	 * Record the session's policy — the rules and the three axes — in the session
 	 * file. Called by `/mode`, which is the one command that moves the axes.
@@ -4327,6 +4348,8 @@ export function appCommandTable(): Array<[string, string]> {
 		["/resume", "Resume an earlier session"],
 		["/rewind", "Restore file from checkpoint: /rewind [number]"],
 		["/snow", "Snow effect: /snow [on|off]"],
+		["/fireworks", "Fireworks effect: /fireworks [on|off]"],
+		["/language", "Interface and answer language: /language [en|zh-CN]"],
 		["/status", "Session overview"],
 		["/stop", "Stop background shell: /stop [id]"],
 		["/subagents", "Subagents: /subagents [stop|retry|log] [id]"],
@@ -5421,24 +5444,31 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 				context: info,
 				details: [
 					[
-						"Cost",
+						translate("tui.status.fields.cost"),
 						`$${ctx.costTracker.sessionState.totalCostUSD.toFixed(4)} this session · ` +
 							`$${ctx.costTracker.state.totalCostUSD.toFixed(4)} this project`,
 					],
 					// Beside the cost, because that is what it explains: a hit rate is
 					// the reason a bill is what it is, and the two are read together.
-					["Cache", ctx.cache?.statusLine() ?? "not tracked"],
-					["Thinking", describeThinkingLevel(ctx.thinkingLevel())],
+					[translate("tui.status.fields.cache"), ctx.cache?.statusLine() ?? "not tracked"],
+					[translate("tui.status.fields.thinking"), describeThinkingLevel(ctx.thinkingLevel())],
 					// Beside thinking because both tune how the next request is made;
 					// this one says who decides, and is absent only on a host whose
 					// context has no prompt builder to change.
-					...(ctx.autonomy ? ([["Autonomy", describeAutonomyLevel(ctx.autonomy())]] as Array<[string, string]>) : []),
-					...(devGateEnabled()
-						? ([["Dev learning", devLearningSummary(ctx.home ?? homedir())]] as Array<[string, string]>)
+					...(ctx.autonomy
+						? ([[translate("tui.status.fields.autonomy"), describeAutonomyLevel(ctx.autonomy())]] as Array<
+								[string, string]
+							>)
 						: []),
-					["Theme", `${ctx.theme.theme.name} · ${describeEditor(editor)}`],
+					...(devGateEnabled()
+						? ([[translate("tui.status.fields.devLearning"), devLearningSummary(ctx.home ?? homedir())]] as Array<
+								[string, string]
+							>)
+						: []),
+					[translate("tui.status.fields.theme"), `${ctx.theme.theme.name} · ${describeEditor(editor)}`],
+					[translate("tui.status.fields.language"), `${localeLabel(getLocale())} (${getLocale()})`],
 					[
-						"MCP",
+						translate("tui.status.fields.mcp"),
 						`${ctx.mcpConnections.length} connected${
 							ctx.pendingMcpApprovals.length > 0 ? `, ${ctx.pendingMcpApprovals.length} pending approval` : ""
 						}`,
@@ -6413,6 +6443,11 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 					} else if (ctx.settings.snow === undefined) {
 						ctx.handle?.setSnow?.(false);
 					}
+					if (resolved.theme.name === "2027元旦") {
+						if (ctx.settings.fireworks !== false) ctx.handle?.setFireworks?.(true);
+					} else if (ctx.settings.fireworks === undefined) {
+						ctx.handle?.setFireworks?.(false);
+					}
 				};
 				const save = (name: string, resolved: ResolvedTheme) => {
 					// The choice moves with the choice, not with the write: if the
@@ -6488,9 +6523,11 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 								? "active"
 								: loaded.themes.has(name) && resolveBuiltInTheme(name) !== undefined
 									? "theme file shadows the built-in"
-									: resolved[i].theme.name !== name
-										? resolved[i].theme.name
-										: undefined,
+									: name === "2027元旦"
+										? "animated fireworks · New Year 2027"
+										: resolved[i].theme.name !== name
+											? resolved[i].theme.name
+											: undefined,
 					})),
 					{
 						initialIndex: Math.max(active, 0),
@@ -6949,6 +6986,12 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 		case "/snow":
 			applySnowCommand(ctx, text);
 			return true;
+		case "/fireworks":
+			applyFireworksCommand(ctx, text);
+			return true;
+		case "/language":
+			applyLanguageCommand(ctx, text);
+			return true;
 		case "/yolo":
 			applyYoloCommand(ctx, text);
 			return true;
@@ -7268,6 +7311,61 @@ function applySnowCommand(ctx: AppCommandContext, text: string): void {
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		pushInfo(ctx.handle, `Snow ${next ? "on" : "off"}${shadowed ? ` (${shadowed}; ` : " ("}not saved: ${why})`);
+	}
+}
+
+function applyFireworksCommand(ctx: AppCommandContext, text: string): void {
+	const arg = text.split(/\s+/)[1]?.toLowerCase();
+	if (arg && arg !== "on" && arg !== "off") {
+		pushInfo(ctx.handle, "Usage: /fireworks [on|off] — with no argument it toggles");
+		return;
+	}
+	const on = ctx.handle?.store.get()?.fireworks === true;
+	const next = arg ? arg === "on" : !on;
+	ctx.handle?.setFireworks?.(next);
+	ctx.settings.fireworks = next;
+	const shadowed = shadowedChoiceNotice(ctx.loadedSettings, "fireworks", (path) => shortenHome(path, ctx.home));
+	const said = `Fireworks ${next ? "on" : "off"}${shadowed ? ` (${shadowed})` : ""}`;
+	try {
+		writeUserSettingsPatch({ fireworks: next }, ctx.home);
+		pushInfo(ctx.handle, said);
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		pushInfo(ctx.handle, `Fireworks ${next ? "on" : "off"}${shadowed ? ` (${shadowed}; ` : " ("}not saved: ${why})`);
+	}
+}
+
+function applyLanguageCommand(ctx: AppCommandContext, text: string): void {
+	const arg = text.split(/\s+/)[1];
+	if (!arg) {
+		const current = getLocale();
+		pushInfo(
+			ctx.handle,
+			translate("app.language.current", {
+				label: localeLabel(current),
+				code: current,
+				available: supportedLocaleList(),
+			}),
+		);
+		return;
+	}
+	const next = resolveLocale(arg);
+	if (!next) {
+		pushInfo(ctx.handle, translate("app.language.unknown", { input: arg, available: supportedLocaleList() }));
+		return;
+	}
+	ctx.setLanguage?.(next);
+	ctx.settings.language = next;
+	setLocale(next);
+	const label = localeLabel(next);
+	const shadowed = shadowedChoiceNotice(ctx.loadedSettings, "language", (path) => shortenHome(path, ctx.home));
+	const shadowText = shadowed ? ` (${shadowed})` : "";
+	try {
+		writeUserSettingsPatch({ language: next }, ctx.home);
+		pushInfo(ctx.handle, translate("app.language.changed", { label, code: next, shadowed: shadowText }));
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		pushInfo(ctx.handle, translate("app.language.notSaved", { label, code: next, shadowed: shadowText, error: why }));
 	}
 }
 

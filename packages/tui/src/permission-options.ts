@@ -22,6 +22,7 @@
  * one failure mode worth testing for.
  */
 import { isAbsolute, relative, resolve } from "node:path";
+import { t } from "./i18n.ts";
 
 /**
  * The answer to an approval request.
@@ -141,23 +142,23 @@ function fileSpecifier(filePath: string, cwd?: string): string | undefined {
  */
 function scopePhrase(toolName: string, input: unknown, cwd?: string): string {
 	const specifier = ruleSpecifierFor(toolName, input, cwd);
-	if (specifier === undefined) return `for ${toolName}`;
+	if (specifier === undefined) return t("tui.permission.scope.tool", { tool: toolName });
 	if (toolName === "Bash") {
-		if (specifier === "*") return "for any command";
+		if (specifier === "*") return t("tui.permission.scope.anyCommand");
 		// A single-word command keeps the bare word: there is no prefix to widen,
 		// so promising one would overstate what the rule covers.
-		if (!specifier.endsWith(" *")) return `for \`${specifier}\``;
-		return `for commands starting with \`${specifier.slice(0, -2)} \``;
+		if (!specifier.endsWith(" *")) return t("tui.permission.scope.exactCommand", { command: specifier });
+		return t("tui.permission.scope.prefixCommand", { command: `${specifier.slice(0, -2)} ` });
 	}
-	return `for files under \`${specifier.slice(0, -3)}/\``;
+	return t("tui.permission.scope.filesUnder", { directory: `${specifier.slice(0, -3)}/` });
 }
 
 export function alwaysAllowLabel(toolName: string, input: unknown, cwd?: string): string {
-	return `Yes, and don't ask again ${scopePhrase(toolName, input, cwd)} (this session)`;
+	return t("tui.permission.yesAlways", { scope: scopePhrase(toolName, input, cwd) });
 }
 
 export function alwaysAskLabel(toolName: string, input: unknown, cwd?: string): string {
-	return `Yes, and ask me every time ${scopePhrase(toolName, input, cwd)} (this session)`;
+	return t("tui.permission.yesAsk", { scope: scopePhrase(toolName, input, cwd) });
 }
 
 export function permissionOptions(toolName: string, input: unknown, cwd?: string): PermissionOption[] {
@@ -170,9 +171,14 @@ export function permissionOptions(toolName: string, input: unknown, cwd?: string
 		(input as { escalate?: unknown }).escalate === true;
 	if (escalated) {
 		return [
-			{ label: "Yes, run outside the sandbox, just this once", allow: true, alwaysAllow: false, alwaysAsk: false },
 			{
-				label: "No, and tell the model what to do differently",
+				label: t("tui.permission.yesEscalated"),
+				allow: true,
+				alwaysAllow: false,
+				alwaysAsk: false,
+			},
+			{
+				label: t("tui.permission.noFeedback"),
 				allow: false,
 				alwaysAllow: false,
 				alwaysAsk: false,
@@ -181,11 +187,11 @@ export function permissionOptions(toolName: string, input: unknown, cwd?: string
 		];
 	}
 	return [
-		{ label: "Yes, just this once", allow: true, alwaysAllow: false, alwaysAsk: false },
+		{ label: t("tui.permission.yesOnce"), allow: true, alwaysAllow: false, alwaysAsk: false },
 		{ label: alwaysAllowLabel(toolName, input, cwd), allow: true, alwaysAllow: true, alwaysAsk: false },
 		{ label: alwaysAskLabel(toolName, input, cwd), allow: true, alwaysAllow: false, alwaysAsk: true },
 		{
-			label: "No, and tell the model what to do differently",
+			label: t("tui.permission.noFeedback"),
 			allow: false,
 			alwaysAllow: false,
 			alwaysAsk: false,

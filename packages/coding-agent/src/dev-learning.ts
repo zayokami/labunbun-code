@@ -1206,18 +1206,22 @@ export function recordDevUserMessage(home: string | undefined, text: string): vo
 	if (!devGateEnabled()) return;
 	const root = home ?? homedir();
 	try {
-		withDevLearningLock(root, () => {
-			const hasSqlite = sqliteStoreExists(devLearningRoot(root));
-			const data = hasSqlite
-				? loadDevLearning(root, { sections: ["prefs", "params", "classifier", "ftrl"] })
-				: loadDevLearning(root);
-			const safe = cleanEpisodeText(text, 4000);
-			extractPromptPrefs(data, safe);
-			observeParams(data, safe, Date.now());
-			observeClassifier(data, safe);
-			pruneLearning(data, Date.now());
-			saveDevLearning(data, root, { only: ["prefs", "params", "classifier", "ftrl"] });
-		});
+		withDevLearningLock(
+			root,
+			() => {
+				const hasSqlite = sqliteStoreExists(devLearningRoot(root));
+				const data = hasSqlite
+					? loadDevLearning(root, { sections: ["prefs", "params", "classifier", "ftrl"] })
+					: loadDevLearning(root);
+				const safe = cleanEpisodeText(text, 4000);
+				extractPromptPrefs(data, safe);
+				observeParams(data, safe, Date.now());
+				observeClassifier(data, safe);
+				pruneLearning(data, Date.now());
+				saveDevLearning(data, root, { only: ["prefs", "params", "classifier", "ftrl"] });
+			},
+			12,
+		);
 	} catch {
 		void 0;
 	}

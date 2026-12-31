@@ -1,5 +1,7 @@
 import { Box, Text } from "ink";
 import type { HelpCommand, HelpPanelData } from "../help-panel.ts";
+import { tn, useT } from "../i18n.ts";
+import { displayWidth, truncateToDisplayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
@@ -13,10 +15,18 @@ import { useTheme } from "../theme.ts";
  * the plain-text list lost at the terminal edge.
  */
 export function HelpView({ data }: { data: HelpPanelData }) {
+	const t = useT();
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
-	const nameWidth = Math.max(0, ...data.groups.flatMap((group) => group.commands.map((cmd) => cmd.name.length)));
-	const keyWidth = Math.max(0, ...data.keys.map((row) => row.keys.length), data.editor?.label.length ?? 0);
+	const nameWidth = Math.min(
+		MAX_COMMAND_NAME_WIDTH,
+		Math.max(0, ...data.groups.flatMap((group) => group.commands.map((cmd) => displayWidth(cmd.name)))),
+	);
+	const keyWidth = Math.max(
+		0,
+		...data.keys.map((row) => displayWidth(row.keys)),
+		data.editor ? displayWidth(data.editor.label) : 0,
+	);
 	return (
 		<Box
 			flexDirection="column"
@@ -26,9 +36,13 @@ export function HelpView({ data }: { data: HelpPanelData }) {
 			marginBottom={1}
 		>
 			<Text>
-				<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Commands</Text>
+				<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{t("tui.help.title")}</Text>
 				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-					{`  ${data.total} ${data.query ? `match${data.total === 1 ? "" : "es"} for "${data.query}"` : "commands"} · Tab completes · ? shortcuts`}
+					{`  ${
+						data.query
+							? tn("tui.help.summary_matches", data.total, { count: data.total, query: data.query })
+							: tn("tui.help.summary_commands", data.total, { count: data.total })
+					}`}
 				</Text>
 			</Text>
 			{data.groups.map((group) => (
@@ -40,7 +54,7 @@ export function HelpView({ data }: { data: HelpPanelData }) {
 				</Box>
 			))}
 			<Box flexDirection="column" marginTop={1}>
-				<Text {...resolveTextStyle("section", "default", theme, terminal)}>Keys</Text>
+				<Text {...resolveTextStyle("section", "default", theme, terminal)}>{t("tui.help.keysTitle")}</Text>
 				{data.keys.map((row) => (
 					<Box key={row.keys} flexDirection="row">
 						<Box width={keyWidth + 3} flexShrink={0} paddingLeft={1}>
@@ -66,13 +80,17 @@ export function HelpView({ data }: { data: HelpPanelData }) {
 	);
 }
 
+const MAX_COMMAND_NAME_WIDTH = 24;
+
 function CommandRow({ command, nameWidth }: { command: HelpCommand; nameWidth: number }) {
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	return (
 		<Box flexDirection="row">
 			<Box width={nameWidth + 3} flexShrink={0} paddingLeft={1}>
-				<Text {...resolveTextStyle("body", "tool", theme, terminal)}>{command.name}</Text>
+				<Text {...resolveTextStyle("body", "tool", theme, terminal)}>
+					{truncateToDisplayWidth(command.name, nameWidth)}
+				</Text>
 			</Box>
 			<Box flexDirection="column" flexGrow={1} flexShrink={1}>
 				<Text {...resolveTextStyle("body", "default", theme, terminal)}>{command.description}</Text>

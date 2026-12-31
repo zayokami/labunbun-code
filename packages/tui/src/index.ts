@@ -71,6 +71,28 @@ export {
 	type TokenUnit,
 } from "./format.ts";
 export { type TextInputActions, type TextInputState, useTextInput } from "./hooks/useTextInput.ts";
+export {
+	catalogKeys,
+	catalogParityIssues,
+	getLocale,
+	LOCALE_LABELS,
+	type Locale,
+	languagePromptName,
+	localeLabel,
+	normalizeLocale,
+	resetTranslationDiagnostics,
+	resolveLocale,
+	SUPPORTED_LOCALES,
+	setLocale,
+	subscribeLocale,
+	supportedLocaleList,
+	t,
+	tn,
+	tr,
+	translateCommandDescription,
+	translationDiagnostics,
+	useT,
+} from "./i18n.ts";
 export { inputTrace, installStdinTrace } from "./input-trace.ts";
 export { LIVE_OUTPUT_LINES, liveOutputLines, livePreviewTargets } from "./live-output.ts";
 export { type Block, type InlineSpan, parseBlocks, parseInline } from "./markdown.ts";
@@ -188,6 +210,7 @@ export {
 	HIGH_CONTRAST_DARK,
 	HIGH_CONTRAST_LIGHT,
 	LIGHT_THEME,
+	NEW_YEAR_2027,
 	resolveBuiltInTheme,
 	SPIDERMAN,
 	SPLATOON,

@@ -214,6 +214,7 @@ export const SettingsSchema = z.object({
 	 * on while `christmas` is active, off otherwise. Cosmetic, like the theme.
 	 */
 	snow: z.boolean().optional(),
+	fireworks: z.boolean().optional(),
 	// Long-form design notes: docs/dev/migration-framework.md
 	/**
 	 * Let the cheap rung run by itself: at the compaction threshold, and after an
@@ -616,6 +617,7 @@ export const PROJECT_TIER_KEY_POLICY: Record<keyof Settings, "denied" | "repo"> 
 	vimMode: "repo",
 	emacsMode: "repo",
 	snow: "repo",
+	fireworks: "repo",
 	// Merged field by field — see PROJECT_TIER_PERMISSION_KEY_POLICY below.
 	permissions: "repo",
 };
@@ -702,10 +704,12 @@ export type UserChoiceKey =
 	| "vimMode"
 	| "emacsMode"
 	| "snow"
+	| "fireworks"
 	| "gamepad"
 	| "thinkingLevel"
 	| "tokenUnit"
-	| "autonomy";
+	| "autonomy"
+	| "language";
 
 /** Tiers that outrank the user's own file, highest first. */
 const OVERRIDING_TIERS = ["flag", "policy", "local", "project"] as const;

@@ -8,6 +8,7 @@
  */
 import { MODE_CHOICES } from "@labunbun/agent";
 import type { EditorKind } from "./editing-mode.ts";
+import { t } from "./i18n.ts";
 import type { VimMode } from "./vim.ts";
 
 export interface ShortcutGroup {
@@ -31,10 +32,10 @@ export const SHORTCUT_TWO_COLUMN_MIN_COLUMNS = 72;
  * reason.
  */
 export function escapeHint(editor: EditorKind, vimMode: VimMode): string {
-	if (editor !== "vim") return "Esc interrupt";
-	if (vimMode === "insert") return "Esc normal";
-	if (vimMode.startsWith("visual")) return "Esc cancel";
-	return "Esc interrupt";
+	if (editor !== "vim") return t("tui.shortcuts.hint.escInterrupt");
+	if (vimMode === "insert") return t("tui.shortcuts.hint.escNormal");
+	if (vimMode.startsWith("visual")) return t("tui.shortcuts.hint.escCancel");
+	return t("tui.shortcuts.hint.escInterrupt");
 }
 
 /**
@@ -56,11 +57,11 @@ export function hintLine(
 	if (opts.busy) {
 		// The Esc clause stays the editor's answer even here: under vim insert the
 		// key leaves insert before it can reach the session's interrupt.
-		const enter = opts.canSteer ? "Enter steer" : "Enter queue";
+		const enter = opts.canSteer ? t("tui.shortcuts.hint.enterSteer") : t("tui.shortcuts.hint.enterQueue");
 		// Tab has nothing to do with an empty buffer, and without steering it
 		// would only repeat Enter. A legend that names an inert key teaches the
 		// user to distrust the rest of the row.
-		const tab = opts.canSteer && opts.hasDraft !== false ? " · Tab queue" : "";
+		const tab = opts.canSteer && opts.hasDraft !== false ? ` · ${t("tui.shortcuts.hint.tabQueue")}` : "";
 		if (columns >= HINT_SHORT_MIN_COLUMNS) return `${enter}${tab} · ${esc}`;
 		return `${enter} · ${esc}`;
 	}
@@ -69,8 +70,11 @@ export function hintLine(
 	// named here only when vim gives it a mode meaning — at rest the other
 	// editors have nothing for it to interrupt.
 	const escClause = opts.editor === "vim" ? ` · ${esc}` : "";
-	if (columns >= HINT_SHORT_MIN_COLUMNS) return `Enter send${escClause} · ? keys · /help`;
-	return `Enter send${escClause} · /help`;
+	const send = t("tui.shortcuts.hint.enterSend");
+	if (columns >= HINT_SHORT_MIN_COLUMNS) {
+		return `${send}${escClause} · ${t("tui.shortcuts.hint.keys")} · ${t("tui.shortcuts.hint.help")}`;
+	}
+	return `${send}${escClause} · ${t("tui.shortcuts.hint.help")}`;
 }
 
 /**

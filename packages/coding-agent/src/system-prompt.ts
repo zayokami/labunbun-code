@@ -20,6 +20,7 @@
  */
 import { type AnyTool, type AutonomyLevel, DEFAULT_AUTONOMY_LEVEL, localDayKey } from "@labunbun/agent";
 import type { Model } from "@labunbun/ai";
+import { languagePromptName } from "@labunbun/tui";
 import { modelGuidanceSection, resolveModelProfile } from "./model-profile.ts";
 
 export const SYSTEM_PROMPT_DYNAMIC_BOUNDARY = "SYSTEM_PROMPT_DYNAMIC_BOUNDARY";
@@ -224,7 +225,7 @@ Answer the user's question directly, without padding, and to the point. Do not r
 ${autonomySection(ctx.autonomy ?? DEFAULT_AUTONOMY_LEVEL)}
 
 # Communication
-- ${ctx.language ? `Answer in ${ctx.language}.` : "Answer in the user's language."}
+- ${ctx.language ? `Answer in ${languagePromptName(ctx.language)}.` : "Answer in the user's language."}
 - Reference code as path:line.
 - Use the minimum formatting needed for clarity: plain prose for a simple answer, headings or lists only for genuinely multi-part results.
 - Say in one line what you are about to do before your first tool call, and note briefly what you just found when a turn runs long.
@@ -260,7 +261,7 @@ function leanBasePrompt(ctx: Pick<SystemPromptContext, "language" | "autonomy">)
 - Never bypass a safety check or delete files you did not create to get past an obstacle.
 - After changes, run a real check — a build, a type check, or a test. A command that failed to start, or a tool's own success message, does not count, and a check passed only counts when its output is in this conversation.
 - If no real check can run, name the one you did not run and why.
-- ${ctx.language ? `Answer in ${ctx.language}.` : "Answer in the user's language."}
+- ${ctx.language ? `Answer in ${languagePromptName(ctx.language)}.` : "Answer in the user's language."}
 - Reference code as path:line.
 - This conversation is compacted automatically; put anything you must keep in a file.
 - Close with a short recap: what changed and how it was checked.

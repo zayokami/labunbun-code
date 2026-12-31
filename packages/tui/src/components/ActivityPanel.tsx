@@ -42,10 +42,13 @@ import {
 	startOfLocalDay,
 	windowStartFor,
 } from "@labunbun/agent";
-import { Box, Text, useAnimation, useInput, useWindowSize } from "ink";
+import { Box, Text, useAnimation, useInput } from "ink";
 import { useEffect, useRef, useState } from "react";
+import { t, tn, useT } from "../i18n.ts";
+import { displayWidth } from "../render/width.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { activityLevelGlyphs, boxBorderStyle, spinnerFrames } from "../terminal-glyphs.ts";
+import { useTerminalSize } from "../terminal-size.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
 import { useTheme } from "../theme.ts";
 import type { Theme } from "../themes/tokens.ts";
@@ -267,11 +270,13 @@ export function nextRange(range: ActivityRange): ActivityRange {
 
 /** `1 day` and not `1 days`. */
 export function pluralDays(count: number): string {
-	return `${count} ${count === 1 ? "day" : "days"}`;
+	return tn("tui.activity.days", count, { count });
 }
 
-function pluralCount(count: number, one: string): string {
-	return `${formatCount(count)} ${count === 1 ? one : `${one}s`}`;
+type CountKind = "sessions" | "messages" | "toolCalls";
+
+function pluralCount(count: number, kind: CountKind): string {
+	return tn(`tui.activity.counts.${kind}`, count, { count: formatCount(count) });
 }
 
 function formatCount(count: number): string {
@@ -296,7 +301,13 @@ function averagePerDay(total: number, days: number): string {
  * when something was cut.
  */
 export function rangeName(range: ActivityRange): string {
-	return range === "7d" ? "the last 7 days" : range === "30d" ? "the last 30 days" : "all time";
+	return t(
+		range === "7d"
+			? "tui.activity.ranges.last7"
+			: range === "30d"
+				? "tui.activity.ranges.last30"
+				: "tui.activity.ranges.all",
+	);
 }
 
 /** Stands in for `collectActivity`; anything that resolves a report will do. */
@@ -343,11 +354,13 @@ export function ActivityPanel({
 	now: pinnedNow,
 	collect = collectActivity,
 }: ActivityPanelProps) {
+	const t = useT();
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	const frames = spinnerFrames(terminal);
-	const { columns: windowColumns } = useWindowSize();
-	const width = gridWidth(measured ?? windowColumns);
+	const { columns: windowColumns } = useTerminalSize();
+	const columns = Math.max(1, Math.floor(measured ?? windowColumns ?? 80));
+	const width = gridWidth(columns);
 	// One clock reading for the panel's life. A panel left open across midnight
 	// shows yesterday's grid until it is reopened, which is a smaller lie than a
 	// grid whose last column moves under the reader while they are on it.
@@ -393,23 +406,26 @@ export function ActivityPanel({
 	return (
 		<Box
 			flexDirection="column"
+			flexShrink={0}
+			width={columns}
+			overflow="hidden"
 			borderStyle={boxBorderStyle(terminal)}
 			borderColor={theme.border}
 			paddingX={1}
 			marginBottom={1}
 		>
-			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Activity</Text>
+			<Text {...resolveTextStyle("title", "accent", theme, terminal)}>{t("tui.activity.title")}</Text>
 			{report === null ? (
 				<Box marginTop={1}>
 					{/* A read that failed says so rather than spinning: a spinner that
 					    never stops is indistinguishable from a hang, and is one. */}
 					{failed ? (
 						<Text {...resolveTextStyle("body", "error", theme, terminal)}>
-							{theme.marks.error} Could not read the session history.
+							{theme.marks.error} {t("tui.activity.readError")}
 						</Text>
 					) : (
 						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-							{frames[frame % frames.length]} Reading activity…
+							{frames[frame % frames.length]} {t("tui.activity.loading")}
 						</Text>
 					)}
 				</Box>
@@ -417,7 +433,7 @@ export function ActivityPanel({
 				<Report report={report} width={width} now={now} range={range} />
 			)}
 			<Box marginTop={1}>
-				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>r range · Esc close</Text>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.activity.footer")}</Text>
 			</Box>
 		</Box>
 	);
@@ -445,7 +461,10 @@ function Report({
 	const peak = busiestDay(report.days);
 	const activeNote =
 		report.totals.activeDays > 0
-			? `(${averagePerDay(report.totals.messages, report.totals.activeDays)} msgs · ${averagePerDay(report.totals.toolCalls, report.totals.activeDays)} tool calls per active day)`
+			? t("tui.activity.activeNote", {
+					messages: averagePerDay(report.totals.messages, report.totals.activeDays),
+					tools: averagePerDay(report.totals.toolCalls, report.totals.activeDays),
+				})
 			: undefined;
 
 	return (
@@ -473,9 +492,9 @@ function Report({
 			))}
 			<Box marginTop={1}>
 				<Text>
-					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>Less </Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.activity.legendLess")}</Text>
 					<Text {...resolveTextStyle("body", "accent", theme, terminal)}>{levelGlyphs.join(" ")}</Text>
-					<Text {...resolveTextStyle("hint", "default", theme, terminal)}> More</Text>
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{t("tui.activity.legendMore")}</Text>
 				</Text>
 			</Box>
 			{/*
@@ -485,11 +504,11 @@ function Report({
 			 */}
 			{hasTouched ? (
 				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-					{terminal.unicodeGlyphs ? "·" : "."} marks a day an earlier session was still being written on
+					{t("tui.activity.touchedNote", { glyph: terminal.unicodeGlyphs ? "·" : "." })}
 				</Text>
 			) : null}
 			<Box flexDirection="column" marginTop={1}>
-				<Counter label="Current streak" value={pluralDays(report.streaks.current)} />
+				<Counter label={t("tui.activity.streakCurrent")} value={pluralDays(report.streaks.current)} />
 				{/*
 				 * The window rides on the figure it bounds, not in the truncated
 				 * notice below: that notice only appears when something was cut, and
@@ -497,29 +516,31 @@ function Report({
 				 * figure is the real all-time one and the note says exactly that, so
 				 * there is no reading of this line that is not the reading.
 				 */}
-				<Counter label="Longest streak" value={pluralDays(report.streaks.longest)} note={`in ${rangeName(range)}`} />
 				<Counter
-					label="Active days"
+					label={t("tui.activity.streakLongest")}
+					value={pluralDays(report.streaks.longest)}
+					note={`in ${rangeName(range)}`}
+				/>
+				<Counter
+					label={t("tui.activity.activeDays")}
 					value={`${report.totals.activeDays}/${report.totals.windowDays}`}
 					note={activeNote}
 				/>
 				<Counter
-					label="Totals"
-					value={`${pluralCount(report.totals.sessions, "session")} · ${pluralCount(report.totals.messages, "message")} · ${pluralCount(report.totals.toolCalls, "tool call")}`}
+					label={t("tui.activity.totals")}
+					value={`${pluralCount(report.totals.sessions, "sessions")} · ${pluralCount(report.totals.messages, "messages")} · ${pluralCount(report.totals.toolCalls, "toolCalls")}`}
 				/>
 				<Counter
-					label="Busiest day"
+					label={t("tui.activity.busiestDay")}
 					value={
 						peak
-							? `${peak.date} · ${pluralCount(peak.messages, "message")} · ${pluralCount(peak.toolCalls, "tool call")}`
+							? `${peak.date} · ${pluralCount(peak.messages, "messages")} · ${pluralCount(peak.toolCalls, "toolCalls")}`
 							: "—"
 					}
 				/>
 			</Box>
 			{report.truncated ? (
-				<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>
-					History before this window is not shown.
-				</Text>
+				<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{t("tui.activity.truncated")}</Text>
 			) : null}
 		</Box>
 	);
@@ -529,9 +550,11 @@ function Report({
 function Counter({ label, value, note }: { label: string; value: string; note?: string }) {
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
+	const padded = `${label} `;
+	const pad = Math.max(0, 18 - displayWidth(padded));
 	return (
 		<Text>
-			<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{`${label} `.padEnd(18)}</Text>
+			<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{`${padded}${" ".repeat(pad)}`}</Text>
 			<Text {...resolveTextStyle("section", "accent", theme, terminal)}>{value}</Text>
 			{note ? <Text {...resolveTextStyle("hint", "default", theme, terminal)}> {note}</Text> : null}
 		</Text>

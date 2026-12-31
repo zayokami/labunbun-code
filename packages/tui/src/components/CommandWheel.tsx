@@ -49,6 +49,7 @@ export function CommandWheel({ entries, index, padHints = false }: CommandWheelP
 						return (
 							<Text
 								key={`${entry.kind}-${ringIndex}`}
+								wrap="truncate"
 								{...(selected
 									? resolveFocusStyle(theme, terminal)
 									: resolveTextStyle("body", "default", theme, terminal))}
@@ -66,7 +67,7 @@ export function CommandWheel({ entries, index, padHints = false }: CommandWheelP
 				</Box>
 			)}
 			<Box marginTop={1}>
-				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+				<Text {...resolveTextStyle("hint", "default", theme, terminal)} wrap="truncate">
 					{padHints ? "✕ run · ↑/↓ move · L1/R1 page · ○ close" : "Enter run · ↑/↓ move · PgUp/PgDn page · Esc close"}
 				</Text>
 			</Box>

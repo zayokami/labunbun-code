@@ -45,9 +45,10 @@
  * cycle that can only be exercised through a terminal is a cycle half of whose
  * edges are never tested.
  */
-import { Box, Text, useWindowSize } from "ink";
+import { Box, Text } from "ink";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
+import { useTerminalSize } from "../terminal-size.ts";
 import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import type { UiBackgroundShell } from "../ui-state.ts";
@@ -213,7 +214,7 @@ export function WatchPanel({
 }) {
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
-	const size = useWindowSize();
+	const size = useTerminalSize();
 	const columns = fixedColumns ?? size.columns;
 	const panelHeight = fixedHeight ?? watchPanelHeight(size.rows);
 	// The frame inside the border: everything below is budgeted in these rows.

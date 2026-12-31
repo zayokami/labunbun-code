@@ -1,6 +1,7 @@
 import type { PadBridge } from "@labunbun/gamepad";
 import { Box, Text, useInput } from "ink";
 import { useRef, useState } from "react";
+import { useT } from "../i18n.ts";
 import { isAimedAt, usePadAction } from "../pad.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
@@ -38,6 +39,7 @@ export function TextPromptDialog({
 	resolve,
 	pad,
 }: TextPromptState & { pad?: PadBridge }) {
+	const t = useT();
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
 	const [typed, setTyped] = useState(initial ?? "");
@@ -55,7 +57,7 @@ export function TextPromptDialog({
 				resolve("");
 				return;
 			}
-			setError("A value is required.");
+			setError(t("tui.textPrompt.required"));
 			return;
 		}
 		const problem = validate?.(value);
@@ -156,8 +158,8 @@ export function TextPromptDialog({
 			) : null}
 			<Box marginTop={1}>
 				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-					Enter confirm · Esc cancel{optional ? " · empty skips" : ""}
-					{pad ? " · ○ cancel" : ""}
+					{optional ? t("tui.textPrompt.footerOptional") : t("tui.textPrompt.footer")}
+					{pad ? t("tui.textPrompt.footerPad") : ""}
 				</Text>
 			</Box>
 		</Box>

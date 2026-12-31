@@ -37,6 +37,7 @@ import {
 	pluralDays,
 	rangeName,
 } from "../src/components/ActivityPanel.tsx";
+import { displayWidth } from "../src/render/width.ts";
 import { DARK_THEME, type Theme, ThemeContext } from "../src/theme.ts";
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -266,6 +267,29 @@ describe("the grid", () => {
 		// long as a 26-week row. Today sits in the rightmost column either way, so
 		// the three blank future cells are in both and cancel too.
 		expect(wide - narrow).toBe((gridWidth(100) - gridWidth(60)) * 7);
+	});
+
+	test("the bordered card matches the width it was given and never spills", async () => {
+		const fixed = report([day(fromNow(0), { sessions: 1, messages: 1 })]);
+		for (const columns of [60, 100, 112, 140]) {
+			const inspect = async (view: ReturnType<typeof mount>) => {
+				await delay(30);
+				const lines = view
+					.frame()
+					.split("\n")
+					.map((line) => line.trimEnd())
+					.filter((line) => line.length > 0);
+				for (const line of lines) {
+					expect(displayWidth(line), `${columns} column overflow: ${line}`).toBeLessThanOrEqual(columns);
+				}
+				const bordered = lines.filter((line) => ["│", "╭", "╰"].includes(line[0] ?? ""));
+				expect(bordered.length).toBeGreaterThan(3);
+				for (const line of bordered) expect(displayWidth(line), `${columns} border: ${line}`).toBe(columns);
+				view.unmount();
+			};
+			if (columns <= 100) await inspect(mount(fixed, { columns }));
+			else await withTerminalColumns(columns, async () => inspect(mount(fixed, { measure: true })));
+		}
 	});
 
 	// A day that has not happened yet gets a space, not a level-0 dot: a dot

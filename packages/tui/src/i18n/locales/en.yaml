@@ -1,0 +1,304 @@
+common:
+  on: "on"
+  off: "off"
+tui:
+  welcome:
+    tips:
+      model: "switch model"
+      yoshi: "import setup"
+      swarm: "agent cluster"
+      mode: "change mode"
+  help:
+    title: "Commands"
+    matchingTitle: 'Commands matching "{query}":'
+    summary_commands:
+      one: "{count} command · Tab completes · ? shortcuts"
+      other: "{count} commands · Tab completes · ? shortcuts"
+    summary_matches:
+      one: '{count} match for "{query}" · Tab completes · ? shortcuts'
+      other: '{count} matches for "{query}" · Tab completes · ? shortcuts'
+    groups:
+      session: "Session"
+      model: "Model & permissions"
+      context: "Context & tasks"
+      workspace: "Workspace & tools"
+      interface: "Interface"
+      skills: "Skills & plugins"
+      other: "Other"
+    keysTitle: "Keys"
+    keys:
+      thinkingShort: "thinking"
+      enter: "send"
+      newline: "newline"
+      history: "history"
+      interrupt: "interrupt"
+      transcript: "transcript"
+      thinking: "show or hide thinking text"
+      exit: "exit (twice when idle)"
+    emptyMatch: 'No commands match "{query}". Try /help to list every command.'
+    noMatchesFound: 'No commands match "{query}". Try /help to list every command.'
+    editor:
+      vim: "i/a insert · v/V select · Esc normal"
+      emacs: "C-a/e ends · C-f/b char · M-f/b word · C-k line · C-w region · C-x u undo"
+  shortcuts:
+    title: "Shortcuts"
+    close: "Esc close"
+    hint:
+      enterSend: "Enter send"
+      enterSteer: "Enter steer"
+      enterQueue: "Enter queue"
+      tabQueue: "Tab queue"
+      keys: "? keys"
+      help: "/help"
+      escInterrupt: "Esc interrupt"
+      escNormal: "Esc normal"
+      escCancel: "Esc cancel"
+  permission:
+    allow: "Allow {tool}?"
+    waiting: "(+{count} waiting)"
+    requestedBy: "Requested by "
+    yesOnce: "Yes, just this once"
+    yesAlways: "Yes, and don't ask again {scope} (this session)"
+    yesAsk: "Yes, and ask me every time {scope} (this session)"
+    yesEscalated: "Yes, run outside the sandbox, just this once"
+    noFeedback: "No, and tell the model what to do differently"
+    scope:
+      anyCommand: "for any command"
+      tool: "for {tool}"
+      exactCommand: "for `{command}`"
+      prefixCommand: "for commands starting with `{command}`"
+      filesUnder: "for files under `{directory}`"
+    tellModel: "Tell the model what to do differently:"
+    feedbackEmpty: "Enter send (empty = deny) · Esc back"
+    feedbackFilled: "Enter send · Esc back"
+    padFeedback: " · ✕ deny · ○ back"
+    controls: "↑↓ select · Enter confirm · Esc deny"
+    expand: "Ctrl+A full input"
+    collapse: "Ctrl+A collapse"
+    padConfirm: "✕ confirm"
+    padHoldRow: "hold ✕ row {row}"
+    padDeny: "○ deny"
+    padMayNotApprove: "pad may not approve"
+  status:
+    title: "Status"
+    fields:
+      cost: "Cost"
+      cache: "Cache"
+      thinking: "Thinking"
+      autonomy: "Autonomy"
+      theme: "Theme"
+      mcp: "MCP"
+      devLearning: "Dev learning"
+      language: "Language"
+    close: "Esc close"
+    measured: "measured after the first turn"
+    contextDetail: "{used} of {limit} — auto-compacts near the top"
+    phases:
+      thinking: "Thinking…"
+      responding: "Responding…"
+      tools: "Running tools…"
+    backgroundShells:
+      one: "{count} background shell · /ps view · /stop close"
+      other: "{count} background shells · /ps view · /stop close"
+  activity:
+    title: "Activity"
+    loading: "Reading activity…"
+    readError: "Could not read the session history."
+    footer: "r range · Esc close"
+    legendLess: "Less "
+    legendMore: " More"
+    touchedNote: "{glyph} marks a day an earlier session was still being written on"
+    streakCurrent: "Current streak"
+    streakLongest: "Longest streak"
+    activeDays: "Active days"
+    totals: "Totals"
+    busiestDay: "Busiest day"
+    truncated: "History before this window is not shown."
+    activeNote: "({messages} msgs · {tools} tool calls per active day)"
+    days:
+      one: "{count} day"
+      other: "{count} days"
+    ranges:
+      last7: "the last 7 days"
+      last30: "the last 30 days"
+      all: "all time"
+    counts:
+      sessions:
+        one: "{count} session"
+        other: "{count} sessions"
+      messages:
+        one: "{count} message"
+        other: "{count} messages"
+      toolCalls:
+        one: "{count} tool call"
+        other: "{count} tool calls"
+  prompt:
+    placeholder: "Type a message, or / for commands"
+    noMatches: "No matches"
+    searchHint: "↑↓ select · Enter use · Esc cancel"
+  textPrompt:
+    required: "A value is required."
+    footer: "Enter confirm · Esc cancel"
+    footerOptional: "Enter confirm · Esc cancel · empty skips"
+    footerPad: " · ○ cancel"
+  dialog:
+    pickHint: "↑↓ select · Enter confirm · Esc cancel"
+app:
+  language:
+    usage: "Usage: /language [en|zh-CN] — with no argument it shows the current language"
+    current: "Language: {label} ({code}) · available: {available}"
+    changed: "Language: {label} ({code}){shadowed}"
+    unknown: 'Unknown language "{input}". Available: {available} · usage: /language [en|zh-CN]'
+    notSaved: "Language: {label} ({code}){shadowed} (not saved: {error})"
+  wizard:
+    welcome: "Welcome to labunbun — first-time setup. Press Enter to accept [defaults].\nProject directory: {cwd}"
+    foundOnMachine: "Found on this machine:"
+    importHint: "  Their settings and API keys can be imported below."
+    firstRunNote: "  (first-run note not recorded: {error})"
+    pleaseAnswer: "  Please answer one of: {choices}"
+    apiKeyWhitespace: "API keys cannot contain whitespace — check the paste and try again (Ctrl+C cancels)."
+    typeHelp: "Type /help in a session to see commands."
+    paymentQuestion: "How do you want to use labunbun?"
+    paymentRows:
+      claude: "  1. Sign in with a Claude subscription      a browser opens; no API key needed"
+      chatgpt: "  2. Sign in with a ChatGPT subscription     the ChatGPT models, on your plan"
+      apiKey: "  3. Use an API key                          paste it now, or export it yourself"
+      endpoint: "  4. Use another endpoint or gateway         DeepSeek, Kimi, GLM, OpenRouter, a local daemon"
+      skip: "  5. Skip for now                            start the session; set things up later"
+    signInFailed: "  Sign-in did not finish — continuing. Run {command} in a session to retry."
+    detectedEnv: "  Detected {names} in the environment — no key needed here."
+    apiKeyPrompt: "API key (Enter to skip; paste or type; export it yourself later): "
+    wireQuestion: "Wire protocol?"
+    wireRows:
+      chat: "  1. OpenAI Chat Completions      /chat/completions"
+      responses: "  2. OpenAI Responses             /responses"
+      messages: "  3. Anthropic Messages           /v1/messages"
+    baseUrlPrompt: "Base URL (e.g. https://api.example.com{v1}): "
+    envNamePrompt: "Env var NAME holding your API key [CUSTOM_API_KEY]: "
+    modelIdPrompt: "Model id as the provider names it: "
+    contextWindowPrompt: "Context window in tokens [128000]: "
+    maxOutputPrompt: "Max output tokens [8192]: "
+    reasoningQuestion: "Reasoning-capable model?"
+    pasteKeyPrompt: "Paste the key value to store now, or Enter to set {name} yourself later: "
+    themeQuestion: "Theme"
+    themeGuide: "dark/light… or auto"
+    editingQuestion: "Editing model"
+    editingGuide: "vim, emacs, or none"
+    settingsWritten: "Settings written to {path}."
+    setupSkipped: "\nSetup skipped — the session starts anyway. Run /login or /yoshi in it, or edit {path}."
+    importFailed: "\nThe import did not finish ({error}). Run /yoshi in a session to try again."
+    importDeclined: "Nothing written (dry run only)."
+    importNothing: "Nothing to write — the report above says why."
+    importOffer: "Import from {names}? Settings (including API keys), MCP servers, skills and agents. Existing API keys are kept — import only fills missing values. You will see the full plan before anything is written."
+    applyQuestion: "Apply these {count} file(s)?"
+  commands:
+    clear:
+      desc: "Clear transcript"
+    exit:
+      desc: "Exit"
+    quit:
+      desc: "Exit"
+    help:
+      desc: "List commands"
+    activity:
+      desc: "Usage heatmap and streak"
+    agents:
+      desc: "List or load agents"
+    autocompact:
+      desc: "Auto-compaction"
+    autonomy:
+      desc: "Agent autonomy"
+    cache:
+      desc: "Prompt-cache stats"
+    checkpoint:
+      desc: "Tool ledger and files touched"
+    compact:
+      desc: "Summarize the conversation and keep the latest turn"
+    btw:
+      desc: "Side question, not saved to history"
+    explain:
+      desc: "Explain a file or selection"
+    yoshi:
+      desc: "Import from another agent tool"
+    init:
+      desc: "Create a LABUNBUN.md for this project"
+    hal:
+      desc: "I'm sorry, Dave. I'm afraid I can't do that."
+    help_uganda:
+      desc: "Vim's Uganda charity note"
+    trim:
+      desc: "Replace old tool results with previews"
+    map:
+      desc: "Show the repository map"
+    map_refresh:
+      desc: "Rebuild the repository map"
+    config:
+      desc: "Providers, keys, and endpoints"
+    context:
+      desc: "Context window breakdown"
+    cost:
+      desc: "Session and project cost"
+    doctor:
+      desc: "Environment diagnostics"
+    emacs:
+      desc: "Emacs editing"
+    export:
+      desc: "Export session as Markdown"
+    fork:
+      desc: "Branch session at an entry"
+    gamepad:
+      desc: "DualShock/Xbox controller"
+    login:
+      desc: "Sign in"
+    logout:
+      desc: "Sign out"
+    mcp:
+      desc: "MCP servers, prompts, resources"
+    memory:
+      desc: "Edit memory files"
+    mode:
+      desc: "Permission mode"
+    model:
+      desc: "Switch model"
+    permissions:
+      desc: "Permission mode and rules"
+    plan:
+      desc: "Recorded plan"
+    ps:
+      desc: "Background shells and output"
+    rename:
+      desc: "Rename session"
+    resume:
+      desc: "Resume an earlier session"
+    rewind:
+      desc: "Restore file from checkpoint"
+    snow:
+      desc: "Snow effect"
+    fireworks:
+      desc: "Fireworks effect"
+    status:
+      desc: "Session overview"
+    stop:
+      desc: "Stop background shell"
+    subagents:
+      desc: "Subagents"
+    swarm:
+      desc: "Agent cluster"
+    tasks:
+      desc: "Task tree"
+    theme:
+      desc: "Theme"
+    think:
+      desc: "Thinking depth"
+    todo:
+      desc: "Task board"
+    tokens:
+      desc: "Token unit"
+    tree:
+      desc: "Session branch tree"
+    vim:
+      desc: "Vim editing"
+    yolo:
+      desc: "Disable permission gates"
+    language:
+      desc: "Interface and answer language"

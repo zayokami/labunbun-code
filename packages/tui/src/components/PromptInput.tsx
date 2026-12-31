@@ -1,10 +1,11 @@
 import type { PadAction, PadBridge } from "@labunbun/gamepad";
-import { Box, Text, useInput, usePaste, useWindowSize } from "ink";
+import { Box, Text, useInput, usePaste } from "ink";
 import { memo, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { resolveEditingMode } from "../editing-mode.ts";
 import { rankItems } from "../filter-rank.ts";
 import { type HistorySearchState, historyMatches, searchSelection, searchSelectionIndex } from "../history-search.ts";
 import { useTextInput } from "../hooks/useTextInput.ts";
+import { translateCommandDescription, useT } from "../i18n.ts";
 import { inputTrace } from "../input-trace.ts";
 import { type OskCursor, oskKeyAt, oskMove, oskPage, oskTurn, oskType } from "../osk.ts";
 import { type PadPromptRef, usePadAction } from "../pad.ts";
@@ -14,9 +15,11 @@ import { hintLine } from "../shortcuts.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { boxBorderStyle } from "../terminal-glyphs.ts";
 import { dropLastChar } from "../terminal-input.ts";
+import { useTerminalSize } from "../terminal-size.ts";
 import { resolveFocusStyle, resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, useTheme } from "../theme.ts";
 import { nextChar } from "../vim.ts";
+import { AutoScrollText } from "./AutoScrollText.tsx";
 import { OnScreenKeyboard } from "./OnScreenKeyboard.tsx";
 import { displayWidth } from "./SplitWorkspace.tsx";
 
@@ -243,7 +246,7 @@ export function modeBadgeColor(label: string, theme: Theme): string {
 export const PromptInput = memo(function PromptInput({
 	onSubmit,
 	disabled = false,
-	placeholder = "Type a message, or / for commands",
+	placeholder,
 	commandSuggestions = [],
 	completeFiles,
 	vim = false,
@@ -263,9 +266,11 @@ export const PromptInput = memo(function PromptInput({
 	padRef,
 	hidden = false,
 }: PromptInputProps) {
+	const t = useT();
+	const placeholderText = placeholder ?? t("tui.prompt.placeholder");
 	const theme = useTheme();
 	const terminal = useTerminalCapabilities();
-	const { columns } = useWindowSize();
+	const { columns } = useTerminalSize();
 	// What the two flags add up to, for the two things that have to describe the
 	// editor rather than implement it: the badge and the hint. The engine still
 	// takes `vim` alone, because the Emacs engine is not constructed from here.
@@ -486,9 +491,13 @@ export const PromptInput = memo(function PromptInput({
 	// ("session" -> "/resume"): against the raw name, no description could ever
 	// contain the slash the buffer opens with.
 	const rankingQuery = query.startsWith("/") ? query.slice(1) : query;
+	const localizedCommands: Array<[string, string]> = commandSuggestions.map(([name, description]) => [
+		name,
+		translateCommandDescription(name, description),
+	]);
 	const suggestionIndices = slashActive
 		? rankItems(
-				commandSuggestions,
+				localizedCommands,
 				rankingQuery,
 				([name, description]) => [name.startsWith("/") ? name.slice(1) : name, description],
 				{ subsequence: false },
@@ -496,7 +505,7 @@ export const PromptInput = memo(function PromptInput({
 		: [];
 	const suggestions: Array<[string, string]> = [];
 	for (const index of suggestionIndices) {
-		const suggestion = commandSuggestions[index];
+		const suggestion = localizedCommands[index];
 		if (suggestion) suggestions.push(suggestion);
 	}
 
@@ -983,7 +992,7 @@ export const PromptInput = memo(function PromptInput({
 							);
 						})}
 					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-						{matches.length === 0 ? "No matches" : "↑↓ select · Enter use · Esc cancel"}
+						{matches.length === 0 ? t("tui.prompt.noMatches") : t("tui.prompt.searchHint")}
 					</Text>
 				</Box>
 			)}
@@ -998,7 +1007,8 @@ export const PromptInput = memo(function PromptInput({
 						const nameWidth = displayWidth(name);
 						const gap = " ".repeat(Math.max(2, suggestionNameWidth - nameWidth + 2));
 						const room = columns - 5 - Math.max(suggestionNameWidth, nameWidth);
-						const text = showSuggestionDescriptions && room >= 12 ? truncateToWidth(description, room) : "";
+						const canShowDescription = showSuggestionDescriptions && room >= 12;
+						const descriptionStyle = resolveTextStyle("secondary", "default", theme, terminal);
 						return (
 							<Box key={name} flexDirection="row">
 								<Text
@@ -1008,11 +1018,15 @@ export const PromptInput = memo(function PromptInput({
 								>
 									{isSelected ? `${theme.marks.selected} ${name}` : `  ${name}`}
 								</Text>
-								{/* The description stays muted on the highlighted row too: the
-								    colour marks the command, and a second highlighted run
-								    would compete with it. */}
-								{text ? (
-									<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>{`${gap}${text}`}</Text>
+								{canShowDescription ? (
+									<>
+										<Text {...descriptionStyle}>{gap}</Text>
+										{isSelected ? (
+											<AutoScrollText key={description} text={description} width={room} {...descriptionStyle} />
+										) : (
+											<Text {...descriptionStyle}>{truncateToWidth(description, room)}</Text>
+										)}
+									</>
 								) : null}
 							</Box>
 						);
@@ -1073,8 +1087,10 @@ export const PromptInput = memo(function PromptInput({
 					// terminal looks unfocused until the first keystroke.
 					<Text>
 						<Text {...resolveTextStyle("body", "accent", theme, terminal)}>{"> "}</Text>
-						<Text inverse>{placeholderCaret(placeholder).caret}</Text>
-						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>{placeholderCaret(placeholder).rest}</Text>
+						<Text inverse>{placeholderCaret(placeholderText).caret}</Text>
+						<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+							{placeholderCaret(placeholderText).rest}
+						</Text>
 					</Text>
 				) : (
 					lines.map((line, i) => (

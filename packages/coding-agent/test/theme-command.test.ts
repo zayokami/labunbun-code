@@ -68,6 +68,9 @@ async function makeCtx(configured?: string, tiers: ReturnType<typeof settingsWit
 			setSnow: (on: boolean) => {
 				store.set((s) => (s.snow === on ? s : { ...s, snow: on }));
 			},
+			setFireworks: (on: boolean) => {
+				store.set((s) => (s.fireworks === on ? s : { ...s, fireworks: on }));
+			},
 			pickFromList: (title: string, items: Pick["items"], options?: Pick) => {
 				picks.push({ title, items, ...options });
 				return new Promise<number | null>((resolve) => {
@@ -468,6 +471,22 @@ describe("/theme and the theme files on disk", () => {
 		await delay(30);
 		expect(h.store.get().theme.name).toBe("dark");
 		expect(h.store.get().snow).toBe(false);
+	});
+
+	test("choosing 2027元旦 turns fireworks on, and leaving it turns automatic fireworks off", async () => {
+		const h = await makeCtx();
+		expect(h.store.get().fireworks).toBe(false);
+
+		handleAppCommand("/theme 2027元旦", h.ctx);
+		await delay(30);
+		expect(h.store.get().theme.name).toBe("2027元旦");
+		expect(h.store.get().fireworks).toBe(true);
+		expect(h.store.get().snow).toBe(false);
+
+		handleAppCommand("/theme dark", h.ctx);
+		await delay(30);
+		expect(h.store.get().theme.name).toBe("dark");
+		expect(h.store.get().fireworks).toBe(false);
 	});
 
 	test("an explicit snow setting survives a theme change", async () => {

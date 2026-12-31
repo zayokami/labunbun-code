@@ -94,3 +94,21 @@ export function displayWidth(text: string): number {
 	for (const { segment } of SEGMENTER.segment(text)) width += graphemeWidth(segment);
 	return width;
 }
+
+export function truncateToDisplayWidth(text: string, width: number, ellipsis = "…"): string {
+	const columns = Math.floor(width);
+	if (columns <= 0) return "";
+	if (displayWidth(text) <= columns) return text;
+	const markerWidth = displayWidth(ellipsis);
+	if (columns <= markerWidth) return ellipsis.slice(0, columns);
+	const limit = columns - markerWidth;
+	let out = "";
+	let used = 0;
+	for (const { segment } of SEGMENTER.segment(text)) {
+		const cell = graphemeWidth(segment);
+		if (used + cell > limit) break;
+		out += segment;
+		used += cell;
+	}
+	return `${out.trimEnd()}${ellipsis}`;
+}

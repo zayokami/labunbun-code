@@ -1,7 +1,7 @@
 import type { AgentEvent, AgentSession, PermissionMode, SandboxMode } from "@labunbun/agent";
 import { cycleModeChoice, describeModeChoice, type ModeChoice } from "@labunbun/agent";
 import { type PadBridge, padPalette } from "@labunbun/gamepad";
-import { Box, type DOMElement, measureElement, renderToString, Text, useInput, useStdout, useWindowSize } from "ink";
+import { Box, type DOMElement, measureElement, renderToString, Text, useInput, useStdout } from "ink";
 import { type ComponentProps, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WHEEL_ROWS, wheelEntries, wheelMove } from "../command-wheel.ts";
 import { isConPTYHost } from "../conpty.ts";
@@ -18,6 +18,7 @@ import type { Store } from "../store.ts";
 import { useStore } from "../store.ts";
 import { useTerminalCapabilities } from "../terminal-context.ts";
 import { isLegacyTerminal, type TerminalCapabilities } from "../terminal-profile.ts";
+import { useTerminalSize } from "../terminal-size.ts";
 import { resolveTextStyle } from "../text-hierarchy.ts";
 import { type Theme, ThemeContext, useTheme } from "../theme.ts";
 import {
@@ -33,6 +34,7 @@ import { ActivityPanel } from "./ActivityPanel.tsx";
 import { CommandWheel } from "./CommandWheel.tsx";
 import { ListPickerDialog } from "./ListPickerDialog.tsx";
 import { EntryView, MessageList, StreamingPreview, sealCount, stripAnsi, VirtualMessageList } from "./MessageList.tsx";
+import { NewYearEffect } from "./NewYearEffect.tsx";
 import { PermissionDialog } from "./PermissionDialog.tsx";
 import { PhraseConfirmDialog } from "./PhraseConfirmDialog.tsx";
 import { PlanReviewDialog } from "./PlanReviewDialog.tsx";
@@ -499,6 +501,7 @@ export function REPL({
 	const vim = useStore(store, (s) => s.vim);
 	const emacs = useStore(store, (s) => s.emacs);
 	const snowOn = useStore(store, (s) => s.snow);
+	const fireworksOn = useStore(store, (s) => s.fireworks);
 	const editor = resolveEditingMode({ vimMode: vim, emacsMode: emacs });
 	// Ctrl+L wipes the screen the sealed transcript was printed onto; this is the
 	// stamp that says so, and it rides along in the list's key.
@@ -591,7 +594,7 @@ export function REPL({
 	// `flex-end` keeps the newest rows when the content is taller than the cap:
 	// the oldest live rows are the ones clipped, never the prompt or a dialog's
 	// buttons. The non-TTY fallback leaves tests and pipes uncapped.
-	const { rows: windowRows, columns: windowColumns } = useWindowSize();
+	const { rows: windowRows, columns: windowColumns } = useTerminalSize();
 	const frameCap = isTTYStream(stdout) && windowRows > 1 ? windowRows - 1 : undefined;
 	// A dialog is the user deciding, not the model working. The clock stops while
 	// one is open, so a turn that spent two minutes waiting on an approval does
@@ -1089,6 +1092,9 @@ export function REPL({
 	const snowHeight = Math.max(3, Math.min(10, Math.floor((windowRows ?? 24) / 4)));
 	const snowVisible =
 		snowOn && !transcriptMode && !splitActive && !overlayOpen && isTTYStream(stdout) && (windowRows ?? 24) >= 12;
+	const fireworksHeight = Math.max(3, Math.min(8, Math.floor((windowRows ?? 24) / 5)));
+	const fireworksVisible =
+		fireworksOn && !transcriptMode && !splitActive && !overlayOpen && isTTYStream(stdout) && (windowRows ?? 24) >= 12;
 
 	// While the split is open, the live list keeps its place in the tree (its
 	// `<Static>` index is what stops sealed rows printing twice) but is handed
@@ -1617,6 +1623,7 @@ export function REPL({
 		<Box
 			ref={rootRef}
 			flexDirection="column"
+			width={windowColumns}
 			maxHeight={frameCap}
 			overflow={frameCap === undefined ? undefined : "hidden"}
 			justifyContent={frameCap === undefined ? undefined : "flex-end"}
@@ -1653,8 +1660,8 @@ export function REPL({
 				{showWelcome ? (
 					<>
 						<WelcomeBanner
-							columns={windowColumns ?? 80}
-							rows={windowRows ?? 24}
+							columns={windowColumns}
+							rows={windowRows}
 							noticeRows={welcomeNoticeRows}
 							version={version}
 							cwd={cwd}
@@ -1702,6 +1709,9 @@ export function REPL({
 					/>
 				)}
 				{snowVisible ? <Snowfall columns={Math.max(1, windowColumns ?? 80)} height={snowHeight} /> : null}
+				{fireworksVisible ? (
+					<NewYearEffect columns={Math.max(1, windowColumns ?? 80)} height={fireworksHeight} />
+				) : null}
 				<Box marginBottom={1} flexDirection="column">
 					{cardOwnsTheRow ? null : (
 						<LiveStatusLine
@@ -1730,109 +1740,113 @@ export function REPL({
 						    precisely why it has to stay on screen after the turn ends. */}
 					{shellRow && <Text {...resolveTextStyle("hint", "default", theme, terminal)}>{`  └ ${shellRow}`}</Text>}
 				</Box>
-				{/* Above the dialogs: it reports, it does not ask, and a dialog that
+				<Box flexDirection="column" flexShrink={0} width={windowColumns}>
+					{/* Above the dialogs: it reports, it does not ask, and a dialog that
 					    appears while it is open is the more urgent of the two. */}
-				{statusCard ? <StatusCard data={statusCard} /> : null}
-				{/* Every overlay that reads keys unmounts with the live screen, the
+					{statusCard ? <StatusCard data={statusCard} /> : null}
+					{/* Every overlay that reads keys unmounts with the live screen, the
 				    way it did when the transcript was an early return. The zero-height
 				    box keeps the tree mounted, not the input: a permission dialog left
 				    under the transcript would still answer `y` — an approval for a
 				    screen nobody can see. The <Static> above is the only part that
 				    must survive the switch, because its index is what keeps the
 				    sealed rows from being printed again. */}
-				{dialog && !transcriptMode ? (
-					<PermissionDialog
-						// Keyed on the request, not the slot: the next queued ask is a new
-						// dialog, and one that inherited this one's highlight, open feedback
-						// field or typed sentence would answer for the wrong call.
-						key={dialog.callId}
-						toolName={dialog.toolName}
-						inputPreview={dialog.inputPreview}
-						inputFull={dialog.inputFull}
-						diff={dialog.diff}
-						options={dialog.options}
-						queueLength={dialog.queueLength}
-						source={dialog.source}
-						onResolve={(allow, alwaysAllow, alwaysAsk, message) =>
-							dialog.resolve(allow, alwaysAllow, alwaysAsk, message)
-						}
-						pad={connectedPad}
-					/>
-				) : null}
-				{question && !transcriptMode ? (
-					<QuestionDialog questions={question.questions} resolve={question.resolve} pad={connectedPad} />
-				) : null}
-				{planReview && !transcriptMode ? (
-					<PlanReviewDialog plan={planReview.plan} resolve={planReview.resolve} pad={connectedPad} />
-				) : null}
-				{phraseConfirm && !transcriptMode ? (
-					<PhraseConfirmDialog
-						title={phraseConfirm.title}
-						phrase={phraseConfirm.phrase}
-						off={phraseConfirm.off}
-						on={phraseConfirm.on}
-						sandbox={phraseConfirm.sandbox}
-						note={phraseConfirm.note}
-						resolve={phraseConfirm.resolve}
-						pad={connectedPad}
-					/>
-				) : null}
-				{textPrompt && !transcriptMode ? (
-					<TextPromptDialog
-						title={textPrompt.title}
-						hint={textPrompt.hint}
-						initial={textPrompt.initial}
-						mask={textPrompt.mask}
-						optional={textPrompt.optional}
-						validate={textPrompt.validate}
-						resolve={textPrompt.resolve}
-						pad={connectedPad}
-					/>
-				) : null}
-				{picker && !transcriptMode ? (
-					<ListPickerDialog
-						title={picker.title}
-						items={picker.items}
-						// The row the list opens on, carried through from what the
-						// caller asked for: `/theme` opens on the active theme and
-						// `/model` on the active model, and a picker that always
-						// opens at the top makes the active row findable only by
-						// reading every label.
-						initialIndex={picker.initialIndex}
-						resolve={picker.resolve}
-						onHighlight={picker.onHighlight}
-						onCancel={picker.onCancel}
-						preview={picker.preview}
-						pad={connectedPad}
-					/>
-				) : null}
-				{wheelOpen && <CommandWheel entries={wheel} index={wheelIndex} padHints={connectedPad !== undefined} />}
-				{shortcutsOpen && <ShortcutOverlay groups={shortcutGroups({ editor: editor.mode, commands: suggestions })} />}
-				{activity && !transcriptMode && (
-					<ActivityPanel
-						home={activity.home}
-						range={activity.range}
-						onRange={(range) => store.set((s) => (s.activity ? { ...s, activity: { ...s.activity, range } } : s))}
-						onClose={() => store.set((s) => (s.activity ? { ...s, activity: null } : s))}
-					/>
-				)}
-				{/* The watch panel, below the heatmap: the heatmap is an overlay on a
+					{dialog && !transcriptMode ? (
+						<PermissionDialog
+							// Keyed on the request, not the slot: the next queued ask is a new
+							// dialog, and one that inherited this one's highlight, open feedback
+							// field or typed sentence would answer for the wrong call.
+							key={dialog.callId}
+							toolName={dialog.toolName}
+							inputPreview={dialog.inputPreview}
+							inputFull={dialog.inputFull}
+							diff={dialog.diff}
+							options={dialog.options}
+							queueLength={dialog.queueLength}
+							source={dialog.source}
+							onResolve={(allow, alwaysAllow, alwaysAsk, message) =>
+								dialog.resolve(allow, alwaysAllow, alwaysAsk, message)
+							}
+							pad={connectedPad}
+						/>
+					) : null}
+					{question && !transcriptMode ? (
+						<QuestionDialog questions={question.questions} resolve={question.resolve} pad={connectedPad} />
+					) : null}
+					{planReview && !transcriptMode ? (
+						<PlanReviewDialog plan={planReview.plan} resolve={planReview.resolve} pad={connectedPad} />
+					) : null}
+					{phraseConfirm && !transcriptMode ? (
+						<PhraseConfirmDialog
+							title={phraseConfirm.title}
+							phrase={phraseConfirm.phrase}
+							off={phraseConfirm.off}
+							on={phraseConfirm.on}
+							sandbox={phraseConfirm.sandbox}
+							note={phraseConfirm.note}
+							resolve={phraseConfirm.resolve}
+							pad={connectedPad}
+						/>
+					) : null}
+					{textPrompt && !transcriptMode ? (
+						<TextPromptDialog
+							title={textPrompt.title}
+							hint={textPrompt.hint}
+							initial={textPrompt.initial}
+							mask={textPrompt.mask}
+							optional={textPrompt.optional}
+							validate={textPrompt.validate}
+							resolve={textPrompt.resolve}
+							pad={connectedPad}
+						/>
+					) : null}
+					{picker && !transcriptMode ? (
+						<ListPickerDialog
+							title={picker.title}
+							items={picker.items}
+							// The row the list opens on, carried through from what the
+							// caller asked for: `/theme` opens on the active theme and
+							// `/model` on the active model, and a picker that always
+							// opens at the top makes the active row findable only by
+							// reading every label.
+							initialIndex={picker.initialIndex}
+							resolve={picker.resolve}
+							onHighlight={picker.onHighlight}
+							onCancel={picker.onCancel}
+							preview={picker.preview}
+							pad={connectedPad}
+						/>
+					) : null}
+					{wheelOpen && <CommandWheel entries={wheel} index={wheelIndex} padHints={connectedPad !== undefined} />}
+					{shortcutsOpen && <ShortcutOverlay groups={shortcutGroups({ editor: editor.mode, commands: suggestions })} />}
+					{activity && !transcriptMode && (
+						<ActivityPanel
+							home={activity.home}
+							range={activity.range}
+							onRange={(range) => store.set((s) => (s.activity ? { ...s, activity: { ...s.activity, range } } : s))}
+							onClose={() => store.set((s) => (s.activity ? { ...s, activity: null } : s))}
+						/>
+					)}
+					{/* The watch panel, below the heatmap: the heatmap is an overlay on a
 					    question the user asked, while this is a band that belongs to the
 					    prompt, and the band is the one still there after Escape has closed
 					    the overlay. `!transcriptMode` is spelled out even though this slot
 					    is inside the non-transcript branch — the branch is the reason the
 					    panel is *not* drawn there, and the condition is the reason the
 					    state it comes back to is the state it left. */}
-				{watchOpen && !transcriptMode && !splitActive && (
-					<WatchPanel
-						shells={backgroundShells}
-						selection={watchSelection}
-						subagentLines={watchSubagentLines}
-						statusLines={watchStatusLines}
-					/>
-				)}
-				{ctrlCHint && <Text {...resolveTextStyle("body", "warning", theme, terminal)}>Press Ctrl+C again to exit</Text>}
-				<QueuedMessages queued={queued} canSteer={canSteer} vim={vim} />
+					{watchOpen && !transcriptMode && !splitActive && (
+						<WatchPanel
+							shells={backgroundShells}
+							selection={watchSelection}
+							subagentLines={watchSubagentLines}
+							statusLines={watchStatusLines}
+						/>
+					)}
+					{ctrlCHint && (
+						<Text {...resolveTextStyle("body", "warning", theme, terminal)}>Press Ctrl+C again to exit</Text>
+					)}
+					<QueuedMessages queued={queued} canSteer={canSteer} vim={vim} />
+				</Box>
 			</Box>
 			{/* The transcript screen. Its own box rather than a branch that
 			    replaces the live one: the live screen has to stay mounted (see
@@ -1843,7 +1857,7 @@ export function REPL({
 			    a handful of its lines. Kept at its natural height, the box overflows
 			    the cap instead and the bottom-anchored outer box clips whole rows off
 			    the top — the oldest lines go, the ones that stay are intact. */}
-			<Box display={transcriptMode ? "flex" : "none"} flexDirection="column" flexShrink={0}>
+			<Box display={transcriptMode ? "flex" : "none"} flexDirection="column" flexShrink={0} width={windowColumns}>
 				{transcriptMode ? (
 					<>
 						{/* full output here — reading back is exactly when truncation hurts */}
@@ -1867,7 +1881,7 @@ export function REPL({
 			    and the placeholder and the input row disappear into the
 			    border. The prompt is the one thing on screen that must never
 			    be the row the cap takes. */}
-			<Box display={transcriptMode ? "none" : "flex"} flexDirection="column" flexShrink={0}>
+			<Box display={transcriptMode ? "none" : "flex"} flexDirection="column" flexShrink={0} width={windowColumns}>
 				<PromptInput
 					onSubmit={handleSubmit}
 					disabled={

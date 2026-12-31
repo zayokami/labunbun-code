@@ -1,4 +1,5 @@
 import type { EditorKind } from "./editing-mode.ts";
+import { t, translateCommandDescription } from "./i18n.ts";
 
 /**
  * Commands this component dispatches itself, which no caller-supplied registry
@@ -21,9 +22,24 @@ const BUILT_IN_COMMANDS: Array<[string, string]> = [
  * better description for `/help` is not overruled by this file.
  */
 export function suggestionTable(commands?: Array<[string, string]>): Array<[string, string]> {
-	const byName = new Map<string, string>(BUILT_IN_COMMANDS);
-	for (const [name, description] of commands ?? []) byName.set(name, description);
+	const byName = new Map<string, string>();
+	for (const [name, description] of BUILT_IN_COMMANDS) {
+		byName.set(name, translateCommandDescription(name, description));
+	}
+	for (const [name, description] of commands ?? []) {
+		byName.set(name, translateCommandDescription(name, description));
+	}
 	return [...byName].sort(([a], [b]) => a.localeCompare(b));
+}
+
+function keysHelpText(editor: EditorKind): string {
+	const keys = [
+		`${t("tui.help.keysTitle")}:`,
+		`  Enter ${t("tui.help.keys.enter")} · Shift+Enter ${t("tui.help.keys.newline")} · ↑/↓ ${t("tui.help.keys.history")} · Esc ${t("tui.help.keys.interrupt")} · Ctrl+O ${t("tui.help.keys.transcript")} · Ctrl+E ${t("tui.help.keys.thinkingShort")} · Ctrl+C ${t("tui.help.keys.exit")}`,
+	];
+	if (editor === "vim") keys.push(`  vim: ${t("tui.help.editor.vim")}`);
+	else if (editor === "emacs") keys.push(`  emacs: ${t("tui.help.editor.emacs")}`);
+	return keys.join("\n");
 }
 
 export const KEYS_HELP = `Keys:
@@ -66,20 +82,12 @@ export function helpText(
 	const trimmed = query.trim();
 	const rows = trimmed ? all.filter(([name, description]) => matchesQuery(name, description, trimmed)) : all;
 	if (trimmed && rows.length === 0) {
-		return `No commands match "${trimmed}". Try /help to list every command.`;
+		return t("tui.help.emptyMatch", { query: trimmed });
 	}
 	const width = Math.max(...rows.map(([name]) => name.length));
 	const lines = rows.map(([name, description]) => `  ${name.padEnd(width)}  ${description}`);
-	// One line per editor, never both, and none at all when there is no editor:
-	// the plain list stays byte-identical for everyone not in one, which is what
-	// the test pins.
-	const keys =
-		editor === "vim"
-			? `${KEYS_HELP}\n${VIM_KEYS_HELP}`
-			: editor === "emacs"
-				? `${KEYS_HELP}\n${EMACS_KEYS_HELP}`
-				: KEYS_HELP;
-	const heading = trimmed ? `Commands matching "${trimmed}":` : "Commands:";
+	const keys = keysHelpText(editor);
+	const heading = trimmed ? t("tui.help.matchingTitle", { query: trimmed }) : `${t("tui.help.title")}:`;
 	return `${heading}\n${lines.join("\n")}\n\n${keys}`;
 }
 
@@ -148,15 +156,17 @@ export interface HelpPanelData {
 	query?: string;
 }
 
-const HELP_KEY_ROWS: HelpKeyRow[] = [
-	{ keys: "Enter", what: "send" },
-	{ keys: "Shift+Enter", what: "newline" },
-	{ keys: "↑/↓", what: "history" },
-	{ keys: "Esc", what: "interrupt" },
-	{ keys: "Ctrl+O", what: "transcript" },
-	{ keys: "Ctrl+E", what: "thinking" },
-	{ keys: "Ctrl+C", what: "exit (twice when idle)" },
-];
+function helpKeyRows(): HelpKeyRow[] {
+	return [
+		{ keys: "Enter", what: t("tui.help.keys.enter") },
+		{ keys: "Shift+Enter", what: t("tui.help.keys.newline") },
+		{ keys: "↑/↓", what: t("tui.help.keys.history") },
+		{ keys: "Esc", what: t("tui.help.keys.interrupt") },
+		{ keys: "Ctrl+O", what: t("tui.help.keys.transcript") },
+		{ keys: "Ctrl+E", what: t("tui.help.keys.thinking") },
+		{ keys: "Ctrl+C", what: t("tui.help.keys.exit") },
+	];
+}
 
 export const HELP_GROUP_ORDER = [
 	"Session",
@@ -224,6 +234,7 @@ const GROUP_BY_COMMAND: Record<string, HelpGroupTitle> = {
 
 	"/theme": "Interface",
 	"/snow": "Interface",
+	"/fireworks": "Interface",
 	"/vim": "Interface",
 	"/emacs": "Interface",
 	"/tokens": "Interface",
@@ -292,21 +303,30 @@ export function helpPanelData(
 				...(parsed.usage ? { usage: parsed.usage } : {}),
 			};
 		});
+	const groupKey: Record<string, string> = {
+		Session: "session",
+		"Model & permissions": "model",
+		"Context & tasks": "context",
+		"Workspace & tools": "workspace",
+		Interface: "interface",
+		"Skills & plugins": "skills",
+		Other: "other",
+	};
 	const groups = HELP_GROUP_ORDER.map((title) => ({
-		title,
+		title: t(`tui.help.groups.${groupKey[title] ?? "other"}`),
 		commands: rows
 			.filter((row) => row.group === title)
 			.map(({ name, description, usage }) => ({ name, description, usage })),
 	})).filter((group) => group.commands.length > 0);
 	const editorLine =
 		editor === "vim"
-			? { label: "vim", what: "i/a insert · v/V select · Esc normal" }
+			? { label: "vim", what: t("tui.help.editor.vim") }
 			: editor === "emacs"
-				? { label: "emacs", what: "C-a/e ends · C-f/b char · M-f/b word · C-k line · C-w region · C-x u undo" }
+				? { label: "emacs", what: t("tui.help.editor.emacs") }
 				: undefined;
 	return {
 		groups,
-		keys: HELP_KEY_ROWS,
+		keys: helpKeyRows(),
 		...(editorLine ? { editor: editorLine } : {}),
 		total: rows.length,
 		...(trimmed ? { query: trimmed } : {}),
