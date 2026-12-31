@@ -108,7 +108,7 @@ describe("createTrackedStreamFn", () => {
 		await withFetch(
 			(call) => (call === 1 ? cacheRefusal() : okStream()),
 			async (bodies) => {
-				const { streamFn, tracker } = createTrackedStreamFn();
+				const { streamFn, tracker } = createTrackedStreamFn({ policy: { ttl: "1h" } });
 				await drain(streamFn(MODEL, longCtx(), { apiKey: "test-key" }));
 
 				// Out through the adapter, past the retry wrapper, into the list the

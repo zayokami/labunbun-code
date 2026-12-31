@@ -1,4 +1,4 @@
-export const TUI_PACKAGE_VERSION = "0.1.0.6";
+export const TUI_PACKAGE_VERSION = "0.1.0.7";
 
 export {
 	mountRepl,
