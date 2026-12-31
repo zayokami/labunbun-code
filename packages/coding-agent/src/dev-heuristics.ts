@@ -149,6 +149,7 @@ const MAX_REGEX_PATTERN = 200;
 const regexCache = new Map<string, RegExp | null>();
 
 function fieldValue(context: Record<string, unknown>, field: string): unknown {
+	if (!field.includes(".")) return Object.hasOwn(context, field) ? context[field] : undefined;
 	let current: unknown = context;
 	for (const part of field.split(".")) {
 		if (current === null || current === undefined || typeof current !== "object") return undefined;
@@ -216,12 +217,31 @@ function compiledRegex(pattern: string): RegExp | null {
 	return regexCache.get(pattern) ?? null;
 }
 
-export function evaluateCondition(condition: Condition, context: Record<string, unknown>): boolean {
+const conditionValidity = new WeakMap<object, boolean>();
+
+function conditionIsValid(condition: unknown): condition is Condition {
 	if (!condition || typeof condition !== "object") return false;
-	if (validateCondition(condition) !== undefined) return false;
-	if (condition.kind === "all") return condition.conditions.every((entry) => evaluateCondition(entry, context));
-	if (condition.kind === "any") return condition.conditions.some((entry) => evaluateCondition(entry, context));
-	if (condition.kind === "not") return !evaluateCondition(condition.condition, context);
+	const cached = conditionValidity.get(condition);
+	if (cached !== undefined) return cached;
+	const valid = validateCondition(condition) === undefined;
+	conditionValidity.set(condition, valid);
+	return valid;
+}
+
+function evaluateValidated(condition: Condition, context: Record<string, unknown>): boolean {
+	if (condition.kind === "all") {
+		for (const entry of condition.conditions) {
+			if (!evaluateValidated(entry, context)) return false;
+		}
+		return true;
+	}
+	if (condition.kind === "any") {
+		for (const entry of condition.conditions) {
+			if (evaluateValidated(entry, context)) return true;
+		}
+		return false;
+	}
+	if (condition.kind === "not") return !evaluateValidated(condition.condition, context);
 	const value = fieldValue(context, condition.field);
 	if (condition.kind === "truthy") return Boolean(value);
 	if (condition.kind === "eq") return value === condition.value;
@@ -236,6 +256,11 @@ export function evaluateCondition(condition: Condition, context: Record<string, 
 		return regex === null ? false : regex.test(value.slice(0, 100_000));
 	}
 	return false;
+}
+
+export function evaluateCondition(condition: Condition, context: Record<string, unknown>): boolean {
+	if (!conditionIsValid(condition)) return false;
+	return evaluateValidated(condition, context);
 }
 
 function codepointCompare(a: string, b: string): number {

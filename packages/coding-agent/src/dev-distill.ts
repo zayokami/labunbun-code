@@ -193,7 +193,7 @@ export function adoptProposal(home: string, id: string, now = Date.now()): DevPr
 				createdAt: now,
 			});
 		}
-		saveDevLearning(data, home);
+		saveDevLearning(data, home, { only: ["pinnedRules"] });
 		const next: DevProposal = { ...proposal, status: "adopted" };
 		saveProposal(home, next);
 		return next;

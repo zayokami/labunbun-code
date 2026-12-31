@@ -81,8 +81,7 @@ export function ftrlFeatures(text: string, namespace = "t"): string[] {
 		if (token.length > MAX_FEATURE_LENGTH) continue;
 		out.add(`${namespace}:${token}`);
 	}
-	const ranked = [...out].sort();
-	const features = [BIAS_FEATURE, ...ranked.slice(0, MAX_FEATURES_PER_EXAMPLE - 1)];
+	const features = [BIAS_FEATURE, ...out].slice(0, MAX_FEATURES_PER_EXAMPLE);
 	return features;
 }
 

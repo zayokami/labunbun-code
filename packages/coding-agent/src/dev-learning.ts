@@ -32,7 +32,7 @@ import {
 	trainClassifier,
 } from "./dev-heuristics.ts";
 import { devGateEnabled } from "./dev-seats.ts";
-import { removeSqliteStore, syncLearningToSqlite } from "./dev-store.ts";
+import { removeSqliteStore, type SqliteSyncSection, sqliteStoreExists, syncLearningToSqlite } from "./dev-store.ts";
 
 export interface DevEpisode {
 	id: string;
@@ -258,25 +258,36 @@ function atomicWrite(path: string, text: string): void {
 	renameSync(tmp, path);
 }
 
-export function loadDevLearning(home = homedir()): DevLearningData {
+export interface LoadDevLearningOptions {
+	episodes?: boolean;
+	classifier?: boolean;
+}
+
+export function loadDevLearning(home = homedir(), options: LoadDevLearningOptions = {}): DevLearningData {
+	const includeEpisodes = options.episodes !== false;
+	const includeClassifier = options.classifier !== false;
 	const isArray = (value: unknown) => Array.isArray(value);
 	const isObject = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
-	const episodes = safeReadJson<DevEpisode[]>(storePath(home, "episodes.json"), [], isArray);
+	const episodes = includeEpisodes ? safeReadJson<DevEpisode[]>(storePath(home, "episodes.json"), [], isArray) : [];
 	const style = safeReadJson<DevLearningData["style"]>(storePath(home, "style.json"), {}, isObject);
 	const pitfalls = safeReadJson<DevLearningData["pitfalls"]>(storePath(home, "pitfalls.json"), {}, isObject);
 	const prefs = safeReadJson<DevLearningData["prefs"]>(storePath(home, "prefs.json"), {}, isObject);
 	const bandit = safeReadJson<DevLearningData["bandit"]>(storePath(home, "bandit.json"), {}, isObject);
 	const pinnedRules = safeReadJson<PinnedRule[]>(storePath(home, "rules.json"), [], isArray);
 	const params = safeReadJson<DevLearningData["params"]>(storePath(home, "params.json"), {}, isObject);
-	const classifier = safeReadJson<NaiveBayesModel>(
-		storePath(home, "classifier.json"),
-		emptyClassifier(),
-		(value) =>
-			isObject(value) &&
-			typeof (value as { docs?: unknown }).docs === "number" &&
-			isObject((value as { categories?: unknown }).categories),
-	);
-	const ftrl = safeReadJson<FtrlMulticlass>(storePath(home, "ftrl.json"), emptyFtrlClassifier(), isObject);
+	const classifier = includeClassifier
+		? safeReadJson<NaiveBayesModel>(
+				storePath(home, "classifier.json"),
+				emptyClassifier(),
+				(value) =>
+					isObject(value) &&
+					typeof (value as { docs?: unknown }).docs === "number" &&
+					isObject((value as { categories?: unknown }).categories),
+			)
+		: emptyClassifier();
+	const ftrl = includeClassifier
+		? safeReadJson<FtrlMulticlass>(storePath(home, "ftrl.json"), emptyFtrlClassifier(), isObject)
+		: emptyFtrlClassifier();
 	const isRecord = (value: unknown): value is Record<string, unknown> =>
 		value !== null && typeof value === "object" && !Array.isArray(value);
 	const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -401,18 +412,60 @@ export function loadDevLearning(home = homedir()): DevLearningData {
 	};
 }
 
-export function saveDevLearning(data: DevLearningData, home = homedir()): void {
-	atomicWrite(storePath(home, "episodes.json"), JSON.stringify(data.episodes.slice(-MAX_EPISODES)));
-	atomicWrite(storePath(home, "style.json"), JSON.stringify(data.style));
-	atomicWrite(storePath(home, "pitfalls.json"), JSON.stringify(data.pitfalls));
-	atomicWrite(storePath(home, "prefs.json"), JSON.stringify(data.prefs));
-	atomicWrite(storePath(home, "bandit.json"), JSON.stringify(data.bandit));
-	atomicWrite(storePath(home, "rules.json"), JSON.stringify(data.pinnedRules));
-	atomicWrite(storePath(home, "params.json"), JSON.stringify(data.params));
-	atomicWrite(storePath(home, "classifier.json"), JSON.stringify(data.classifier));
-	atomicWrite(storePath(home, "ftrl.json"), JSON.stringify(data.ftrl ?? emptyFtrlClassifier()));
+export type DevLearningSection =
+	| "episodes"
+	| "style"
+	| "pitfalls"
+	| "prefs"
+	| "bandit"
+	| "pinnedRules"
+	| "params"
+	| "classifier"
+	| "ftrl";
+
+const SQLITE_SECTIONS = new Set<DevLearningSection>([
+	"episodes",
+	"prefs",
+	"pitfalls",
+	"params",
+	"bandit",
+	"pinnedRules",
+	"classifier",
+	"ftrl",
+]);
+
+export function saveDevLearning(
+	data: DevLearningData,
+	home = homedir(),
+	options: { only?: readonly DevLearningSection[] } = {},
+): void {
+	const only = options.only ? new Set(options.only) : undefined;
+	const write = (section: DevLearningSection, name: string, text: () => string): void => {
+		if (only && !only.has(section)) return;
+		atomicWrite(storePath(home, name), text());
+	};
+	write("episodes", "episodes.json", () => JSON.stringify(data.episodes.slice(-MAX_EPISODES)));
+	write("style", "style.json", () => JSON.stringify(data.style));
+	write("pitfalls", "pitfalls.json", () => JSON.stringify(data.pitfalls));
+	write("prefs", "prefs.json", () => JSON.stringify(data.prefs));
+	write("bandit", "bandit.json", () => JSON.stringify(data.bandit));
+	write("pinnedRules", "rules.json", () => JSON.stringify(data.pinnedRules));
+	write("params", "params.json", () => JSON.stringify(data.params));
+	write("classifier", "classifier.json", () => JSON.stringify(data.classifier));
+	write("ftrl", "ftrl.json", () => JSON.stringify(data.ftrl ?? emptyFtrlClassifier()));
+	const sqliteSections = only
+		? ([...only].filter((section) => SQLITE_SECTIONS.has(section)) as SqliteSyncSection[])
+		: undefined;
+	if (only && sqliteSections && sqliteSections.length === 0) return;
+	const root = devLearningRoot(home);
 	try {
-		syncLearningToSqlite(devLearningRoot(home), data);
+		const existing = sqliteStoreExists(root);
+		const snapshot = {
+			...data,
+			classifierDocs: data.classifier?.docs ?? 0,
+			ftrlDocs: data.ftrl?.docs ?? 0,
+		};
+		syncLearningToSqlite(root, snapshot, existing && sqliteSections ? { only: sqliteSections } : undefined);
 	} catch {
 		void 0;
 	}
@@ -743,13 +796,12 @@ export function rewardStrategy(data: DevLearningData, prompt: string, arm: DevSt
 	cell.beta += 1 - clamped;
 }
 
-function tokenOverlap(a: string, b: string): number {
-	const left = new Set(tokenize(a));
-	if (left.size === 0) return 0;
-	const right = new Set(tokenize(b));
+function overlapTokens(text: string, queryTokens: ReadonlySet<string>): number {
+	const left = new Set(tokenize(text));
+	if (left.size === 0 || queryTokens.size === 0) return 0;
 	let hit = 0;
-	for (const token of left) if (right.has(token)) hit++;
-	return hit / Math.sqrt(left.size * Math.max(1, right.size));
+	for (const token of left) if (queryTokens.has(token)) hit++;
+	return hit / Math.sqrt(left.size * queryTokens.size);
 }
 
 const PARAM_HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -818,9 +870,10 @@ export function rankPlaybookItems(
 	const recency = (lastSeen: number): number =>
 		Number.isFinite(lastSeen) ? 0.5 ** (Math.max(0, now - lastSeen) / RECENCY_HALF_LIFE_MS) : 0;
 	const items: DevPlaybookItem[] = [];
+	const queryTokens = new Set(tokenize(query));
 	for (const rule of data.pinnedRules) {
 		if (!isSafeLearnedText(rule.text)) continue;
-		const relevance = tokenOverlap(rule.text, query);
+		const relevance = overlapTokens(rule.text, queryTokens);
 		items.push({
 			kind: "rule",
 			line: `- rule (${rule.kind}): ${rule.text}`,
@@ -829,7 +882,7 @@ export function rankPlaybookItems(
 		});
 	}
 	for (const rule of styleRules(data)) {
-		const relevance = tokenOverlap(rule, query);
+		const relevance = overlapTokens(rule, queryTokens);
 		items.push({
 			kind: "style",
 			line: `- style: ${rule}`,
@@ -839,7 +892,7 @@ export function rankPlaybookItems(
 	}
 	for (const pref of Object.values(data.prefs)) {
 		if (!pref || !isSafeLearnedText(pref.text)) continue;
-		const relevance = tokenOverlap(pref.text, query);
+		const relevance = overlapTokens(pref.text, queryTokens);
 		if (pref.count < 2 && relevance <= 0.08) continue;
 		items.push({
 			kind: "preference",
@@ -850,7 +903,7 @@ export function rankPlaybookItems(
 	}
 	for (const entry of Object.values(data.pitfalls)) {
 		if (!entry || !isSafeLearnedText(entry.signature)) continue;
-		const relevance = tokenOverlap(entry.signature, query);
+		const relevance = overlapTokens(entry.signature, queryTokens);
 		if (entry.count < 2 && relevance <= 0.08) continue;
 		items.push({
 			kind: "pitfall",
@@ -883,7 +936,7 @@ export function rankPlaybookItems(
 		const label = avoid
 			? `- avoid ${key.replace(/^avoid/i, "").replace(/^[A-Z]/, (c) => c.toLowerCase())}`
 			: `- param ${key}`;
-		const relevance = tokenOverlap(`${key} ${top.value}`, query);
+		const relevance = overlapTokens(`${key} ${top.value}`, queryTokens);
 		items.push({
 			kind: "param",
 			line: `${label}: ${top.value} (${top.count}x)`,
@@ -906,7 +959,7 @@ export function buildDevPlaybookPlan(
 	options: { home?: string; budgetChars?: number; now?: number } = {},
 ): DevPlaybookPlan {
 	if (!devGateEnabled()) return { text: "", arm: undefined };
-	const data = loadDevLearning(options.home ?? homedir());
+	const data = loadDevLearning(options.home ?? homedir(), { episodes: false, classifier: false });
 	const budget = Math.max(0, options.budgetChars ?? 900);
 	const now = options.now ?? Date.now();
 	const ctx = keyFor(armForContext(query));
@@ -1013,7 +1066,9 @@ export function recordDevRun(input: {
 			ok,
 		});
 		pruneLearning(data, Date.now());
-		saveDevLearning(data, home);
+		saveDevLearning(data, home, {
+			only: ["episodes", "style", "pitfalls", "prefs", "bandit", "params", "classifier", "ftrl"],
+		});
 		return { recorded: true, arm };
 	});
 }
@@ -1023,13 +1078,14 @@ export function recordDevUserMessage(home: string | undefined, text: string): vo
 	const root = home ?? homedir();
 	try {
 		withDevLearningLock(root, () => {
-			const data = loadDevLearning(root);
+			const hasSqlite = sqliteStoreExists(devLearningRoot(root));
+			const data = loadDevLearning(root, { episodes: !hasSqlite });
 			const safe = cleanEpisodeText(text, 4000);
 			extractPromptPrefs(data, safe);
 			observeParams(data, safe, Date.now());
 			observeClassifier(data, safe);
 			pruneLearning(data, Date.now());
-			saveDevLearning(data, root);
+			saveDevLearning(data, root, { only: ["prefs", "params", "classifier", "ftrl"] });
 		});
 	} catch {
 		void 0;

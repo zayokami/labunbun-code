@@ -24,6 +24,7 @@ import {
 	validateCondition,
 } from "../src/dev-heuristics.ts";
 import {
+	buildDevPlaybookPlan,
 	classifyDevTextFtrl,
 	clearDevLearning,
 	devFtrlSummary,
@@ -157,6 +158,7 @@ describe("SQLite learning mirror", () => {
 				signals: ["Bash: ok"],
 			});
 			recordDevUserMessage(home, "以后都用 bun，不要用 npm。");
+			expect(loadDevLearning(home).episodes).toHaveLength(1);
 			expect(sqliteStoreExists(root)).toBe(true);
 			expect(existsSync(sqliteStorePath(root))).toBe(true);
 			const stats = sqliteStoreStats(root);
@@ -208,6 +210,31 @@ describe("SQLite learning mirror", () => {
 			expect(sqliteStoreStats(root).exists).toBe(false);
 			expect(querySqliteEpisodes(root)).toEqual([]);
 			expect(checkSqliteIntegrity(root).ok).toBe(true);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	test("playbook loading skips episode and model files", () => {
+		process.env.LBB_DEV = "1";
+		const home = mkdtempSync(join(tmpdir(), "lbb-p2-lazy-"));
+		try {
+			const root = devLearningRoot(home);
+			mkdirSync(root, { recursive: true });
+			writeFileSync(join(root, "episodes.json"), "{broken", "utf8");
+			writeFileSync(join(root, "classifier.json"), "{broken", "utf8");
+			writeFileSync(join(root, "ftrl.json"), "{broken", "utf8");
+			writeFileSync(
+				join(root, "prefs.json"),
+				JSON.stringify({ p1: { text: "Always use bun", count: 2, lastSeen: Date.now() } }),
+				"utf8",
+			);
+			const plan = buildDevPlaybookPlan("v0", "use bun", { home });
+			expect(plan.text).toContain("Always use bun");
+			expect(existsSync(join(root, "episodes.json"))).toBe(true);
+			expect(existsSync(join(root, "classifier.json"))).toBe(true);
+			expect(existsSync(join(root, "ftrl.json"))).toBe(true);
+			expect(existsSync(join(root, "episodes.json.corrupt-1"))).toBe(false);
 		} finally {
 			rmSync(home, { recursive: true, force: true });
 		}

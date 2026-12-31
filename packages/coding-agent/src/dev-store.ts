@@ -148,88 +148,125 @@ function finiteCount(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
-export function syncLearningToSqlite(root: string, snapshot: SqliteLearningSnapshot): void {
+export type SqliteSyncSection =
+	| "episodes"
+	| "prefs"
+	| "pitfalls"
+	| "params"
+	| "bandit"
+	| "pinnedRules"
+	| "classifier"
+	| "ftrl";
+
+export interface SqliteSyncOptions {
+	only?: readonly SqliteSyncSection[];
+}
+
+export function syncLearningToSqlite(
+	root: string,
+	snapshot: SqliteLearningSnapshot,
+	options: SqliteSyncOptions = {},
+): void {
+	const existing = sqliteStoreExists(root);
+	const only = existing && options.only ? new Set(options.only) : undefined;
+	const syncSection = (section: SqliteSyncSection): boolean => !only || only.has(section);
 	const db = openWritable(root);
 	try {
 		db.exec("BEGIN IMMEDIATE;");
 		try {
-			db.exec("DELETE FROM episodes;");
-			db.exec("DELETE FROM prefs;");
-			db.exec("DELETE FROM pitfalls;");
-			db.exec("DELETE FROM params;");
-			db.exec("DELETE FROM bandit;");
-			db.exec("DELETE FROM pinned_rules;");
 			const now = Date.now();
-			const insertEpisode = db.query(
-				"INSERT INTO episodes(id, at, agent, prompt, report, reason, signals_json, arm, ok, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			);
-			for (const episode of snapshot.episodes ?? []) {
-				if (!episode || typeof episode.id !== "string") continue;
-				insertEpisode.run(
-					episode.id,
-					typeof episode.at === "string" ? episode.at : "",
-					typeof episode.agent === "string" ? episode.agent : "",
-					typeof episode.prompt === "string" ? episode.prompt : "",
-					typeof episode.report === "string" ? episode.report : "",
-					typeof episode.reason === "string" ? episode.reason : "",
-					JSON.stringify(Array.isArray(episode.signals) ? episode.signals : []),
-					typeof episode.arm === "string" ? episode.arm : null,
-					typeof episode.ok === "boolean" ? (episode.ok ? 1 : 0) : null,
-					now,
+			if (syncSection("episodes")) {
+				db.exec("DELETE FROM episodes;");
+				const insertEpisode = db.query(
+					"INSERT INTO episodes(id, at, agent, prompt, report, reason, signals_json, arm, ok, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 				);
-			}
-			const insertPref = db.query("INSERT INTO prefs(key, text, count, last_seen) VALUES (?, ?, ?, ?)");
-			for (const [key, pref] of Object.entries(snapshot.prefs ?? {})) {
-				if (!pref || typeof pref.text !== "string") continue;
-				insertPref.run(key, pref.text, finiteCount(pref.count), finiteCount(pref.lastSeen));
-			}
-			const insertPitfall = db.query(
-				"INSERT INTO pitfalls(key, signature, sample, count, successes, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
-			);
-			for (const [key, entry] of Object.entries(snapshot.pitfalls ?? {})) {
-				if (!entry || typeof entry.signature !== "string") continue;
-				insertPitfall.run(
-					key,
-					entry.signature,
-					typeof entry.sample === "string" ? entry.sample : "",
-					finiteCount(entry.count),
-					finiteCount(entry.successes),
-					finiteCount(entry.lastSeen),
-				);
-			}
-			const insertParam = db.query("INSERT INTO params(key, value, count, last_seen) VALUES (?, ?, ?, ?)");
-			for (const [key, table] of Object.entries(snapshot.params ?? {})) {
-				if (!table || typeof table !== "object") continue;
-				for (const [value, entry] of Object.entries(table)) {
-					if (!entry) continue;
-					insertParam.run(key, value, finiteCount(entry.count), finiteCount(entry.lastSeen));
+				for (const episode of snapshot.episodes ?? []) {
+					if (!episode || typeof episode.id !== "string") continue;
+					insertEpisode.run(
+						episode.id,
+						typeof episode.at === "string" ? episode.at : "",
+						typeof episode.agent === "string" ? episode.agent : "",
+						typeof episode.prompt === "string" ? episode.prompt : "",
+						typeof episode.report === "string" ? episode.report : "",
+						typeof episode.reason === "string" ? episode.reason : "",
+						JSON.stringify(Array.isArray(episode.signals) ? episode.signals : []),
+						typeof episode.arm === "string" ? episode.arm : null,
+						typeof episode.ok === "boolean" ? (episode.ok ? 1 : 0) : null,
+						now,
+					);
 				}
 			}
-			const insertBandit = db.query("INSERT INTO bandit(ctx, arm, alpha, beta) VALUES (?, ?, ?, ?)");
-			for (const [ctx, table] of Object.entries(snapshot.bandit ?? {})) {
-				if (!table || typeof table !== "object") continue;
-				for (const [arm, cell] of Object.entries(table)) {
-					if (!cell) continue;
-					insertBandit.run(ctx, arm, finiteCount(cell.alpha), finiteCount(cell.beta));
+			if (syncSection("prefs")) {
+				db.exec("DELETE FROM prefs;");
+				const insertPref = db.query("INSERT INTO prefs(key, text, count, last_seen) VALUES (?, ?, ?, ?)");
+				for (const [key, pref] of Object.entries(snapshot.prefs ?? {})) {
+					if (!pref || typeof pref.text !== "string") continue;
+					insertPref.run(key, pref.text, finiteCount(pref.count), finiteCount(pref.lastSeen));
 				}
 			}
-			const insertRule = db.query("INSERT INTO pinned_rules(id, kind, text, created_at) VALUES (?, ?, ?, ?)");
-			for (const rule of snapshot.pinnedRules ?? []) {
-				if (!rule || typeof rule.id !== "string") continue;
-				insertRule.run(
-					rule.id,
-					typeof rule.kind === "string" ? rule.kind : "",
-					typeof rule.text === "string" ? rule.text : "",
-					finiteCount(rule.createdAt),
+			if (syncSection("pitfalls")) {
+				db.exec("DELETE FROM pitfalls;");
+				const insertPitfall = db.query(
+					"INSERT INTO pitfalls(key, signature, sample, count, successes, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
 				);
+				for (const [key, entry] of Object.entries(snapshot.pitfalls ?? {})) {
+					if (!entry || typeof entry.signature !== "string") continue;
+					insertPitfall.run(
+						key,
+						entry.signature,
+						typeof entry.sample === "string" ? entry.sample : "",
+						finiteCount(entry.count),
+						finiteCount(entry.successes),
+						finiteCount(entry.lastSeen),
+					);
+				}
+			}
+			if (syncSection("params")) {
+				db.exec("DELETE FROM params;");
+				const insertParam = db.query("INSERT INTO params(key, value, count, last_seen) VALUES (?, ?, ?, ?)");
+				for (const [key, table] of Object.entries(snapshot.params ?? {})) {
+					if (!table || typeof table !== "object") continue;
+					for (const [value, entry] of Object.entries(table)) {
+						if (!entry) continue;
+						insertParam.run(key, value, finiteCount(entry.count), finiteCount(entry.lastSeen));
+					}
+				}
+			}
+			if (syncSection("bandit")) {
+				db.exec("DELETE FROM bandit;");
+				const insertBandit = db.query("INSERT INTO bandit(ctx, arm, alpha, beta) VALUES (?, ?, ?, ?)");
+				for (const [ctx, table] of Object.entries(snapshot.bandit ?? {})) {
+					if (!table || typeof table !== "object") continue;
+					for (const [arm, cell] of Object.entries(table)) {
+						if (!cell) continue;
+						insertBandit.run(ctx, arm, finiteCount(cell.alpha), finiteCount(cell.beta));
+					}
+				}
+			}
+			if (syncSection("pinnedRules")) {
+				db.exec("DELETE FROM pinned_rules;");
+				const insertRule = db.query("INSERT INTO pinned_rules(id, kind, text, created_at) VALUES (?, ?, ?, ?)");
+				for (const rule of snapshot.pinnedRules ?? []) {
+					if (!rule || typeof rule.id !== "string") continue;
+					insertRule.run(
+						rule.id,
+						typeof rule.kind === "string" ? rule.kind : "",
+						typeof rule.text === "string" ? rule.text : "",
+						finiteCount(rule.createdAt),
+					);
+				}
 			}
 			const setMeta = db.query(
 				"INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
 			);
 			setMeta.run("schema_version", "1");
 			setMeta.run("synced_at", String(now));
-			setMeta.run("classifier_docs", String(finiteCount(snapshot.classifierDocs)));
-			setMeta.run("ftrl_docs", String(finiteCount(snapshot.ftrlDocs)));
+			if (syncSection("classifier")) {
+				setMeta.run("classifier_docs", String(finiteCount(snapshot.classifierDocs)));
+			}
+			if (syncSection("ftrl")) {
+				setMeta.run("ftrl_docs", String(finiteCount(snapshot.ftrlDocs)));
+			}
 			db.exec("COMMIT;");
 		} catch (error) {
 			try {
