@@ -66,7 +66,7 @@
  *   - **Cursor-only moves use `EmacsOps.setCursor` and are not undoable**, exactly as in
  *     `VimEngine`.
  *
- * Out of scope, deliberately: rectangle mode, `M-z` / `M-h`, the GNU transpose key this port
+ * Out of scope, deliberately: rectangle mode, `M-z`, the GNU transpose key this port
  * leaves alone (`C-M-t`), the parts of `isearch-mode` this batch does not take (regexp search,
  * yank-into-search, `M-n` / `M-p` ring motion, `ESC ESC ESC` `isearch-cancel`, and the
  * empty-string nonincremental branch of `isearch-exit`), `C-q`, and the rest of `ctl-x-map`.
@@ -235,6 +235,14 @@ const CMD = {
 	downcaseRegion: "downcase-region",
 	deleteBlankLines: "delete-blank-lines",
 	gotoMatchingFence: "goto-matching-fence",
+	markParagraph: "mark-paragraph",
+	forwardParagraph: "forward-paragraph",
+	backwardParagraph: "backward-paragraph",
+	deleteHorizontalSpace: "delete-horizontal-space",
+	markWord: "mark-word",
+	markWholeBuffer: "mark-whole-buffer",
+	forwardSentence: "forward-sentence",
+	backwardSentence: "backward-sentence",
 	transposeWords: "transpose-words",
 	transposeLines: "transpose-lines",
 	transposeChars: "transpose-chars",
@@ -872,16 +880,9 @@ export const RESERVED_KEYS: ReadonlyArray<readonly [string, string]> = [
 	["C-q", "quoted-insert (bindings.el:1230)"],
 	["C-g", "keyboard-quit (bindings.el:1221)"],
 	["M-z", "zap-to-char (bindings.el:1236)"],
-	["M-h", "mark-paragraph (bindings.el:1710)"],
-	["M-@", "mark-word (bindings.el:1609)"],
 	["M-x", "execute-extended-command (subr.el:1721)"],
 	["M-X", "execute-extended-command-for-buffer (subr.el:1722)"],
-	["M-\\", "delete-horizontal-space (bindings.el:1618)"],
-	["M-{", "backward-paragraph (bindings.el:1708)"],
-	["M-}", "forward-paragraph (bindings.el:1709)"],
 	["M-q", "fill-paragraph (bindings.el:1705)"],
-	["M-a", "backward-sentence (bindings.el:1711)"],
-	["M-e", "forward-sentence (bindings.el:1712)"],
 	// `C-s` and `C-r` used to sit here. They are implemented now — `isearch-forward` and
 	// `isearch-backward` (`isearch.el:1000-1002`) — so the table's own rule ("an implemented
 	// command is deleted from it") moved them out. `C-M-s` / `C-M-r` below stay: regexp search
@@ -917,7 +918,6 @@ export const CTL_X_RESERVED: ReadonlyArray<readonly [string, string]> = [
 	// `unset-goal-column` appears nowhere under `lisp/` here, `ctl-x-map` binds no `"g"` in any
 	// file, and `M-g` is `goto-line` (`bindings.el:1363`). A reserved row for a key that is not
 	// bound is the same lie `shortcuts.ts` just stopped telling, one layer down.
-	["h", "mark-whole-buffer (bindings.el:1617)"],
 	["=", "what-cursor-position (bindings.el:1238)"],
 	["r", "ctl-x-r-map (bindings.el:1703)"],
 ];
@@ -1191,7 +1191,8 @@ export class EmacsEngine {
 		}
 
 		if (this.#ctlXPending) {
-			// Six implemented members: `C-x C-x` is `exchange-point-and-mark`
+			// Seven implemented members: `C-x h` is `mark-whole-buffer` (`bindings.el:1617`),
+			// `C-x C-x` is `exchange-point-and-mark`
 			// (`bindings.el:1338`), `C-x u` is `undo` (`bindings.el:1246`), `C-x C-u` and
 			// `C-x C-l` are `upcase-region` / `downcase-region` (`subr.el:1748-1749`),
 			// `C-x C-o` is `delete-blank-lines` (`bindings.el:1234`), and `C-x C-t` is
@@ -1217,6 +1218,7 @@ export class EmacsEngine {
 			this.#ctlXPending = false;
 			if (key.ctrl && input === "x") return this.#exchangePointAndMark();
 			if (input === "u" && !key.ctrl && !key.meta) return this.#undo();
+			if (input === "h" && !key.ctrl && !key.meta) return this.#markWholeBuffer();
 			if (key.ctrl && input === "u") return this.#caseRegion("up");
 			if (key.ctrl && input === "l") return this.#caseRegion("down");
 			if (key.ctrl && input === "o") return this.#deleteBlankLines();
@@ -1517,6 +1519,34 @@ export class EmacsEngine {
 			return false;
 		}
 		switch (input) {
+			case "h":
+				this.#beginCommand(CMD.markParagraph);
+				this.#markParagraph();
+				return true;
+			case "@":
+				this.#beginCommand(CMD.markWord);
+				this.#markWord();
+				return true;
+			case "\\":
+				this.#beginCommand(CMD.deleteHorizontalSpace);
+				this.#deleteHorizontalSpace();
+				return true;
+			case "{":
+				this.#beginCommand(CMD.backwardParagraph);
+				this.#moveParagraph(-emacsPrefixValue(this.#prefixArg));
+				return true;
+			case "}":
+				this.#beginCommand(CMD.forwardParagraph);
+				this.#moveParagraph(emacsPrefixValue(this.#prefixArg));
+				return true;
+			case "a":
+				this.#beginCommand(CMD.backwardSentence);
+				this.#moveSentence(-emacsPrefixValue(this.#prefixArg));
+				return true;
+			case "e":
+				this.#beginCommand(CMD.forwardSentence);
+				this.#moveSentence(emacsPrefixValue(this.#prefixArg));
+				return true;
 			case "f":
 				// `forward-word` (`bindings.el:1610`).
 				this.#beginCommand(CMD.forwardWord);
@@ -3851,6 +3881,169 @@ export class EmacsEngine {
 		let col = 0;
 		for (let i = start; i < pos; i = advance(text, i)) col++;
 		return col;
+	}
+
+	#paragraphBlocks(text: string): Array<{ start: number; end: number }> {
+		const blocks: Array<{ start: number; end: number }> = [];
+		const count = lineCount(text);
+		let line = 0;
+		while (line < count) {
+			const start = nthLineStart(text, line);
+			const body = text.slice(start, lineEndExclusive(text, start));
+			if (body.trim() === "") {
+				line++;
+				continue;
+			}
+			let last = line;
+			while (last + 1 < count) {
+				const nextStart = nthLineStart(text, last + 1);
+				if (text.slice(nextStart, lineEndExclusive(text, nextStart)).trim() === "") break;
+				last++;
+			}
+			blocks.push({ start, end: lineEndExclusive(text, nthLineStart(text, last)) });
+			line = last + 1;
+		}
+		return blocks;
+	}
+
+	#moveParagraph(count: number): void {
+		if (count === 0) return;
+		const text = this.#text();
+		let pos = this.#ops.getCursor();
+		const forward = count > 0;
+		for (let step = 0; step < Math.abs(count); step++) {
+			const blocks = this.#paragraphBlocks(text);
+			if (forward) {
+				const inside = blocks.find((block) => pos >= block.start && pos < block.end);
+				if (inside && pos < inside.end) {
+					pos = inside.end;
+					continue;
+				}
+				const next = blocks.find((block) => block.start > pos);
+				pos = next ? next.end : text.length;
+			} else {
+				const inside = blocks.find((block) => pos > block.start && pos <= block.end);
+				if (inside && pos > inside.start) {
+					pos = inside.start;
+					continue;
+				}
+				let previous: { start: number; end: number } | undefined;
+				for (const block of blocks) if (block.end < pos) previous = block;
+				pos = previous ? previous.start : 0;
+			}
+		}
+		this.#ops.setCursor(pos);
+	}
+
+	#markParagraph(): void {
+		const text = this.#text();
+		const pos = this.#ops.getCursor();
+		const blocks = this.#paragraphBlocks(text);
+		const block =
+			blocks.find((candidate) => pos >= candidate.start && pos < candidate.end) ??
+			blocks.find((candidate) => candidate.start >= pos) ??
+			blocks.at(-1);
+		if (!block) return;
+		this.#ops.setCursor(block.end);
+		this.#pushMarkCommand(false);
+		this.#ops.setCursor(block.start);
+	}
+
+	#markWord(): void {
+		const arg = emacsPrefixValue(this.#prefixArg);
+		this.#pushMarkCommand(false);
+		const target = arg < 0 ? this.#backwardWord(-arg) : this.#forwardWord(arg);
+		this.#ops.setCursor(target);
+		this.markActive = this.mark !== null && this.mark !== target;
+	}
+
+	#markWholeBuffer(): boolean {
+		this.#beginCommand(CMD.markWholeBuffer);
+		const length = this.#text().length;
+		this.#ops.setCursor(length);
+		this.#pushMarkCommand(false);
+		this.#ops.setCursor(0);
+		return true;
+	}
+
+	#deleteHorizontalSpace(): void {
+		const text = this.#text();
+		const pos = this.#ops.getCursor();
+		let left = pos;
+		while (left > 0 && (text[left - 1] === " " || text[left - 1] === "\t")) left--;
+		let right = pos;
+		while (right < text.length && (text[right] === " " || text[right] === "\t")) right++;
+		if (left === right) {
+			this.#ops.setCursor(left);
+			return;
+		}
+		this.#write(text.slice(0, left) + text.slice(right), left);
+	}
+
+	#sentenceEnd(text: string, from: number): number {
+		const length = text.length;
+		let at = from;
+		while (at < length && /\s/.test(text[at] ?? "")) at++;
+		if (at >= length) return length;
+		for (let i = at; i < length; i++) {
+			const ch = text[i];
+			if (ch !== "." && ch !== "!" && ch !== "?") continue;
+			let end = i + 1;
+			while (
+				end < length &&
+				(text[end] === "." ||
+					text[end] === "!" ||
+					text[end] === "?" ||
+					text[end] === '"' ||
+					text[end] === "'" ||
+					text[end] === ")" ||
+					text[end] === "]")
+			)
+				end++;
+			if (end >= length || /\s/.test(text[end] ?? "")) return end;
+		}
+		return length;
+	}
+
+	#sentenceStarts(text: string): number[] {
+		const starts = [0];
+		const length = text.length;
+		let i = 0;
+		while (i < length) {
+			const ch = text[i];
+			if (ch !== "." && ch !== "!" && ch !== "?") {
+				i++;
+				continue;
+			}
+			let end = i + 1;
+			while (end < length && /[.!?"')\]]/.test(text[end] ?? "")) end++;
+			if (end < length && !/\s/.test(text[end] ?? "")) {
+				i = end;
+				continue;
+			}
+			let start = end;
+			while (start < length && /\s/.test(text[start] ?? "")) start++;
+			if (start < length && start > (starts.at(-1) ?? 0)) starts.push(start);
+			i = end;
+		}
+		return starts;
+	}
+
+	#moveSentence(count: number): void {
+		if (count === 0) return;
+		const text = this.#text();
+		let pos = this.#ops.getCursor();
+		if (count > 0) {
+			for (let step = 0; step < count; step++) pos = this.#sentenceEnd(text, pos);
+		} else {
+			for (let step = 0; step < -count; step++) {
+				const starts = this.#sentenceStarts(text);
+				let previous = 0;
+				for (const start of starts) if (start < pos) previous = start;
+				pos = previous;
+			}
+		}
+		this.#ops.setCursor(pos);
 	}
 }
 

@@ -5939,3 +5939,73 @@ describe("a counted `w` under an operator stops at the end of its own line", () 
 		expect(run("one two three four", 0, "d", "5", "w")).toMatchObject({ text: "", cursor: 0 });
 	});
 });
+
+describe("named marks", () => {
+	const press = (e: ReturnType<typeof editor>, keys: string) => {
+		for (const ch of keys) expect(e.engine.handleKey(ch, e.key())).toBe(true);
+	};
+
+	test("ma stores the cursor and 'a / `a jump back linewise or exactly", () => {
+		const e = editor("one\n  two", 8);
+		press(e, "ma");
+		expect(e.state.cursor).toBe(8);
+		press(e, "gg");
+		expect(e.state.cursor).toBe(0);
+		press(e, "'a");
+		expect(e.state.cursor).toBe(6);
+		press(e, "gg");
+		press(e, "`a");
+		expect(e.state.cursor).toBe(8);
+	});
+
+	test("marks are per lowercase letter and a missing mark is a no-op", () => {
+		const e = editor("alpha beta", 0);
+		press(e, "ma");
+		press(e, "3l");
+		press(e, "mb");
+		expect(e.state.cursor).toBe(3);
+		press(e, "$");
+		press(e, "`a");
+		expect(e.state.cursor).toBe(0);
+		press(e, "`b");
+		expect(e.state.cursor).toBe(3);
+		const before = e.state.cursor;
+		press(e, "`z");
+		press(e, "'z");
+		expect(e.state.cursor).toBe(before);
+		expect(e.state.text).toBe("alpha beta");
+	});
+
+	test("operators use 'a linewise and `a inclusively characterwise", () => {
+		const lines = editor("aaa\nbbb\nccc", 0);
+		press(lines, "jma");
+		press(lines, "j");
+		expect(lines.state.cursor).toBe(8);
+		press(lines, "d'a");
+		expect(lines.state.text).toBe("aaa");
+
+		const chars = editor("abcdef", 1);
+		press(chars, "ma");
+		press(chars, "3l");
+		expect(chars.state.cursor).toBe(4);
+		press(chars, "d`a");
+		expect(chars.state.text).toBe("af");
+	});
+
+	test("a missing mark cancels the operator without editing", () => {
+		const e = editor("abc", 1);
+		press(e, "d'z");
+		expect(e.state.text).toBe("abc");
+		expect(e.state.cursor).toBe(1);
+	});
+
+	test("visual mode extends the selection to a mark", () => {
+		const e = editor("one\ntwo\nthree", 0);
+		press(e, "ma");
+		press(e, "2j");
+		press(e, "v");
+		press(e, "'a");
+		expect(e.state.cursor).toBe(0);
+		expect(e.engine.selection).not.toBeNull();
+	});
+});

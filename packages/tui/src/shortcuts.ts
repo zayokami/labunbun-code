@@ -164,6 +164,8 @@ export function shortcutGroups(opts: {
 				["Esc", "leave insert"],
 				["v / V", "character / line selection"],
 				["Esc", "cancel selection"],
+				["m{a-z}", "set a named mark"],
+				["'{a-z} / `{a-z}", "jump to mark's line / exact position"],
 				["Ctrl+R", "redo"],
 			],
 		});
@@ -184,6 +186,11 @@ export function shortcutGroups(opts: {
 				["C-s", "incremental search forward"],
 				["C-r", "incremental search backward"],
 				["M-f / M-b", "word forward / back"],
+				["M-{ / M-}", "paragraph back / forward"],
+				["M-a / M-e", "sentence back / forward"],
+				["M-h", "mark paragraph"],
+				["M-@", "mark and move over word"],
+				["M-\\", "delete spaces and tabs around point"],
 				// uemacs's `goto-matching-fence`; GNU gives the key to `forward-sexp`. The
 				// divergence is named on the command in `emacs.ts`, where the key is taken.
 				["M-C-F", "jump to the matching bracket"],
@@ -205,6 +212,7 @@ export function shortcutGroups(opts: {
 				// `cycle-spacing` and `xref-find-definitions` instead, and the engine notes
 				// the divergence where the keys are taken.
 				["M-SPC / M-.", "set mark; the same command as C-SPC"],
+				["C-x h", "mark whole buffer"],
 				["C-x C-x", "exchange point and mark"],
 				// The second implemented member of `ctl-x-map`. Its two aliases are the ones
 				// this build cannot have: `C-/` is not a byte most terminals send, and `C-_`

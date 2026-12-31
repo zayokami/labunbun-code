@@ -1144,6 +1144,83 @@ describe("emacs: undo", () => {
  * come with a test or the run goes red, which is the only way the "next batch is a list edit"
  * promise in `emacs.ts` stays true.
  */
+describe("emacs: paragraphs, sentences and spacing", () => {
+	test("M-h puts point at the paragraph start and mark at its end", () => {
+		const e = editor("one two\nthree\n\nfour five", 5);
+		expect(e.press("h", M)).toBe(true);
+		expect(e.state.cursor).toBe(0);
+		expect(e.engine.mark).toBe(13);
+		expect(e.engine.markActive).toBe(true);
+		expect(e.engine.lastCommand).toBe("mark-paragraph");
+		const e2 = editor("one two\nthree\n\nfour five", 18);
+		e2.press("h", M);
+		expect(e2.state.cursor).toBe(15);
+		expect(e2.engine.mark).toBe(24);
+	});
+
+	test("M-} and M-{ move paragraph by paragraph with counts", () => {
+		const e = editor("one two\nthree\n\nfour five", 0);
+		expect(e.press("}", M)).toBe(true);
+		expect(e.state.cursor).toBe(13);
+		expect(e.engine.lastCommand).toBe("forward-paragraph");
+		e.press("}", M);
+		expect(e.state.cursor).toBe(24);
+		e.press("{", M);
+		expect(e.state.cursor).toBe(15);
+		expect(e.engine.lastCommand).toBe("backward-paragraph");
+		e.press("{", M);
+		expect(e.state.cursor).toBe(0);
+		e.press("u", C);
+		e.press("}", M);
+		expect(e.state.cursor).toBe(24);
+	});
+
+	test("M-\\ deletes spaces and tabs around point", () => {
+		const e = editor("a \t  b", 2);
+		expect(e.press("\\", M)).toBe(true);
+		expect(e.state.text).toBe("ab");
+		expect(e.state.cursor).toBe(1);
+		expect(e.engine.lastCommand).toBe("delete-horizontal-space");
+		const clean = editor("ab", 1);
+		clean.press("\\", M);
+		expect(clean.state.text).toBe("ab");
+		expect(clean.writes).toHaveLength(0);
+	});
+
+	test("M-@ marks and moves over a word; C-x h marks the whole buffer", () => {
+		const e = editor("hello world", 0);
+		expect(e.press("@", M)).toBe(true);
+		expect(e.engine.mark).toBe(0);
+		expect(e.state.cursor).toBe(5);
+		expect(e.engine.markActive).toBe(true);
+		expect(e.engine.lastCommand).toBe("mark-word");
+		const whole = editor("abc\ndef", 3);
+		expect(pressCtlX(whole, "h")).toBe(true);
+		expect(whole.state.cursor).toBe(0);
+		expect(whole.engine.mark).toBe(7);
+		expect(whole.engine.markActive).toBe(true);
+		expect(whole.engine.lastCommand).toBe("mark-whole-buffer");
+	});
+
+	test("M-e and M-a walk sentence boundaries", () => {
+		const e = editor("One. Two! Three?", 0);
+		expect(e.press("e", M)).toBe(true);
+		expect(e.state.cursor).toBe(4);
+		expect(e.engine.lastCommand).toBe("forward-sentence");
+		e.press("e", M);
+		expect(e.state.cursor).toBe(9);
+		e.press("e", M);
+		expect(e.state.cursor).toBe(16);
+		e.press("a", M);
+		expect(e.state.cursor).toBe(10);
+		expect(e.engine.lastCommand).toBe("backward-sentence");
+		e.press("a", M);
+		expect(e.state.cursor).toBe(5);
+		e.press("a", M);
+		expect(e.state.cursor).toBe(0);
+	});
+});
+
 describe("emacs: the reserved tables", () => {
 	test.each(RESERVED_KEYS.map(([token]) => token))("%s is consumed, changes nothing, and runs no command", (token) => {
 		const e = editor("abc", 1);
@@ -1195,22 +1272,15 @@ describe("emacs: the reserved tables", () => {
 			"C-q",
 			"C-g",
 			"M-z",
-			"M-h",
-			"M-@",
 			"M-x",
 			"M-X",
-			"M-\\",
-			"M-{",
-			"M-}",
 			"M-q",
-			"M-a",
-			"M-e",
 			"C-M-s",
 			"C-M-r",
 			"M-s",
 			"M-=",
 		]);
-		expect(CTL_X_RESERVED.map(([member]) => member)).toEqual(["C-@", "C-SPC", " ", "n", "h", "=", "r"]);
+		expect(CTL_X_RESERVED.map(([member]) => member)).toEqual(["C-@", "C-SPC", " ", "n", "=", "r"]);
 	});
 
 	test("C-t and C-o are declined, so the watch panel and the transcript keep their keys", () => {

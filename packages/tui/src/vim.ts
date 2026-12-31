@@ -98,12 +98,14 @@
  *     `\<word\>` cannot express one through a JavaScript `\b`, and a keyword run
  *     compared as a string can.
  *
- * Deliberate simplifications: f/t/F/T are line-scoped (as in vim); marks,
- * registers beyond the unnamed one, and `:` ex-commands are out of scope — but
+ * Deliberate simplifications: f/t/F/T are line-scoped (as in vim); named
+ * registers beyond the unnamed one and `:` ex-commands are out of scope — but
  * the keys that would open them are still taken, so the keys after them cannot
- * be read as commands instead: `m`/`"`/`'`/`` ` `` read the name that follows and
+ * be read as commands instead: `"` reads the register name that follows and
  * `z`/`Z`/`q`/`@` the command or the register that follows, and `:` takes its
- * input line up to Enter or Escape and drops it. A search as an operator's motion
+ * input line up to Enter or Escape and drops it. Lowercase marks (`m{a-z}`,
+ * `'{a-z}` linewise, `` `{a-z} `` exact, and the same as operator motions) are
+ * supported. A search as an operator's motion
  * needs the operator to wait for a pattern that has not been typed yet, which is a
  * second latch open at once; so the operator is dropped and the search runs, and
  * `d/pat` moves the caret and deletes nothing.
@@ -2485,12 +2487,16 @@ export class VimEngine {
 	 */
 	#visualPendingR = false;
 	/**
-	 * `m`, `"`, `'` and `` ` `` take one more key. Marks and named registers are out
-	 * of scope (see the header), so that key is read and dropped — read, because a
-	 * dropped prefix leaves the keys after it to be read as commands again: `ma`
-	 * meant "swallow `m`, then append", and `"ayy` typed "ayy" into the prompt.
+	 * `"`, `z`, `Z`, `q` and `@` take one more key that is read and dropped —
+	 * read, because a dropped prefix leaves the keys after it to be read as
+	 * commands again: `"ayy` typed "ayy" into the prompt.
 	 */
 	#prefixPending = false;
+	#marks = new Map<string, number>();
+	#markCommand:
+		| { action: "set" }
+		| { action: "line" | "char"; operator: Operator | null; count: number; explicit: boolean }
+		| null = null;
 	/**
 	 * `:` opens vim's ex command line, which this engine does not have. The keys go
 	 * there and are dropped, until Enter (which still submits) or Escape (which
@@ -2670,12 +2676,35 @@ export class VimEngine {
 			this.#prefixPending = false;
 			this.#inputPending = false;
 			this.#search = null;
+			this.#markCommand = null;
 			if (input === "r") {
 				this.#ops.redo();
 				this.#forgetCurswant(); // the restored caret is the new wanted column
 				return true;
 			}
 			return false; // host shortcuts (ctrl+c, ctrl+o, …)
+		}
+
+		if (this.#markCommand !== null) {
+			const command = this.#markCommand;
+			this.#markCommand = null;
+			if (key.escape) return true;
+			if (key.return) return false;
+			if (!/^[a-z]$/.test(input)) return true;
+			if (command.action === "set") {
+				this.#marks.set(input, this.#ops.getCursor());
+				return true;
+			}
+			const markPos = this.#marks.get(input);
+			if (markPos === undefined) return true;
+			if (command.operator) {
+				const prefix = command.action === "line" ? "'" : "`";
+				this.#applyOperator(command.operator, prefix + input, command.count, undefined, command.explicit);
+			} else {
+				this.#jumpToMark(markPos, command.action === "line");
+				if (this.mode === "visual" || this.mode === "visual-line") this.#syncSelection();
+			}
+			return true;
 		}
 
 		// The one key `m`/`"`/`'` asked for: read it and drop it.
@@ -2741,6 +2770,19 @@ export class VimEngine {
 
 	// -- shared ---------------------------------------------------------------
 
+	#jumpToMark(position: number, linewise: boolean): void {
+		const text = this.#ops.getText();
+		if (text.length === 0) return;
+		const clamped = Math.max(0, Math.min(position, text.length));
+		if (linewise) {
+			const line = Math.min(lineOf(text, clamped), lineCount(text) - 1);
+			this.#ops.setCursor(motionBeginline(text, nthLineStart(text, line)));
+		} else {
+			this.#ops.setCursor(settleCursor(text, snapToChar(text, clamped)));
+		}
+		this.#wantHere();
+	}
+
 	#takeCount(): number {
 		this.#countExplicit = this.#countBuffer !== "";
 		const n = this.#countExplicit ? Number(this.#countBuffer) : 1;
@@ -2763,6 +2805,7 @@ export class VimEngine {
 		this.#prefixPending = false;
 		this.#inputPending = false;
 		this.#search = null;
+		this.#markCommand = null;
 		this.#countBuffer = "";
 	}
 
@@ -3024,12 +3067,18 @@ export class VimEngine {
 				this.#pendingCharWithOp = true;
 				return true;
 			}
-			if (input === '"' || input === "m" || input === "'" || input === "`") {
-				// `d"a…` names the register to delete into — vim takes one after an
-				// operator as well as before it — and `dm…` names a mark. Neither exists
-				// here; the name is read and dropped with the operator, so what follows
-				// is still read as commands of its own (`d"ayy` used to leave `a` to
-				// enter insert and type the rest).
+			if (input === "'" || input === "`") {
+				const pending = this.#pending;
+				this.#pending = null;
+				this.#markCommand = {
+					action: input === "'" ? "line" : "char",
+					operator: pending.operator,
+					count: pending.count * this.#takeCount(),
+					explicit: pending.explicit || this.#countExplicit,
+				};
+				return true;
+			}
+			if (input === '"' || input === "m") {
 				this.#resetPending();
 				this.#prefixPending = true;
 				return true;
@@ -3365,9 +3414,20 @@ export class VimEngine {
 				this.#startVisual("visual-line", count);
 				return true;
 			case "m":
-			case '"':
+				this.#resetPending();
+				this.#markCommand = { action: "set" };
+				return true;
 			case "'":
 			case "`":
+				this.#resetPending();
+				this.#markCommand = {
+					action: input === "'" ? "line" : "char",
+					operator: null,
+					count,
+					explicit: explicitCount,
+				};
+				return true;
+			case '"':
 			case "z":
 			case "Z":
 			case "q":
@@ -4363,6 +4423,19 @@ export class VimEngine {
 		count: number,
 		countExplicit = false,
 	): { firstLine: number; lastLine: number; landing: number } | false | null {
+		if (motion.length === 2 && motion[0] === "'") {
+			const markPos = this.#marks.get(motion[1] ?? "");
+			if (markPos === undefined) return false;
+			const text = this.#ops.getText();
+			const cursorLine = lineOf(text, this.#ops.getCursor());
+			const clamped = Math.max(0, Math.min(markPos, text.length));
+			const markLine = Math.min(lineOf(text, clamped), lineCount(text) - 1);
+			return {
+				firstLine: Math.min(cursorLine, markLine),
+				lastLine: Math.max(cursorLine, markLine),
+				landing: motionBeginline(text, nthLineStart(text, markLine)),
+			};
+		}
 		if (!LINEWISE_MOTIONS.has(motion)) return null;
 		const text = this.#ops.getText();
 		const cursorLine = lineOf(text, this.#ops.getCursor());
@@ -4493,6 +4566,16 @@ export class VimEngine {
 	): { start: number; end: number; inclusive: boolean } | null {
 		const text = this.#ops.getText();
 		const from = this.#ops.getCursor();
+
+		if (motion.length === 2 && motion[0] === "`") {
+			const markPos = this.#marks.get(motion[1] ?? "");
+			if (markPos === undefined || text.length === 0) return null;
+			const target = snapToChar(text, Math.max(0, Math.min(markPos, text.length - 1)));
+			if (target >= from) {
+				return { start: from, end: Math.min(text.length, nextChar(text, target)), inclusive: true };
+			}
+			return { start: target, end: Math.min(text.length, nextChar(text, from)), inclusive: true };
+		}
 
 		if (FIND_MOTIONS.has(motion)) {
 			if (!findChar) return null;
@@ -5416,6 +5499,20 @@ export class VimEngine {
 		}
 
 		switch (input) {
+			case "m":
+				this.#resetPending();
+				this.#markCommand = { action: "set" };
+				return true;
+			case "'":
+			case "`":
+				this.#resetPending();
+				this.#markCommand = {
+					action: input === "'" ? "line" : "char",
+					operator: null,
+					count,
+					explicit: explicitCount,
+				};
+				return true;
 			case "h":
 				this.#moveVisualHorizontal(-count);
 				return true;

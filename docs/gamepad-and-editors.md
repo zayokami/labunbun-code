@@ -12,6 +12,16 @@ The tool has three editors. Each one is independent.
 | Vim | `/vim [on\|off]`, or `vimMode: true` |
 | Emacs | `/emacs [on\|off]`, or `emacsMode: true` |
 
+## Vim marks
+
+| Key | Action |
+|-----|--------|
+| `m{a-z}` | Set a named mark at the cursor. |
+| `'{a-z}` | Jump to the marked line, on its first non-blank. As an operator motion (`d'a`) it works linewise. |
+| `` `{a-z} `` | Jump to the marked position exactly. As an operator motion (`` d`a ``) it works characterwise and inclusively. |
+
+Marks also extend a Visual selection (`v` then `'a` / `` `a ``).
+
 ## Emacs keys
 
 The Emacs editor has no mode line. Use these keys.
@@ -24,6 +34,12 @@ The Emacs editor has no mode line. Use these keys.
 | `C-s` | Start an incremental search forward. Enter accepts the match. `C-g` cancels. |
 | `C-r` | Start an incremental search backward. Enter accepts the match. `C-g` cancels. |
 | `M-f`, `M-b` | Move one word forward or back. |
+| `M-{`, `M-}` | Move back or forward over paragraphs. |
+| `M-a`, `M-e` | Move back or forward over sentences. |
+| `M-h` | Mark the current paragraph: point at its start, mark at its end. |
+| `M-@` | Mark at point and move over the next word. |
+| `M-\` | Delete spaces and tabs around point. |
+| `C-x h` | Put point at the start of the buffer and mark at the end. |
 | `M-C-F` | Jump to the matching bracket. |
 | `M-u`, `M-l`, `M-c` | Upcase, downcase, or capitalize one word. |
 | `M-t` | Move the word at the point past the next word. A count moves it past that many words. |
