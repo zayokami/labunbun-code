@@ -253,7 +253,7 @@ function closestToken(
 	return best;
 }
 
-const KNOWN_COMMANDS = [
+export const KNOWN_COMMANDS = [
 	"git",
 	"node",
 	"npm",
@@ -353,7 +353,7 @@ const KNOWN_COMMANDS = [
 	"fish",
 ];
 
-const DANGEROUS_TARGETS = new Set([
+export const DANGEROUS_TARGETS = new Set([
 	"rm",
 	"rmdir",
 	"del",
