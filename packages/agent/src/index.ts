@@ -7,6 +7,8 @@ export {
 	type ActivityReport,
 	type ActivityTotals,
 	activityLevel,
+	activityScore,
+	busiestDay,
 	civilDayNumber,
 	collectActivity,
 	type IntensityThresholds,

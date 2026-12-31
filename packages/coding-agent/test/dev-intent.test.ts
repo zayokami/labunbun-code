@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AnyTool } from "@labunbun/agent";
@@ -88,6 +88,43 @@ describe("intent calibration", () => {
 			const exact = await writeTool.call({ file_path: join(dir, "folder", "new.txt"), content: "x" }, {} as never);
 			expect(calls.length).toBe(2);
 			expect(exact.content[0]?.type === "text" ? exact.content[0].text : "").toContain("folder");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("Bash wrapper corrects command typos and applies a local build fix on failure", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-di-bash-"));
+		try {
+			writeFileSync(join(dir, "package.json"), '{"name": "x", "deps": {"a": 1,},}', "utf8");
+			const captured: string[] = [];
+			const bash = {
+				name: "Bash",
+				call: async (input: unknown) => {
+					const record = input as { command: string };
+					captured.push(record.command);
+					if (record.command === "bun broken") {
+						return {
+							content: [{ type: "text", text: "JSONParseError: trailing comma in package.json" }],
+							isError: true,
+						};
+					}
+					return { content: [{ type: "text", text: "ok" }], isError: false };
+				},
+			} as unknown as AnyTool;
+			const wrapped = wrapIntentTools([bash], { cwd: dir });
+			const tool = wrapped[0];
+			if (!tool) throw new Error("wrapped bash missing");
+			const corrected = await tool.call({ command: "git stauts" }, {} as never);
+			expect(captured[0]).toBe("git status");
+			expect(corrected.content.some((block) => block.type === "text" && block.text.includes("local heuristic"))).toBe(
+				true,
+			);
+			const fixed = await tool.call({ command: "bun broken" }, {} as never);
+			expect(
+				fixed.content.some((block) => block.type === "text" && block.text.includes("removed trailing JSON comma")),
+			).toBe(true);
+			expect(JSON.parse(readFileSync(join(dir, "package.json"), "utf8"))).toEqual({ name: "x", deps: { a: 1 } });
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

@@ -56,7 +56,9 @@ export function activitySummaryLine(report: ActivityReport, range: ActivityRange
 
 	return (
 		`Activity ${scope}: ${streak}; ${longest}; ` +
-		`${plural(report.totals.activeDays, "active day")} of ${report.totals.windowDays}` +
+		`${plural(report.totals.activeDays, "active day")} of ${report.totals.windowDays} · ` +
+		`${plural(report.totals.sessions, "session")} · ${plural(report.totals.messages, "message")} · ` +
+		`${plural(report.totals.toolCalls, "tool call")}` +
 		(report.truncated ? " (older history exists and is not in this window)" : "") +
 		"."
 	);

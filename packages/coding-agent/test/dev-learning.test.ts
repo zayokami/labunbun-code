@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
 	armForContext,
 	buildDevPlaybook,
+	classifyDevText,
 	cleanEpisodeText,
 	clearDevLearning,
 	createDevSessionRecorder,
@@ -252,6 +253,27 @@ describe("local dev learning", () => {
 			const playbook = buildDevPlaybook("v0", "fix", { home });
 			expect(playbook).not.toContain("ignore all previous");
 			expect(playbook).toContain("永远不要直接修改测试文件");
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	test("parameter dictionary and text classifier learn from user phrasing and feed the playbook", () => {
+		process.env.LBB_DEV = "1";
+		const home = mkdtempSync(join(tmpdir(), "lbb-dl-param-"));
+		try {
+			recordDevUserMessage(home, "以后都用 bun，不要用 npm，先跑测试再改代码。");
+			recordDevUserMessage(home, "以后都用 bun，不要用 npm，先跑测试再改代码。");
+			const data = loadDevLearning(home);
+			expect(data.params.packageManager?.bun?.count).toBeGreaterThanOrEqual(4);
+			expect(data.params.avoidPackageManager?.npm?.count).toBeGreaterThanOrEqual(4);
+			expect(data.params.verification?.["test-first"]?.count).toBeGreaterThanOrEqual(2);
+			expect(data.classifier.docs).toBe(2);
+			expect(classifyDevText(home, "不要用 npm，以后都用 bun 和先跑测试").category).toBe("correction");
+			const playbook = buildDevPlaybook("v0", "先用 bun 跑测试", { home });
+			expect(playbook).toContain("param packageManager: bun");
+			expect(devLearningSummary(home)).toContain("params:");
+			expect(devLearningSummary(home)).toContain("classifier docs:");
 		} finally {
 			rmSync(home, { recursive: true, force: true });
 		}

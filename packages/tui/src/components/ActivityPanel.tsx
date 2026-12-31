@@ -34,6 +34,7 @@ import {
 	type ActivityRange,
 	type ActivityReport,
 	activityLevel,
+	busiestDay,
 	civilDayNumber,
 	collectActivity,
 	intensityThresholds,
@@ -269,6 +270,19 @@ export function pluralDays(count: number): string {
 	return `${count} ${count === 1 ? "day" : "days"}`;
 }
 
+function pluralCount(count: number, one: string): string {
+	return `${formatCount(count)} ${count === 1 ? one : `${one}s`}`;
+}
+
+function formatCount(count: number): string {
+	return String(count).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+function averagePerDay(total: number, days: number): string {
+	if (days <= 0) return "0.0";
+	return (total / days).toFixed(1);
+}
+
 /**
  * The window a figure is inside, in the fewest words that still name it.
  *
@@ -428,6 +442,11 @@ function Report({
 	// Column-major, which is the order `monthLabelColumns` reads.
 	const flat = grid[0].flatMap((_cell, col) => grid.map((row) => row[col]));
 	const hasTouched = flat.some((cell) => cell.channel === "touched");
+	const peak = busiestDay(report.days);
+	const activeNote =
+		report.totals.activeDays > 0
+			? `(${averagePerDay(report.totals.messages, report.totals.activeDays)} msgs · ${averagePerDay(report.totals.toolCalls, report.totals.activeDays)} tool calls per active day)`
+			: undefined;
 
 	return (
 		<Box flexDirection="column" marginTop={1}>
@@ -479,7 +498,23 @@ function Report({
 				 * there is no reading of this line that is not the reading.
 				 */}
 				<Counter label="Longest streak" value={pluralDays(report.streaks.longest)} note={`in ${rangeName(range)}`} />
-				<Counter label="Active days" value={`${report.totals.activeDays}/${report.totals.windowDays}`} />
+				<Counter
+					label="Active days"
+					value={`${report.totals.activeDays}/${report.totals.windowDays}`}
+					note={activeNote}
+				/>
+				<Counter
+					label="Totals"
+					value={`${pluralCount(report.totals.sessions, "session")} · ${pluralCount(report.totals.messages, "message")} · ${pluralCount(report.totals.toolCalls, "tool call")}`}
+				/>
+				<Counter
+					label="Busiest day"
+					value={
+						peak
+							? `${peak.date} · ${pluralCount(peak.messages, "message")} · ${pluralCount(peak.toolCalls, "tool call")}`
+							: "—"
+					}
+				/>
 			</Box>
 			{report.truncated ? (
 				<Text {...resolveTextStyle("secondary", "default", theme, terminal)}>

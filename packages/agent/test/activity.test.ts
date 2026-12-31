@@ -14,6 +14,8 @@ import type { AgentMessage } from "@labunbun/ai";
 import {
 	type ActivityDay,
 	activityLevel,
+	activityScore,
+	busiestDay,
 	civilDayNumber,
 	collectActivity,
 	intensityThresholds,
@@ -264,6 +266,21 @@ describe("activityLevel", () => {
 // ---------------------------------------------------------------------------
 // Collecting
 // ---------------------------------------------------------------------------
+
+describe("activityScore and busiestDay", () => {
+	test("tool calls count toward intensity and pick the busiest day", () => {
+		const busy: ActivityDay = { date: dayKey(2), sessions: 1, messages: 2, toolCalls: 10, touched: false };
+		const quiet: ActivityDay = { date: dayKey(1), sessions: 1, messages: 3, toolCalls: 0, touched: false };
+		expect(activityScore(busy)).toBe(12);
+		expect(activityScore(quiet)).toBe(3);
+		const thresholds = intensityThresholds([quiet, busy]);
+		expect(thresholds).not.toBeNull();
+		expect(activityLevel(busy, thresholds)).toBe(4);
+		expect(activityLevel(quiet, thresholds)).toBe(2);
+		expect(busiestDay([quiet, busy])?.date).toBe(dayKey(2));
+		expect(busiestDay([{ date: dayKey(3), sessions: 0, messages: 0, toolCalls: 0, touched: true }])).toBeUndefined();
+	});
+});
 
 describe("collectActivity", () => {
 	test("a session in each of two projects is both collected", () => {

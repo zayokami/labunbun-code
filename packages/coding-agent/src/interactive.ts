@@ -234,8 +234,10 @@ import {
 	proposeLocal,
 	rejectProposal,
 } from "./dev-distill.ts";
+import { BUILTIN_RULES, compileHeuristicModule, loadHeuristicStore, promotePitfallRules } from "./dev-heuristics.ts";
 import {
 	buildDevPlaybook,
+	classifyDevText,
 	clearDevLearning,
 	createDevSessionRecorder,
 	devLearningRoot,
@@ -4475,12 +4477,46 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 		const data = loadDevLearning(devHome);
 		const lines = [
 			...styleRules(data).map((rule) => `style: ${rule}`),
+			...Object.entries(data.params).flatMap(([key, table]) => {
+				const top = Object.entries(table).sort((a, b) => b[1].count - a[1].count || b[1].lastSeen - a[1].lastSeen)[0];
+				return top ? [`param ${key}: ${top[0]} (${top[1].count}x)`] : [];
+			}),
 			...Object.values(data.prefs)
 				.sort((a, b) => b.count - a.count)
 				.slice(0, 20)
 				.map((pref) => `pref (${pref.count}x): ${pref.text}`),
 		];
 		pushInfo(ctx.handle, lines.length > 0 ? lines.join("\n") : "No learned profile yet.");
+		return;
+	}
+	if (sub === "rules") {
+		const store = loadHeuristicStore(devLearningRoot(devHome));
+		const rules = [...BUILTIN_RULES, ...store.rules];
+		const lines = rules
+			.slice(0, 60)
+			.map((rule) => `${rule.id} [${rule.kind}] ${rule.action.type} c=${rule.confidence.toFixed(2)}`);
+		pushInfo(ctx.handle, `Heuristic rules (${rules.length}, version ${store.version}):\n${lines.join("\n")}`);
+		return;
+	}
+	if (sub === "compile") {
+		const data = loadDevLearning(devHome);
+		const root = devLearningRoot(devHome);
+		const promoted = promotePitfallRules(root, Object.values(data.pitfalls));
+		const built = compileHeuristicModule(root, data.params);
+		pushInfo(
+			ctx.handle,
+			`Compiled ${built.rules} rules and ${built.cases} cases (promoted ${promoted.added.length}, skipped ${promoted.skipped}) → ${built.sourcePath}`,
+		);
+		return;
+	}
+	if (sub === "classify") {
+		const text = [target, ...rest].filter(Boolean).join(" ").trim();
+		if (!text) {
+			pushInfo(ctx.handle, "Usage: /dev classify <text>");
+			return;
+		}
+		const result = classifyDevText(devHome, text);
+		pushInfo(ctx.handle, `Category: ${result.category} (confidence ${(result.confidence * 100).toFixed(1)}%)`);
 		return;
 	}
 	if (sub === "pitfalls") {
@@ -4542,7 +4578,7 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	}
 	pushInfo(
 		ctx.handle,
-		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|forget|mine|learn|distill|proposals|adopt|reject",
+		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|rules|compile|classify|forget|mine|learn|distill|proposals|adopt|reject",
 	);
 }
 

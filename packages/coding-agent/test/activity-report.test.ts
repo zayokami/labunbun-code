@@ -46,6 +46,9 @@ describe("activitySummaryLine", () => {
 		expect(line).toContain("longest 30 days");
 		expect(line).toContain("2026-08-20 – 2026-09-18");
 		expect(line).toContain("22 active days of 30");
+		expect(line).toContain("40 sessions");
+		expect(line).toContain("900 messages");
+		expect(line).toContain("210 tool calls");
 	});
 
 	// The rule the grid cannot carry: one is one day, not one days. A count of

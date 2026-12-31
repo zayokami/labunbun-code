@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { AnyTool } from "@labunbun/agent";
+import { applyCommonBuildFix, correctCommand } from "./dev-heuristics.ts";
 
 export type IntentDecision = "execute" | "correct" | "ask";
 
@@ -149,14 +150,40 @@ export function suggestPathCorrection(target: string, cwd: string): PathSuggesti
 
 const PATH_TOOL_NAMES = new Set(["Read", "Write", "Edit"]);
 
+function resultText(result: { content?: Array<{ type?: string; text?: string }> }): string {
+	return (result.content ?? [])
+		.filter((block) => block.type === "text" && typeof block.text === "string")
+		.map((block) => block.text ?? "")
+		.join("\n");
+}
+
 export function wrapIntentTools(tools: readonly AnyTool[], options: { cwd: string }): AnyTool[] {
 	return tools.map((tool) => {
-		if (!PATH_TOOL_NAMES.has(tool.name)) return tool;
+		if (!PATH_TOOL_NAMES.has(tool.name) && tool.name !== "Bash") return tool;
 		return {
 			...tool,
 			call: async (input: unknown, ctx: Parameters<AnyTool["call"]>[1]) => {
 				const record: Record<string, unknown> =
 					input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
+				if (tool.name === "Bash") {
+					const notes: string[] = [];
+					let nextInput = record;
+					if (typeof record.command === "string") {
+						const corrected = correctCommand(record.command, { cwd: options.cwd });
+						if (corrected) {
+							nextInput = { ...record, command: corrected.corrected };
+							notes.push(`[local heuristic] ${corrected.reason}; ran corrected command.`);
+						}
+					}
+					const result = await tool.call(nextInput, ctx);
+					if (result.isError === true) {
+						const applied = applyCommonBuildFix({ cwd: options.cwd, output: resultText(result) });
+						if (applied) notes.push(`[local heuristic] ${applied.note}; rerun the check.`);
+					}
+					return notes.length > 0
+						? { ...result, content: [...result.content, ...notes.map((text) => ({ type: "text" as const, text }))] }
+						: result;
+				}
 				const filePath = typeof record.file_path === "string" ? record.file_path : undefined;
 				if (!filePath) return tool.call(input, ctx);
 				const suggestion = suggestPathCorrection(filePath, options.cwd);

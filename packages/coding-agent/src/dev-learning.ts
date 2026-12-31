@@ -13,6 +13,14 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { redactSecrets } from "@labunbun/ai";
+import {
+	classifyText,
+	emptyClassifier,
+	extractParamObservations,
+	labelUserSegment,
+	type NaiveBayesModel,
+	trainClassifier,
+} from "./dev-heuristics.ts";
 import { devGateEnabled } from "./dev-seats.ts";
 
 export interface DevEpisode {
@@ -56,6 +64,11 @@ export interface PinnedRule {
 	createdAt: number;
 }
 
+export interface ParamEntry {
+	count: number;
+	lastSeen: number;
+}
+
 export interface DevLearningData {
 	episodes: DevEpisode[];
 	style: Record<string, Record<string, StyleCell>>;
@@ -63,6 +76,8 @@ export interface DevLearningData {
 	prefs: Record<string, PromptPref>;
 	bandit: Record<string, Record<string, BanditCell>>;
 	pinnedRules: PinnedRule[];
+	params: Record<string, Record<string, ParamEntry>>;
+	classifier: NaiveBayesModel;
 }
 
 export const DEV_STRATEGY_ARMS = ["minimal", "explore", "plan", "test-first", "verify-loop"] as const;
@@ -97,7 +112,16 @@ function storePath(home: string, name: string): string {
 }
 
 function emptyData(): DevLearningData {
-	return { episodes: [], style: {}, pitfalls: {}, prefs: {}, bandit: {}, pinnedRules: [] };
+	return {
+		episodes: [],
+		style: {},
+		pitfalls: {},
+		prefs: {},
+		bandit: {},
+		pinnedRules: [],
+		params: {},
+		classifier: emptyClassifier(),
+	};
 }
 
 function quarantine(path: string): void {
@@ -175,7 +199,50 @@ function pruneLearning(data: DevLearningData, now: number): void {
 	}
 	const prefs = Object.entries(data.prefs).sort((a, b) => b[1].count - a[1].count || b[1].lastSeen - a[1].lastSeen);
 	for (const [key] of prefs.slice(MAX_PREFS)) delete data.prefs[key];
+	for (const [key, values] of Object.entries(data.params)) {
+		for (const [value, entry] of Object.entries(values)) {
+			if (now - entry.lastSeen > PREF_DECAY_MS * 6) delete values[value];
+		}
+		if (Object.keys(values).length === 0) delete data.params[key];
+	}
 	if (data.episodes.length > MAX_EPISODES) data.episodes.splice(0, data.episodes.length - MAX_EPISODES);
+	for (const [category, entry] of Object.entries(data.classifier.categories)) {
+		const ranked = Object.entries(entry.tokens).sort((a, b) => b[1] - a[1]);
+		if (ranked.length > 600) {
+			data.classifier.categories[category] = { docs: entry.docs, tokens: Object.fromEntries(ranked.slice(0, 600)) };
+		}
+	}
+}
+
+function observeParams(data: DevLearningData, text: string, now: number): void {
+	for (const observation of extractParamObservations(text)) {
+		let table = data.params[observation.key];
+		if (!table) {
+			table = {};
+			data.params[observation.key] = table;
+		}
+		const existing = table[observation.value];
+		if (existing) {
+			existing.count += observation.weight;
+			existing.lastSeen = now;
+		} else {
+			table[observation.value] = { count: observation.weight, lastSeen: now };
+		}
+	}
+	const keys = Object.keys(data.params);
+	if (keys.length > 80) {
+		const ranked = keys.sort((a, b) => {
+			const sum = (key: string) =>
+				Object.values(data.params[key] ?? {}).reduce((total, entry) => total + entry.count, 0);
+			return sum(b) - sum(a);
+		});
+		for (const key of ranked.slice(80)) delete data.params[key];
+	}
+}
+
+function observeClassifier(data: DevLearningData, text: string): void {
+	if (!isSafeLearnedText(text)) return;
+	trainClassifier(data.classifier, labelUserSegment(text), text);
 }
 
 function atomicWrite(path: string, text: string): void {
@@ -195,6 +262,15 @@ export function loadDevLearning(home = homedir()): DevLearningData {
 	const prefs = safeReadJson<DevLearningData["prefs"]>(storePath(home, "prefs.json"), {}, isObject);
 	const bandit = safeReadJson<DevLearningData["bandit"]>(storePath(home, "bandit.json"), {}, isObject);
 	const pinnedRules = safeReadJson<PinnedRule[]>(storePath(home, "rules.json"), [], isArray);
+	const params = safeReadJson<DevLearningData["params"]>(storePath(home, "params.json"), {}, isObject);
+	const classifier = safeReadJson<NaiveBayesModel>(
+		storePath(home, "classifier.json"),
+		emptyClassifier(),
+		(value) =>
+			isObject(value) &&
+			typeof (value as { docs?: unknown }).docs === "number" &&
+			isObject((value as { categories?: unknown }).categories),
+	);
 	return {
 		episodes: Array.isArray(episodes) ? episodes : base.episodes,
 		style: style && typeof style === "object" ? style : {},
@@ -202,6 +278,8 @@ export function loadDevLearning(home = homedir()): DevLearningData {
 		prefs: prefs && typeof prefs === "object" ? prefs : {},
 		bandit: bandit && typeof bandit === "object" ? bandit : {},
 		pinnedRules: Array.isArray(pinnedRules) ? pinnedRules : [],
+		params: params && typeof params === "object" ? params : {},
+		classifier: classifier ?? emptyClassifier(),
 	};
 }
 
@@ -212,16 +290,35 @@ export function saveDevLearning(data: DevLearningData, home = homedir()): void {
 	atomicWrite(storePath(home, "prefs.json"), JSON.stringify(data.prefs));
 	atomicWrite(storePath(home, "bandit.json"), JSON.stringify(data.bandit));
 	atomicWrite(storePath(home, "rules.json"), JSON.stringify(data.pinnedRules));
+	atomicWrite(storePath(home, "params.json"), JSON.stringify(data.params));
+	atomicWrite(storePath(home, "classifier.json"), JSON.stringify(data.classifier));
 }
 
 export function clearDevLearning(home = homedir()): void {
 	const root = devLearningRoot(home);
 	withDevLearningLock(home, () => {
-		for (const name of ["episodes.json", "style.json", "pitfalls.json", "prefs.json", "bandit.json", "rules.json"]) {
+		for (const name of [
+			"episodes.json",
+			"style.json",
+			"pitfalls.json",
+			"prefs.json",
+			"bandit.json",
+			"rules.json",
+			"params.json",
+			"classifier.json",
+		]) {
 			const path = join(root, name);
 			if (existsSync(path)) {
 				try {
-					writeFileSync(path, name === "episodes.json" || name === "rules.json" ? "[]" : "{}", "utf8");
+					writeFileSync(
+						path,
+						name === "episodes.json" || name === "rules.json"
+							? "[]"
+							: name === "classifier.json"
+								? JSON.stringify(emptyClassifier())
+								: "{}",
+						"utf8",
+					);
 				} catch {
 					void 0;
 				}
@@ -519,6 +616,13 @@ export function buildDevPlaybookPlan(
 	const prefs = Object.values(data.prefs)
 		.sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
 		.slice(0, 40);
+	for (const [key, table] of Object.entries(data.params)) {
+		const top = Object.entries(table).sort((a, b) => b[1].count - a[1].count || b[1].lastSeen - a[1].lastSeen)[0];
+		if (!top || top[1].count < 2 || !isSafeLearnedText(`${key}:${top[0]}`)) continue;
+		const line = `- param ${key}: ${top[0]} (${top[1].count}x)`;
+		if (lines.join("\n").length + line.length > budget) break;
+		lines.push(line);
+	}
 	for (const pref of prefs) {
 		if (!isSafeLearnedText(pref.text)) continue;
 		const line = `- user preference: ${pref.text}`;
@@ -578,7 +682,11 @@ export function recordDevRun(input: {
 			if (signal.includes(": error")) observeFailure(data, signal);
 		}
 		if (input.reason !== "completed") observeFailure(data, `${input.reason}: ${input.report.slice(0, 120)}`);
-		if (input.trackPrefs !== false) extractPromptPrefs(data, input.prompt);
+		if (input.trackPrefs !== false) {
+			extractPromptPrefs(data, input.prompt);
+			observeParams(data, input.prompt, Date.now());
+			observeClassifier(data, input.prompt);
+		}
 		data.episodes.push({
 			id: `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
 			at: new Date().toISOString(),
@@ -600,9 +708,17 @@ export function recordDevUserMessage(home: string | undefined, text: string): vo
 	withDevLearningLock(root, () => {
 		const data = loadDevLearning(root);
 		extractPromptPrefs(data, text);
+		observeParams(data, text, Date.now());
+		observeClassifier(data, text);
 		pruneLearning(data, Date.now());
 		saveDevLearning(data, root);
 	});
+}
+
+export function classifyDevText(home: string, text: string): { category: string; confidence: number } {
+	const data = loadDevLearning(home);
+	const result = classifyText(data.classifier, text);
+	return { category: result.category, confidence: result.confidence };
 }
 
 export function devLearningSummary(home = homedir()): string {
@@ -613,6 +729,8 @@ export function devLearningSummary(home = homedir()): string {
 		`pitfalls: ${Object.keys(data.pitfalls).length}`,
 		`prompt preferences: ${Object.keys(data.prefs).length}`,
 		`bandit contexts: ${Object.keys(data.bandit).length}`,
+		`params: ${Object.keys(data.params).length}`,
+		`classifier docs: ${data.classifier.docs}`,
 	].join(" · ");
 }
 

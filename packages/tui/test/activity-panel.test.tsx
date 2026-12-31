@@ -572,6 +572,26 @@ describe("the counters", () => {
 		view.unmount();
 	});
 
+	test("totals and the busiest day are shown from the report", async () => {
+		const peakDate = fromNow(-1);
+		const days = [
+			day(fromNow(-2), { sessions: 1, messages: 2, toolCalls: 1 }),
+			day(peakDate, { sessions: 1, messages: 5, toolCalls: 4 }),
+		];
+		const view = mount(report(days), { columns: 100 });
+		await delay(30);
+		const frame = view.frame();
+		expect(frame).toContain("Totals");
+		expect(frame).toContain("2 sessions");
+		expect(frame).toContain("7 messages");
+		expect(frame).toContain("5 tool calls");
+		expect(frame).toContain("Busiest day");
+		expect(frame).toContain(peakDate);
+		expect(frame).toContain("3.5 msgs");
+		expect(frame).toContain("2.5 tool calls per active day");
+		view.unmount();
+	});
+
 	test("a report that lost no history does not say it lost some", async () => {
 		const view = mount(report([day(fromNow(0), { sessions: 1, messages: 1 })]));
 		await delay(30);

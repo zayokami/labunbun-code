@@ -175,14 +175,34 @@ export function windowStartFor(range: ActivityRange, now: number): number {
  * only `touched` has none, so it sets no scale; it is still a real day and
  * still gets a level of its own.
  */
+export function activityScore(day: ActivityDay): number {
+	return day.messages + day.toolCalls;
+}
+
 export function intensityThresholds(days: readonly ActivityDay[]): IntensityThresholds | null {
 	const counts: number[] = [];
-	for (const day of days) if (day.messages > 0) counts.push(day.messages);
+	for (const day of days) {
+		const score = activityScore(day);
+		if (score > 0) counts.push(score);
+	}
 	if (counts.length === 0) return null;
 	const unique = [...new Set(counts)].sort((a, b) => a - b);
 	if (unique.length <= 1) return null;
 	const quantile = (q: number): number => unique[Math.min(unique.length - 1, Math.floor(unique.length * q))];
 	return { p25: quantile(0.25), p50: quantile(0.5), p75: quantile(0.75) };
+}
+
+export function busiestDay(days: readonly ActivityDay[]): ActivityDay | undefined {
+	let best: ActivityDay | undefined;
+	let bestScore = 0;
+	for (const day of days) {
+		const score = activityScore(day);
+		if (score > bestScore) {
+			best = day;
+			bestScore = score;
+		}
+	}
+	return best;
 }
 
 /**
@@ -199,9 +219,10 @@ export function activityLevel(day: ActivityDay, thresholds: IntensityThresholds 
 	// read. Level 4 here would say "busiest day so far" about a person's first
 	// day, and level 1 would say "barely used" about the same day.
 	if (thresholds === null) return 2;
-	if (day.messages >= thresholds.p75) return 4;
-	if (day.messages >= thresholds.p50) return 3;
-	if (day.messages >= thresholds.p25) return 2;
+	const score = activityScore(day);
+	if (score >= thresholds.p75) return 4;
+	if (score >= thresholds.p50) return 3;
+	if (score >= thresholds.p25) return 2;
 	return 1;
 }
 
@@ -252,6 +273,8 @@ export function collectActivity(home: string | undefined, opts: { windowStart: n
 	// The day the window opens on. Empty for `all`, which sorts before every real
 	// date, so the anchor below becomes the first session's day rather than 1970.
 	const windowDayKey = windowStart === 0 ? "" : localDayKey(windowStart);
+	const todayKey = localDayKey(now);
+	const clampDay = (key: string): string => (key > todayKey ? todayKey : key);
 	const buckets = new Map<string, Bucket>();
 	let truncated = false;
 
@@ -280,15 +303,17 @@ export function collectActivity(home: string | undefined, opts: { windowStart: n
 		// Channel one. `YYYY-MM-DD` compares chronologically as a string — fixed
 		// width, zero padded — so a session that started before the window is
 		// excluded here and still reaches the report through its mtime below.
-		if (startKey !== null && startKey >= windowDayKey) {
-			const bucket = bucketFor(buckets, startKey);
+		const startDay = startKey === null ? null : clampDay(startKey);
+		const touchedDay = clampDay(mtimeKey);
+		if (startDay !== null && startDay >= windowDayKey) {
+			const bucket = bucketFor(buckets, startDay);
 			bucket.sessions += 1;
 			bucket.messages += messages;
 			bucket.toolCalls += toolCalls;
 		}
 		// Channel two. A file that was written on the day it started is that day's
 		// session and not a second thing that happened to it.
-		if (mtimeKey !== startKey) bucketFor(buckets, mtimeKey).touched = true;
+		if (touchedDay !== startDay) bucketFor(buckets, touchedDay).touched = true;
 	}
 
 	// The earliest day this report has anything for. That is not always a start
@@ -309,7 +334,7 @@ export function collectActivity(home: string | undefined, opts: { windowStart: n
 	const days: ActivityDay[] = [];
 	if (firstDate !== null || windowDayKey !== "") {
 		const anchor = firstDate !== null && firstDate > windowDayKey ? firstDate : windowDayKey;
-		const last = civilDayNumber(localDayKey(now));
+		const last = civilDayNumber(todayKey);
 		for (let number = civilDayNumber(anchor); number <= last; number++) {
 			const key = dayKeyFor(number);
 			const bucket = buckets.get(key);
@@ -325,7 +350,7 @@ export function collectActivity(home: string | undefined, opts: { windowStart: n
 
 	return {
 		days,
-		streaks: computeStreaks(days, localDayKey(now)),
+		streaks: computeStreaks(days, todayKey),
 		totals: {
 			sessions: sum(days, (day) => day.sessions),
 			messages: sum(days, (day) => day.messages),
