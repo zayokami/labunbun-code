@@ -281,7 +281,7 @@ export class DurableRunStore {
 			return [];
 		}
 		return names
-			.filter((name) => existsSync(this.eventsPath(name)))
+			.filter((name) => /^[a-zA-Z0-9._-]+$/.test(name) && existsSync(this.eventsPath(name)))
 			.map((name) => {
 				try {
 					return { name, mtime: statSync(this.eventsPath(name)).mtimeMs };
@@ -350,6 +350,8 @@ export class DurableRunStore {
 		const kept = parentEvents.filter((event) => event.seq <= cut);
 		const parentState = this.state(parentId);
 		this.ensureRunDir(childId);
+		const target = this.eventsPath(childId);
+		if (existsSync(target)) throw new Error(`run ${childId} already exists`);
 		const forkEvent: RunEvent = {
 			seq: 1,
 			at: this.now(),
@@ -365,14 +367,40 @@ export class DurableRunStore {
 				.filter((event) => event.type !== "run_created")
 				.map((event) => ({ ...event, seq: event.seq + 1, runId: childId })),
 		];
-		writeFileSync(this.eventsPath(childId), `${lines.map((event) => JSON.stringify(event)).join("\n")}\n`, "utf8");
+		const tmp = `${target}.${process.pid}.tmp`;
+		writeFileSync(tmp, `${lines.map((event) => JSON.stringify(event)).join("\n")}\n`, "utf8");
+		renameSync(tmp, target);
 		return this.state(childId);
 	}
 
 	acquireLease(runId: string, workerId: string, leaseMs = 30_000): Lease | undefined {
 		const dir = this.ensureRunDir(runId);
 		const path = join(dir, "lease.json");
-		const tryOnce = (): Lease | undefined => {
+		const guardPath = join(dir, "lease.guard");
+		const guardToken = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+		const deadline = Date.now() + 500;
+		let held = false;
+		while (Date.now() < deadline) {
+			try {
+				const fd = openSync(guardPath, "wx");
+				writeFileSync(fd, guardToken, "utf8");
+				closeSync(fd);
+				held = true;
+				break;
+			} catch {
+				try {
+					if (Date.now() - statSync(guardPath).mtimeMs > 10_000) rmSync(guardPath);
+				} catch {
+					void 0;
+				}
+				const pauseUntil = Date.now() + 5;
+				while (Date.now() < pauseUntil) {
+					void 0;
+				}
+			}
+		}
+		if (!held) return undefined;
+		try {
 			const now = this.now();
 			let existing: LeaseFile | undefined;
 			if (existsSync(path)) {
@@ -383,37 +411,24 @@ export class DurableRunStore {
 				}
 			}
 			if (existing && existing.expiresAt > now) return undefined;
-			if (existing && existing.expiresAt <= now) {
-				try {
-					rmSync(path);
-				} catch {
-					return undefined;
-				}
-			}
 			const next: LeaseFile = {
 				token: (existing?.token ?? 0) + 1,
 				workerId,
 				expiresAt: now + leaseMs,
 			};
-			let fd: number | undefined;
+			const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+			writeFileSync(tmp, JSON.stringify(next), "utf8");
+			renameSync(tmp, path);
+			return { runId, workerId, token: next.token, expiresAt: next.expiresAt };
+		} catch {
+			return undefined;
+		} finally {
 			try {
-				fd = openSync(path, "wx");
-				writeFileSync(fd, JSON.stringify(next), "utf8");
-				closeSync(fd);
-				fd = undefined;
-				return { runId, workerId, token: next.token, expiresAt: next.expiresAt };
+				if (readFileSync(guardPath, "utf8") === guardToken) rmSync(guardPath);
 			} catch {
-				if (fd !== undefined) {
-					try {
-						closeSync(fd);
-					} catch {
-						void 0;
-					}
-				}
-				return undefined;
+				void 0;
 			}
-		};
-		return tryOnce();
+		}
 	}
 
 	renewLease(lease: Lease, leaseMs = 30_000): Lease | undefined {
@@ -531,7 +546,7 @@ export class DurableRunStore {
 export type StepActivity = () => Promise<unknown> | unknown;
 
 export interface WorkerRunResult {
-	status: "busy" | "fenced" | "idle" | "ran";
+	status: "busy" | "fenced" | "idle" | "ran" | "failed";
 	ran: string[];
 	errors: Record<string, string>;
 }
@@ -607,6 +622,7 @@ export class DurableWorker {
 			if (!fenced) this.store.releaseLease(current);
 		}
 		if (fenced) return { status: "fenced", ran, errors };
+		if (Object.keys(errors).length > 0 && ran.length === 0) return { status: "failed", ran, errors };
 		return { status: ran.length > 0 ? "ran" : "idle", ran, errors };
 	}
 }
@@ -675,12 +691,14 @@ export class DurableCoordinator {
 				});
 				return worker.runReady(spec.childId, activities).then(() => {
 					const state = this.store.state(spec.childId);
-					if (state.status === "open") {
-						const failed = Object.values(state.steps).some((step) => step.status === "failed");
-						this.store.append(spec.childId, {
-							type: "run_closed",
-							status: failed ? "failed" : "completed",
-						});
+					if (state.status !== "open") return;
+					const steps = Object.values(state.steps);
+					const failed = steps.some((step) => step.status === "failed");
+					const unfinished = steps.some((step) => step.status === "pending" || step.status === "running");
+					if (failed) {
+						this.store.append(spec.childId, { type: "run_closed", status: "failed" });
+					} else if (!unfinished) {
+						this.store.append(spec.childId, { type: "run_closed", status: "completed" });
 					}
 				});
 			}),

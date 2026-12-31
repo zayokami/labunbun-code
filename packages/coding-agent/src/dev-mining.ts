@@ -143,6 +143,9 @@ const DIRECTIVE =
 	/(?:不要|别|请|必须|应该|先|再|记住|以后|每次|要求|应该|需要|不能用|只能|do not|don't|never|always|must|should|please|remember|prefer|avoid|use |instead)/iu;
 const META_DISCUSSION = /会话工作原则|经典理论|验收标尺|高压缩 ?Prompt|心理模型|思维模型/iu;
 const ARCHIVE_EXT = new Set([".gz", ".zip", ".tar", ".7z", ".rar", ".sqlite", ".db"]);
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
+const MAX_RECORDS_PER_FILE = 20_000;
+const MAX_EVIDENCE = 20_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function shortHash(text: string): string {
@@ -221,6 +224,7 @@ function parseJsonLines(file: string): Array<Record<string, unknown>> {
 	const out: Array<Record<string, unknown>> = [];
 	let raw = "";
 	try {
+		if (statSync(file).size > MAX_FILE_BYTES) return out;
 		raw = readFileSync(file, "utf8");
 	} catch {
 		return out;
@@ -229,7 +233,10 @@ function parseJsonLines(file: string): Array<Record<string, unknown>> {
 		if (!line.trim()) continue;
 		try {
 			const parsed = JSON.parse(line) as unknown;
-			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) out.push(parsed as Record<string, unknown>);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				out.push(parsed as Record<string, unknown>);
+				if (out.length >= MAX_RECORDS_PER_FILE) break;
+			}
 		} catch {}
 	}
 	return out;
@@ -282,7 +289,8 @@ export function harvestEvidence(
 ): { evidence: EvidenceUnit[]; scannedFiles: number; scannedSessions: number } {
 	const home = options.home ?? homedir();
 	const now = options.now ?? Date.now();
-	const cutoff = now - (options.days ?? 180) * DAY_MS;
+	const days = Math.max(1, Math.min(3650, Math.floor(options.days ?? 180)));
+	const cutoff = now - days * DAY_MS;
 	const files: Array<{ path: string; mtime: number; client: MiningClient }> = [];
 	const roots: Array<[MiningClient, string]> = [
 		["minimax", join(home, ".minimax", "v2", "sessions")],
@@ -302,6 +310,7 @@ export function harvestEvidence(
 	const sessions = new Set<string>();
 	const rejectedSessions = new Set<string>();
 	for (const file of limited) {
+		if (evidence.length >= MAX_EVIDENCE) break;
 		const records = parseJsonLines(file.path);
 		const fileSession = file.path.split(/[\\/]/).slice(-3).join("/");
 		for (let i = 0; i < records.length; i++) {
@@ -335,9 +344,11 @@ export function harvestEvidence(
 				categories,
 			});
 			sessions.add(sessionId);
+			if (evidence.length >= MAX_EVIDENCE) break;
 		}
 	}
-	return { evidence, scannedFiles: limited.length, scannedSessions: sessions.size };
+	const filtered = evidence.filter((unit) => !rejectedSessions.has(unit.sessionId));
+	return { evidence: filtered, scannedFiles: limited.length, scannedSessions: sessions.size };
 }
 
 export function minePrinciples(
@@ -387,7 +398,8 @@ export function minePrinciples(
 		}
 		lines.push("");
 	}
-	const sampled = `抽样：最近 ${options.days ?? 180} 天，扫描 ${scannedFiles} 个会话文件 / ${scannedSessions} 个会话，得到 ${evidence.length} 条人工指令证据。`;
+	const sampledDays = Math.max(1, Math.min(3650, Math.floor(options.days ?? 180)));
+	const sampled = `抽样：最近 ${sampledDays} 天，扫描 ${scannedFiles} 个会话文件 / ${scannedSessions} 个会话，得到 ${evidence.length} 条人工指令证据。`;
 	const inference = `推断：理论名称与原则映射是基于行为特征的归纳，不代表唯一解释。`;
 	const missingAxes = (["problem", "decompose", "verify"] as MiningAxis[]).filter((axis) => !coveredAxes.has(axis));
 	const uncovered = `未覆盖：${missingAxes.length > 0 ? `缺少 ${missingAxes.join(", ")} 切面的足够证据；` : ""}仅读取本地 JSONL，压缩归档与数据库未读，少于 ${minSessions} 个独立会话的原则未输出。`;

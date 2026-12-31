@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DurableCoordinator, DurableRunStore, DurableWorker, evaluateJoin, reduceRun } from "../src/dev-runtime.ts";
@@ -208,6 +208,31 @@ describe("leases and durable approvals", () => {
 			expect(ids).toContain("old");
 			expect(ids).toContain("new");
 			expect(ids.indexOf("new")).toBeLessThan(ids.indexOf("old"));
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("fork refuses overwriting an existing child, invalid dirs are ignored and failed steps report failed", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lbb-dr-hard-"));
+		try {
+			const store = new DurableRunStore(dir);
+			store.createRun("parent", "goal");
+			store.forkRun("parent", "child");
+			expect(() => store.forkRun("parent", "child")).toThrow("already exists");
+			mkdirSync(join(dir, "bad name"), { recursive: true });
+			expect(store.listRunIds().every((id) => /^[a-zA-Z0-9._-]+$/.test(id))).toBe(true);
+			store.createRun("work", "fail");
+			store.append("work", { type: "step_scheduled", stepId: "s" });
+			const worker = new DurableWorker(store, "w", { leaseMs: 5000, heartbeatMs: 5000 });
+			const result = await worker.runReady("work", {
+				s: async () => {
+					throw new Error("boom");
+				},
+			});
+			expect(result.status).toBe("failed");
+			expect(store.state("work").steps.s?.status).toBe("failed");
+			expect(store.state("work").steps.s?.error).toBe("boom");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

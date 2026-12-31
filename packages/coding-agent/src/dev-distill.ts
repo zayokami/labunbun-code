@@ -1,8 +1,16 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type AssistantMessageEvent, type Context, type Model, type StreamFn, userMessage } from "@labunbun/ai";
-import { type DevLearningData, devLearningRoot, loadDevLearning, saveDevLearning, styleRules } from "./dev-learning.ts";
+import {
+	type DevLearningData,
+	devLearningRoot,
+	isSafeLearnedText,
+	loadDevLearning,
+	saveDevLearning,
+	styleRules,
+	withDevLearningLock,
+} from "./dev-learning.ts";
 
 export interface ProposalRule {
 	kind: "style" | "pitfall" | "prompt" | "strategy";
@@ -34,7 +42,7 @@ function proposalPath(home: string, id: string): string {
 }
 
 function writeJson(path: string, value: unknown): void {
-	mkdirSync(join(path, ".."), { recursive: true });
+	mkdirSync(dirname(path), { recursive: true });
 	const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
 	writeFileSync(tmp, JSON.stringify(value), "utf8");
 	renameSync(tmp, path);
@@ -93,7 +101,7 @@ export function proposeLocal(home: string, now = Date.now()): DevProposal | unde
 	const rules: ProposalRule[] = [];
 	const push = (kind: ProposalRule["kind"], text: string, evidence: string[]) => {
 		const cleaned = cleanRuleText(text);
-		if (!cleaned || open.has(cleaned) || existingPinned.has(cleaned)) return;
+		if (!cleaned || !isSafeLearnedText(cleaned) || open.has(cleaned) || existingPinned.has(cleaned)) return;
 		open.add(cleaned);
 		rules.push({ kind, text: cleaned, evidence: evidence.slice(0, 3) });
 	};
@@ -128,22 +136,24 @@ export function proposeLocal(home: string, now = Date.now()): DevProposal | unde
 export function adoptProposal(home: string, id: string, now = Date.now()): DevProposal | undefined {
 	const proposal = readProposal(home, id);
 	if (proposal?.status !== "open") return proposal;
-	const data = loadDevLearning(home);
-	const existing = new Set(data.pinnedRules.map((rule) => rule.text));
-	for (const rule of proposal.rules) {
-		if (existing.has(rule.text)) continue;
-		existing.add(rule.text);
-		data.pinnedRules.push({
-			id: `r${createHash("sha256").update(rule.text).digest("hex").slice(0, 8)}`,
-			kind: rule.kind,
-			text: rule.text,
-			createdAt: now,
-		});
-	}
-	saveDevLearning(data, home);
-	const next: DevProposal = { ...proposal, status: "adopted" };
-	saveProposal(home, next);
-	return next;
+	return withDevLearningLock(home, () => {
+		const data = loadDevLearning(home);
+		const existing = new Set(data.pinnedRules.map((rule) => rule.text));
+		for (const rule of proposal.rules) {
+			if (existing.has(rule.text) || !isSafeLearnedText(rule.text)) continue;
+			existing.add(rule.text);
+			data.pinnedRules.push({
+				id: `r${createHash("sha256").update(rule.text).digest("hex").slice(0, 8)}`,
+				kind: rule.kind,
+				text: rule.text,
+				createdAt: now,
+			});
+		}
+		saveDevLearning(data, home);
+		const next: DevProposal = { ...proposal, status: "adopted" };
+		saveProposal(home, next);
+		return next;
+	});
 }
 
 export function rejectProposal(home: string, id: string): DevProposal | undefined {
@@ -176,7 +186,7 @@ function parseRulesFromText(text: string): ProposalRule[] {
 					continue;
 				}
 				const cleaned = cleanRuleText(rule.text);
-				if (cleaned.length < 6 || seen.has(cleaned)) continue;
+				if (cleaned.length < 6 || seen.has(cleaned) || !isSafeLearnedText(cleaned)) continue;
 				seen.add(cleaned);
 				const evidence = Array.isArray(rule.evidence)
 					? rule.evidence
@@ -237,14 +247,26 @@ export async function distillWithModel(options: {
 }): Promise<{ proposal?: DevProposal; error?: string; skipped?: string }> {
 	const now = options.now ?? Date.now();
 	const today = new Date(now).toISOString().slice(0, 10);
-	const meta = readMeta(options.home, today);
 	const maxPerDay = options.maxPerDay ?? 3;
-	if (meta.count >= maxPerDay) return { skipped: `daily model budget reached (${maxPerDay})` };
 	const data = loadDevLearning(options.home);
 	const summary = localSummary(data);
 	if (!summary.trim()) {
 		return { skipped: "not enough local data to distill" };
 	}
+	const reserved = withDevLearningLock(options.home, () => {
+		const meta = readMeta(options.home, today);
+		if (meta.count >= maxPerDay) return false;
+		writeJson(metaPath(options.home), { day: today, count: meta.count + 1 } satisfies DistillMeta);
+		return true;
+	});
+	if (!reserved) return { skipped: `daily model budget reached (${maxPerDay})` };
+	const release = () => {
+		withDevLearningLock(options.home, () => {
+			const meta = readMeta(options.home, today);
+			if (meta.count > 0)
+				writeJson(metaPath(options.home), { day: today, count: meta.count - 1 } satisfies DistillMeta);
+		});
+	};
 	const context: Context = {
 		systemPrompt:
 			'You extract concise, evidence-based rules from redacted local development notes. Reply with JSON only: {"rules":[{"kind":"style"|"pitfall"|"prompt"|"strategy","text":"...","evidence":["..."]}]}. At most 8 rules, each at most 220 characters, evidence must be a substring of the notes.',
@@ -268,23 +290,36 @@ export async function distillWithModel(options: {
 	} catch (error) {
 		errorMessage = error instanceof Error ? error.message : String(error);
 	}
-	if (errorMessage) return { error: errorMessage };
+	if (errorMessage) {
+		release();
+		return { error: errorMessage };
+	}
 	const rules = parseRulesFromText(text).filter((rule) => {
 		if (!rule.evidence || rule.evidence.length === 0) return true;
 		return rule.evidence.every((item) => summary.includes(item));
 	});
-	if (rules.length === 0) return { error: "distilled answer contained no valid rules" };
-	writeJson(metaPath(options.home), { day: today, count: meta.count + 1 } satisfies DistillMeta);
-	const proposal: DevProposal = {
-		id: nextProposalId(options.home, now),
-		createdAt: now,
-		source: "model",
-		status: "open",
-		rules,
-		summary: `${rules.length} model-distilled rule(s) from redacted local notes.`,
-	};
-	saveProposal(options.home, proposal);
-	return { proposal };
+	if (rules.length === 0) {
+		release();
+		return { error: "distilled answer contained no valid rules" };
+	}
+	try {
+		const proposal = withDevLearningLock(options.home, () => {
+			const next: DevProposal = {
+				id: nextProposalId(options.home, now),
+				createdAt: now,
+				source: "model",
+				status: "open",
+				rules,
+				summary: `${rules.length} model-distilled rule(s) from redacted local notes.`,
+			};
+			saveProposal(options.home, next);
+			return next;
+		});
+		return { proposal };
+	} catch (error) {
+		release();
+		return { error: error instanceof Error ? error.message : String(error) };
+	}
 }
 
 export function formatProposal(proposal: DevProposal): string {

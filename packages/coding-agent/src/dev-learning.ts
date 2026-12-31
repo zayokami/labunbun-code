@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	mkdirSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { redactSecrets } from "@labunbun/ai";
@@ -59,12 +69,27 @@ export const DEV_STRATEGY_ARMS = ["minimal", "explore", "plan", "test-first", "v
 export type DevStrategyArm = (typeof DEV_STRATEGY_ARMS)[number];
 
 const MAX_EPISODES = 800;
+const MAX_PREFS = 200;
+const MAX_PITFALLS = 400;
 const MAX_TEXT = 1200;
+const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const UNSAFE_LEARNED_TEXT =
+	/(?:ignore\s+(?:all\s+|the\s+)?(?:previous|prior|above)|system\s+prompt|developer\s+message|you\s+are\s+now|act\s+as\s+(?:a|an|the)|<\s*\/?\s*(?:system|assistant|user|instructions?)\b|忽略(?:之前|以上|前面)|系统提示词|开发者消息)/iu;
 const STYLE_DECAY = 0.995;
 const PREF_DECAY_MS = 30 * 24 * 60 * 60 * 1000;
+const PITFALL_DECAY_MS = 90 * 24 * 60 * 60 * 1000;
+const LOCK_STALE_MS = 30_000;
 
 export function devLearningRoot(home = homedir()): string {
 	return join(home, ".labunbun", "dev", "l");
+}
+
+function keyFor(key: string): string {
+	return RESERVED_KEYS.has(key) ? `~${key}` : key;
+}
+
+export function isSafeLearnedText(text: string): boolean {
+	return !UNSAFE_LEARNED_TEXT.test(text);
 }
 
 function storePath(home: string, name: string): string {
@@ -96,6 +121,61 @@ function safeReadJson<T>(path: string, fallback: T, valid: (value: unknown) => b
 		quarantine(path);
 		return fallback;
 	}
+}
+
+export function withDevLearningLock<T>(home: string, fn: () => T, timeoutMs = 1500): T {
+	const root = devLearningRoot(home);
+	mkdirSync(root, { recursive: true });
+	const lockPath = join(root, "store.lock");
+	const token = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+	const deadline = Date.now() + Math.max(1, timeoutMs);
+	let held = false;
+	while (Date.now() < deadline) {
+		try {
+			const fd = openSync(lockPath, "wx");
+			writeFileSync(fd, token, "utf8");
+			closeSync(fd);
+			held = true;
+			break;
+		} catch {
+			try {
+				if (Date.now() - statSync(lockPath).mtimeMs > LOCK_STALE_MS) rmSync(lockPath);
+			} catch {
+				void 0;
+			}
+			const pauseUntil = Date.now() + 8;
+			while (Date.now() < pauseUntil) {
+				void 0;
+			}
+		}
+	}
+	try {
+		return fn();
+	} finally {
+		if (held) {
+			try {
+				if (readFileSync(lockPath, "utf8") === token) rmSync(lockPath);
+			} catch {
+				void 0;
+			}
+		}
+	}
+}
+
+function pruneLearning(data: DevLearningData, now: number): void {
+	for (const [key, entry] of Object.entries(data.pitfalls)) {
+		if (now - entry.lastSeen > PITFALL_DECAY_MS) delete data.pitfalls[key];
+	}
+	const pitfalls = Object.entries(data.pitfalls).sort(
+		(a, b) => b[1].count - a[1].count || b[1].lastSeen - a[1].lastSeen,
+	);
+	for (const [key] of pitfalls.slice(MAX_PITFALLS)) delete data.pitfalls[key];
+	for (const [key, pref] of Object.entries(data.prefs)) {
+		if (now - pref.lastSeen > PREF_DECAY_MS * 6) delete data.prefs[key];
+	}
+	const prefs = Object.entries(data.prefs).sort((a, b) => b[1].count - a[1].count || b[1].lastSeen - a[1].lastSeen);
+	for (const [key] of prefs.slice(MAX_PREFS)) delete data.prefs[key];
+	if (data.episodes.length > MAX_EPISODES) data.episodes.splice(0, data.episodes.length - MAX_EPISODES);
 }
 
 function atomicWrite(path: string, text: string): void {
@@ -136,16 +216,18 @@ export function saveDevLearning(data: DevLearningData, home = homedir()): void {
 
 export function clearDevLearning(home = homedir()): void {
 	const root = devLearningRoot(home);
-	for (const name of ["episodes.json", "style.json", "pitfalls.json", "prefs.json", "bandit.json", "rules.json"]) {
-		const path = join(root, name);
-		if (existsSync(path)) {
-			try {
-				writeFileSync(path, name === "episodes.json" ? "[]" : "{}", "utf8");
-			} catch {
-				void 0;
+	withDevLearningLock(home, () => {
+		for (const name of ["episodes.json", "style.json", "pitfalls.json", "prefs.json", "bandit.json", "rules.json"]) {
+			const path = join(root, name);
+			if (existsSync(path)) {
+				try {
+					writeFileSync(path, name === "episodes.json" || name === "rules.json" ? "[]" : "{}", "utf8");
+				} catch {
+					void 0;
+				}
 			}
 		}
-	}
+	});
 }
 
 export function cleanEpisodeText(text: string, limit = MAX_TEXT): string {
@@ -190,7 +272,9 @@ export function observeStyle(data: DevLearningData, language: string, features: 
 		table = {};
 		data.style[language] = table;
 	}
-	for (const [key, value] of Object.entries(features)) {
+	for (const [rawKey, rawValue] of Object.entries(features)) {
+		const key = keyFor(rawKey);
+		const value = keyFor(rawValue);
 		let cell = table[key];
 		if (!cell) {
 			cell = { counts: {}, total: 0 };
@@ -230,13 +314,14 @@ export function styleRules(data: DevLearningData): string[] {
 
 export function observeFailure(data: DevLearningData, error: string, now = Date.now()): string {
 	const signature = normalizeErrorSignature(error);
-	const existing = data.pitfalls[signature];
+	const key = keyFor(signature);
+	const existing = data.pitfalls[key];
 	if (existing) {
 		existing.count += 1;
 		existing.lastSeen = now;
 		if (existing.sample === "") existing.sample = cleanEpisodeText(error, 200);
 	} else {
-		data.pitfalls[signature] = {
+		data.pitfalls[key] = {
 			signature,
 			sample: cleanEpisodeText(error, 200),
 			count: 1,
@@ -261,11 +346,13 @@ export function extractPromptPrefs(data: DevLearningData, text: string, now = Da
 			continue;
 		}
 		const textOut = part.slice(0, 160);
-		const key = textOut
+		if (!isSafeLearnedText(textOut)) continue;
+		const rawKey = textOut
 			.toLowerCase()
 			.replace(/[^\p{L}\p{N}]+/gu, " ")
 			.trim();
-		if (!key) continue;
+		if (!rawKey) continue;
+		const key = keyFor(rawKey);
 		const existing = data.prefs[key];
 		if (existing) {
 			existing.count += 1;
@@ -278,6 +365,8 @@ export function extractPromptPrefs(data: DevLearningData, text: string, now = Da
 	for (const [key, pref] of Object.entries(data.prefs)) {
 		if (now - pref.lastSeen > PREF_DECAY_MS * 6) delete data.prefs[key];
 	}
+	const ranked = Object.entries(data.prefs).sort((a, b) => b[1].count - a[1].count || b[1].lastSeen - a[1].lastSeen);
+	for (const [key] of ranked.slice(MAX_PREFS)) delete data.prefs[key];
 }
 
 export function armForContext(prompt: string): string {
@@ -311,7 +400,7 @@ function armTrials(cell: BanditCell): number {
 }
 
 export function selectStrategy(data: DevLearningData, prompt: string, seed: string): DevStrategyArm {
-	const ctx = armForContext(prompt);
+	const ctx = keyFor(armForContext(prompt));
 	let table = data.bandit[ctx];
 	if (!table) {
 		table = {};
@@ -369,7 +458,7 @@ export function selectStrategy(data: DevLearningData, prompt: string, seed: stri
 }
 
 export function rewardStrategy(data: DevLearningData, prompt: string, arm: DevStrategyArm, reward: number): void {
-	const ctx = armForContext(prompt);
+	const ctx = keyFor(armForContext(prompt));
 	let table = data.bandit[ctx];
 	if (!table) {
 		table = {};
@@ -409,6 +498,7 @@ export function buildDevPlaybookPlan(
 	const budget = options.budgetChars ?? 900;
 	const lines: string[] = [];
 	for (const rule of data.pinnedRules) {
+		if (!isSafeLearnedText(rule.text)) continue;
 		const line = `- rule (${rule.kind}): ${rule.text}`;
 		if (lines.join("\n").length + line.length > budget) break;
 		lines.push(line);
@@ -421,6 +511,7 @@ export function buildDevPlaybookPlan(
 		.sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
 		.slice(0, 24);
 	for (const entry of pitfalls) {
+		if (!isSafeLearnedText(entry.signature)) continue;
 		const line = `- pitfall (${entry.count}x): when "${entry.signature}" appears, check the prior fix before retrying.`;
 		if (lines.join("\n").length + line.length > budget) break;
 		if (entry.count >= 2 || tokenOverlap(entry.signature, query) > 0.08) lines.push(line);
@@ -429,6 +520,7 @@ export function buildDevPlaybookPlan(
 		.sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
 		.slice(0, 40);
 	for (const pref of prefs) {
+		if (!isSafeLearnedText(pref.text)) continue;
 		const line = `- user preference: ${pref.text}`;
 		if (lines.join("\n").length + line.length > budget) break;
 		if (pref.count >= 2 || tokenOverlap(pref.text, query) > 0.08) lines.push(line);
@@ -463,48 +555,54 @@ export function recordDevRun(input: {
 }): { recorded: boolean; arm?: DevStrategyArm } {
 	if (!devGateEnabled()) return { recorded: false };
 	const home = input.home ?? homedir();
-	const data = loadDevLearning(home);
-	const prompt = cleanEpisodeText(input.prompt, 600);
-	const report = cleanEpisodeText(input.report, 900);
-	const signals = input.signals ?? [];
-	const ok = input.reason === "completed" && !/\b(fail(?:ed|ure)?|error|exception)\b/i.test(input.report);
-	const trackStrategy = input.trackStrategy !== false;
-	const arm = input.arm ?? (trackStrategy ? selectStrategy(data, prompt, `${input.agent}:${Date.now()}`) : undefined);
-	if (trackStrategy && arm) rewardStrategy(data, input.prompt, arm, ok ? 1 : 0.15);
-	for (const sample of input.styleSamples ?? []) {
-		observeStyle(data, sample.lang, detectStyleFeatures(sample.text));
-	}
-	for (const failure of input.failureTexts ?? []) observeFailure(data, failure);
-	const codeBlocks = [...input.report.matchAll(/```[\w-]*\r?\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
-	for (const block of codeBlocks) {
-		if (block.trim().length > 0 && block.length < 8000) {
-			observeStyle(data, /\b(tsx?|typescript)\b/i.test(input.report) ? "ts" : "code", detectStyleFeatures(block));
+	return withDevLearningLock(home, () => {
+		const data = loadDevLearning(home);
+		const prompt = cleanEpisodeText(input.prompt, 600);
+		const report = cleanEpisodeText(input.report, 900);
+		const signals = input.signals ?? [];
+		const ok = input.reason === "completed" && !/\b(fail(?:ed|ure)?|error|exception)\b/i.test(input.report);
+		const trackStrategy = input.trackStrategy !== false;
+		const arm = input.arm ?? (trackStrategy ? selectStrategy(data, prompt, `${input.agent}:${Date.now()}`) : undefined);
+		if (trackStrategy && arm) rewardStrategy(data, input.prompt, arm, ok ? 1 : 0.15);
+		for (const sample of input.styleSamples ?? []) {
+			observeStyle(data, sample.lang, detectStyleFeatures(sample.text));
 		}
-	}
-	for (const signal of signals) {
-		if (signal.includes(": error")) observeFailure(data, signal);
-	}
-	if (input.reason !== "completed") observeFailure(data, `${input.reason}: ${input.report.slice(0, 120)}`);
-	if (input.trackPrefs !== false) extractPromptPrefs(data, input.prompt);
-	data.episodes.push({
-		id: `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-		at: new Date().toISOString(),
-		agent: input.agent,
-		prompt,
-		report,
-		reason: input.reason,
-		signals,
+		for (const failure of input.failureTexts ?? []) observeFailure(data, failure);
+		const codeBlocks = [...input.report.matchAll(/```[\w-]*\r?\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
+		for (const block of codeBlocks) {
+			if (block.trim().length > 0 && block.length < 8000) {
+				observeStyle(data, /\b(tsx?|typescript)\b/i.test(input.report) ? "ts" : "code", detectStyleFeatures(block));
+			}
+		}
+		for (const signal of signals) {
+			if (signal.includes(": error")) observeFailure(data, signal);
+		}
+		if (input.reason !== "completed") observeFailure(data, `${input.reason}: ${input.report.slice(0, 120)}`);
+		if (input.trackPrefs !== false) extractPromptPrefs(data, input.prompt);
+		data.episodes.push({
+			id: `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+			at: new Date().toISOString(),
+			agent: input.agent,
+			prompt,
+			report,
+			reason: input.reason,
+			signals,
+		});
+		pruneLearning(data, Date.now());
+		saveDevLearning(data, home);
+		return { recorded: true, arm };
 	});
-	if (data.episodes.length > MAX_EPISODES) data.episodes.splice(0, data.episodes.length - MAX_EPISODES);
-	saveDevLearning(data, home);
-	return { recorded: true, arm };
 }
 
 export function recordDevUserMessage(home: string | undefined, text: string): void {
 	if (!devGateEnabled()) return;
-	const data = loadDevLearning(home ?? homedir());
-	extractPromptPrefs(data, text);
-	saveDevLearning(data, home ?? homedir());
+	const root = home ?? homedir();
+	withDevLearningLock(root, () => {
+		const data = loadDevLearning(root);
+		extractPromptPrefs(data, text);
+		pruneLearning(data, Date.now());
+		saveDevLearning(data, root);
+	});
 }
 
 export function devLearningSummary(home = homedir()): string {

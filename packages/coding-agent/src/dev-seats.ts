@@ -23,6 +23,28 @@ export function devGateEnabled(env: Record<string, string | undefined> = process
 	return env.LBB_DEV?.trim() === "1";
 }
 
+function isSeatSpec(value: unknown): value is SeatSpec {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+	const spec = value as Record<string, unknown>;
+	if (!(DEV_SEAT_IDS as readonly string[]).includes(String(spec.id))) return false;
+	if (typeof spec.when !== "string" || spec.when.trim() === "" || spec.when.length > 2000) return false;
+	if (typeof spec.body !== "string" || spec.body.trim() === "" || spec.body.length > 20000) return false;
+	if (spec.tools === null) return true;
+	return Array.isArray(spec.tools) && spec.tools.every((tool) => typeof tool === "string" && tool.length <= 100);
+}
+
+function validSeatSpecs(value: unknown): SeatSpec[] {
+	if (!Array.isArray(value)) return [];
+	const seen = new Set<string>();
+	const out: SeatSpec[] = [];
+	for (const entry of value) {
+		if (!isSeatSpec(entry) || seen.has(entry.id)) continue;
+		seen.add(entry.id);
+		out.push(entry);
+	}
+	return out;
+}
+
 function decryptSpecs(): SeatSpec[] {
 	const material = `${P1}${P2}${process.env.LBB_DEV_KEY ?? ""}`;
 	if (cachedSpecs && cachedKey === material) return cachedSpecs;
@@ -35,8 +57,8 @@ function decryptSpecs(): SeatSpec[] {
 		const decipher = createDecipheriv("aes-256-gcm", key, iv);
 		decipher.setAuthTag(tag);
 		const plain = Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
-		const parsed = JSON.parse(plain) as SeatSpec[];
-		if (!Array.isArray(parsed) || parsed.length === 0) return [];
+		const parsed = validSeatSpecs(JSON.parse(plain) as unknown);
+		if (parsed.length !== DEV_SEAT_IDS.length) return [];
 		cachedKey = material;
 		cachedSpecs = parsed;
 		return parsed;
