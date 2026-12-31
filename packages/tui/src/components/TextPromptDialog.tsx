@@ -11,6 +11,8 @@ import type { TextPromptState } from "../ui-state.ts";
 
 /** How many masked characters are drawn before the rest is elided. */
 const MASK_WIDTH = 40;
+const ESCAPE = String.fromCharCode(27);
+const TERMINAL_SEQUENCE = new RegExp(`${ESCAPE}\\[[0-9;?]*[ -/]*[@-~]`, "g");
 
 /**
  * One line of text, asked for on purpose.
@@ -90,10 +92,20 @@ export function TextPromptDialog({
 			setTyped((text) => dropLastChar(text));
 			return;
 		}
+		if (key.ctrl) {
+			if (input === "u" || input === "\x15") {
+				setError(null);
+				setTyped("");
+			} else if (input === "w" || input === "\x17") {
+				setError(null);
+				setTyped((text) => text.replace(/\s*\S+\s*$/u, ""));
+			}
+			return;
+		}
 		// Control and meta chords are not value characters. Arrows and function
 		// keys arrive with escape sequences that the printable filter below drops.
-		if (key.ctrl || key.meta) return;
-		const printable = [...input]
+		if (key.meta) return;
+		const printable = [...input.replace(TERMINAL_SEQUENCE, "")]
 			.filter((char) => {
 				const code = char.codePointAt(0) ?? 0;
 				return code >= 0x20 && code !== 0x7f;
@@ -131,6 +143,11 @@ export function TextPromptDialog({
 				<Text {...resolveTextStyle("body", "accent", theme, terminal)}>{"> "}</Text>
 				<Text {...resolveTextStyle("body", "default", theme, terminal)}>{shown}</Text>
 				<Text inverse> </Text>
+				{mask && shownChars.length > 0 ? (
+					<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
+						{` ${shownChars.length} char${shownChars.length === 1 ? "" : "s"}`}
+					</Text>
+				) : null}
 			</Box>
 			{error ? (
 				<Text {...resolveTextStyle("body", "error", theme, terminal)}>

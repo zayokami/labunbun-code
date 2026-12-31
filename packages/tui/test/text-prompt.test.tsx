@@ -78,6 +78,33 @@ describe("the text prompt", () => {
 		h.unmount();
 	});
 
+	test("a masked paste strips terminal markers and reports the captured length", async () => {
+		const h = setup({ mask: true });
+		await h.type("\x1b[200~sk-ant-pasted-key\x1b[201~");
+		expect(h.frame()).not.toContain("sk-ant-pasted-key");
+		expect(h.frame()).toContain("•••••••••••••••••");
+		expect(h.frame()).toContain("17 chars");
+		await h.enter();
+		expect(h.answers).toEqual(["sk-ant-pasted-key"]);
+		h.unmount();
+	});
+
+	test("masked whitespace is rejected and can be cleared with Ctrl+U", async () => {
+		const h = setup({
+			mask: true,
+			validate: (value) => (/\s/.test(value) ? "An API key does not contain spaces." : undefined),
+		});
+		await h.type("sk bad key");
+		await h.enter();
+		expect(h.answers).toEqual([]);
+		expect(h.frame()).toContain("An API key does not contain spaces.");
+		await h.type("\x15");
+		await h.type("sk-good-key");
+		await h.enter();
+		expect(h.answers).toEqual(["sk-good-key"]);
+		h.unmount();
+	});
+
 	test("an unmasked field shows what was typed, trimmed on submit", async () => {
 		const h = setup({ initial: "https://old.example" });
 		await delay(30);

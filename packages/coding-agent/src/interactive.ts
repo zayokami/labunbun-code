@@ -234,12 +234,15 @@ import {
 	proposeLocal,
 	rejectProposal,
 } from "./dev-distill.ts";
-import { formatDevDoctor, runDevDoctor } from "./dev-doctor.ts";
+import { formatDevDoctor, formatDevStatus, runDevDoctor } from "./dev-doctor.ts";
+import { devHelpText } from "./dev-help.ts";
 import {
 	BUILTIN_REGRESSION_CASES,
 	BUILTIN_RULES,
 	compileHeuristicModule,
 	explainRuleMatch,
+	formatCondition,
+	formatRuleDetail,
 	formatRuleExplanation,
 	formatRuleReplay,
 	loadHeuristicStore,
@@ -4394,6 +4397,10 @@ const refOf = (model: Model): string => `${model.provider}/${model.id}`;
 function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	const devHome: string = ctx.home ?? homedir();
 	const [sub, target, ...rest] = arg.split(/\s+/);
+	if (!sub || sub === "help" || sub === "?" || sub === "--help") {
+		pushInfo(ctx.handle, devHelpText());
+		return;
+	}
 	const runsRoot = join(devLearningRoot(devHome), "runs");
 	const runMutex = async (store: DurableRunStore, runId: string, agent: string, task: string): Promise<void> => {
 		const worker = new DurableWorker(store, `${agent}:${process.pid}`, { leaseMs: 60_000, heartbeatMs: 10_000 });
@@ -4490,8 +4497,7 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 		return;
 	}
 	if (sub === "status") {
-		const data = loadDevLearning(devHome);
-		pushInfo(ctx.handle, `dev gate: on · ${devLearningSummary(devHome)} · prefs: ${Object.keys(data.prefs).length}`);
+		pushInfo(ctx.handle, formatDevStatus(devHome));
 		return;
 	}
 	if (sub === "profile") {
@@ -4513,18 +4519,26 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	if (sub === "rules") {
 		const store = loadHeuristicStore(devLearningRoot(devHome));
 		const rules = [...BUILTIN_RULES, ...store.rules];
-		const lines = rules.slice(0, 80).map((rule) => {
+		if (target && target !== "all" && target !== "active" && target !== "shadow" && target !== "retired") {
+			const found = rules.find((rule) => rule.id === target);
+			pushInfo(
+				ctx.handle,
+				found ? formatRuleDetail(found) : `No rule ${target}. Run /dev rules to list learned and built-in rules.`,
+			);
+			return;
+		}
+		const active = rules.filter((rule) => (rule.status ?? "active") === "active").length;
+		const shadow = rules.filter((rule) => rule.status === "shadow").length;
+		const retired = rules.filter((rule) => rule.status === "retired").length;
+		const filter = target ?? "all";
+		const filtered = filter === "all" ? rules : rules.filter((rule) => (rule.status ?? "active") === filter);
+		const lines = filtered.slice(0, 80).map((rule) => {
 			const status = rule.status ?? "active";
-			const scope = [
-				rule.scope?.tools?.length ? `tools=${rule.scope.tools.join(",")}` : "",
-				rule.scope?.agents?.length ? `agents=${rule.scope.agents.join(",")}` : "",
-			]
-				.filter(Boolean)
-				.join(" ");
 			const outcome = `ok=${rule.successes ?? 0} fail=${rule.failures ?? 0}`;
-			return `${rule.id} [${rule.kind}/${status}] ${rule.action.type} c=${rule.confidence.toFixed(2)} ${outcome}${scope ? ` ${scope}` : ""}`;
+			return `${rule.id} [${rule.kind}/${status}] ${rule.action.type} c=${rule.confidence.toFixed(2)} ${outcome} :: ${formatCondition(rule.when, 72)}`;
 		});
-		pushInfo(ctx.handle, `Heuristic rules (${rules.length}, version ${store.version}):\n${lines.join("\n")}`);
+		const header = `Heuristic rules (${filtered.length}/${rules.length}: active ${active} · shadow ${shadow} · retired ${retired}, version ${store.version})`;
+		pushInfo(ctx.handle, `${header}\n${lines.join("\n") || "No rules match this filter."}`);
 		return;
 	}
 	if (sub === "activate" || sub === "shadow" || sub === "retire") {
@@ -4629,7 +4643,7 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 		if (save) {
 			const ingested = ingestTreeRules(devLearningRoot(devHome), data.episodes, {});
 			if (ingested.samples.length === 0) {
-				pushInfo(ctx.handle, "No outcome episodes to mine.");
+				pushInfo(ctx.handle, "No outcome episodes to mine yet — hidden-seat runs record ok/fail episodes first.");
 				return;
 			}
 			const summary = `\ntree rules: added=${ingested.added.length} updated=${ingested.updated.length} skipped=${ingested.skipped}`;
@@ -4639,7 +4653,7 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 		}
 		const mined = mineTreeRulesFromEpisodes(data.episodes, {});
 		if (mined.samples.length === 0) {
-			pushInfo(ctx.handle, "No outcome episodes to mine.");
+			pushInfo(ctx.handle, "No outcome episodes to mine yet — hidden-seat runs record ok/fail episodes first.");
 			return;
 		}
 		const rules = mined.rules.length > 0 ? `\nmined rules: ${mined.rules.map((rule) => rule.id).join(", ")}` : "";
@@ -4731,10 +4745,7 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 		pushInfo(ctx.handle, report.text || "No principles met the evidence threshold.");
 		return;
 	}
-	pushInfo(
-		ctx.handle,
-		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|rules|activate|shadow|retire|feedback|explain|replay|doctor|compile|classify|tree [save]|episodes|db [repair]|forget|mine|learn|distill|proposals|adopt|reject",
-	);
+	pushInfo(ctx.handle, `Unknown /dev command: ${sub}. Run /dev help to see available commands.`);
 }
 
 function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
@@ -5422,6 +5433,9 @@ function handleAppCommand(text: string, ctx: AppCommandContext): boolean {
 					// this one says who decides, and is absent only on a host whose
 					// context has no prompt builder to change.
 					...(ctx.autonomy ? ([["Autonomy", describeAutonomyLevel(ctx.autonomy())]] as Array<[string, string]>) : []),
+					...(devGateEnabled()
+						? ([["Dev learning", devLearningSummary(ctx.home ?? homedir())]] as Array<[string, string]>)
+						: []),
 					["Theme", `${ctx.theme.theme.name} · ${describeEditor(editor)}`],
 					[
 						"MCP",

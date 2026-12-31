@@ -62,7 +62,7 @@ const CATEGORY_QUESTIONS: Array<{ category: MigrationCategory; question: string;
 	{
 		category: "settings",
 		question: "Bring settings, MCP servers and permissions across?",
-		detail: "model, environment variables, MCP servers, permission rules",
+		detail: "model, environment variables (including API keys), MCP servers, permission rules",
 	},
 	{
 		category: "assets",
@@ -109,7 +109,7 @@ async function askImportEverything(
 			options: [
 				{
 					label: EVERYTHING,
-					description: `settings, files and history from ${names} — history is still asked about`,
+					description: `settings (including API keys), files and history from ${names} — history is still asked about`,
 				},
 				{ label: CHOOSE, description: "pick the sources and the categories yourself" },
 			],
@@ -128,7 +128,7 @@ async function askSources(
 		sources.map((source) => ({
 			question: `Import from ${MIGRATION_SOURCE_LABELS[source]}?`,
 			header: MIGRATION_SOURCE_LABELS[source].slice(0, 12),
-			options: yesNo("settings, files and history"),
+			options: yesNo("settings, API keys, files and history"),
 		})),
 	);
 	if (!answers) return null;

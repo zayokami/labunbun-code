@@ -351,19 +351,85 @@ export function explainRuleMatch(
 	return { matched, traces };
 }
 
+function formatConditionValue(value: unknown): string {
+	if (typeof value === "string") return JSON.stringify(value);
+	return String(value);
+}
+
+export function formatCondition(condition: Condition, maxLength = 180): string {
+	if (!condition || typeof condition !== "object" || validateCondition(condition) !== undefined)
+		return "<invalid condition>";
+	const render = (current: Condition, depth: number): string => {
+		if (depth > 6) return "…";
+		if (current.kind === "all") {
+			const parts = current.conditions.map((entry) => render(entry, depth + 1));
+			const joined = parts.join(" AND ");
+			return depth > 0 && parts.length > 1 ? `(${joined})` : joined;
+		}
+		if (current.kind === "any") return `(${current.conditions.map((entry) => render(entry, depth + 1)).join(" OR ")})`;
+		if (current.kind === "not") return `NOT (${render(current.condition, depth + 1)})`;
+		if (current.kind === "truthy") return current.field;
+		if (current.kind === "eq") return `${current.field} == ${formatConditionValue(current.value)}`;
+		if (current.kind === "includes") return `${current.field} includes ${formatConditionValue(current.value)}`;
+		if (current.kind === "prefix") return `${current.field} starts with ${formatConditionValue(current.value)}`;
+		if (current.kind === "suffix") return `${current.field} ends with ${formatConditionValue(current.value)}`;
+		if (current.kind === "regex") return `${current.field} ~ /${current.pattern}/i`;
+		if (current.kind === "gte") return `${current.field} >= ${current.value}`;
+		return `${current.field} <= ${current.value}`;
+	};
+	const rendered = render(condition, 0);
+	return rendered.length > maxLength ? `${rendered.slice(0, Math.max(1, maxLength - 1))}…` : rendered;
+}
+
+export function formatRuleDetail(rule: HeuristicRule): string {
+	const status = ruleStatus(rule);
+	const scopeParts = [
+		rule.scope?.tools?.length ? `tools=${rule.scope.tools.join(",")}` : "",
+		rule.scope?.agents?.length ? `agents=${rule.scope.agents.join(",")}` : "",
+	].filter(Boolean);
+	const actionParts = [rule.action.type];
+	if (rule.action.value !== undefined) actionParts.push(String(rule.action.value));
+	if (rule.action.target !== undefined) actionParts.push(`target=${String(rule.action.target)}`);
+	const lines = [
+		`${rule.id} [${rule.kind}/${status}] confidence=${rule.confidence.toFixed(2)} evidence=${rule.evidence}`,
+		`  when   : ${formatCondition(rule.when, 300)}`,
+		`  action : ${actionParts.join(" ")}`,
+		`  scope  : ${scopeParts.length > 0 ? scopeParts.join(" ") : "any"}`,
+		`  outcome: ok=${rule.successes ?? 0} fail=${rule.failures ?? 0}${
+			rule.lastMatchedAt ? ` · last match ${new Date(rule.lastMatchedAt).toISOString()}` : ""
+		}`,
+		`  cases  : ${rule.cases?.length ?? 0}${rule.source ? ` · source=${rule.source}` : ""}`,
+	];
+	for (const [index, item] of (rule.cases ?? []).entries()) {
+		lines.push(`    ${item.expected ? "+" : "-"} case ${index + 1}: ${JSON.stringify(item.context).slice(0, 140)}`);
+	}
+	return lines.join("\n");
+}
+
 export function formatRuleExplanation(explanation: RuleExplanation, limit = 12): string {
-	const lines = [`matched: ${explanation.matched?.id ?? "none"} (${explanation.matched?.action.type ?? "noop"})`];
+	const matched = explanation.matched;
+	const matchLine = matched
+		? `${matched.id} -> ${matched.action.type} · when ${formatCondition(matched.when, 140)}`
+		: "none";
+	const lines = [`matched: ${matchLine}`];
 	const interesting = explanation.traces.filter((trace) => trace.conditionMatched || trace.selected);
 	const source = interesting.length > 0 ? interesting : explanation.traces.slice(0, limit);
 	for (const trace of source.slice(0, limit)) {
+		let verdict: string;
+		if (trace.selected) verdict = "selected";
+		else if (!trace.conditionMatched) verdict = "no-match";
+		else if (trace.status === "shadow") verdict = "blocked: shadow (activate to use)";
+		else if (trace.status === "retired") verdict = "blocked: retired";
+		else if (!trace.inScope) verdict = "blocked: out-of-scope";
+		else verdict = "blocked: lower priority";
 		const marks = [
-			trace.selected ? "selected" : trace.conditionMatched ? "blocked" : "no-match",
+			verdict,
 			trace.status,
 			trace.inScope ? "in-scope" : "out-of-scope",
 			`c=${trace.confidence.toFixed(2)}`,
 			trace.action,
-		].join(" ");
-		lines.push(`  ${trace.ruleId}: ${marks}`);
+		];
+		lines.push(`  ${trace.ruleId}: ${marks.join(" ")}`);
 	}
 	if (explanation.traces.length > source.length) lines.push(`  ... ${explanation.traces.length - source.length} more`);
 	return lines.join("\n");

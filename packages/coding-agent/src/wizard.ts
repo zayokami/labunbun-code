@@ -275,7 +275,7 @@ export function importOfferLine(sources: readonly MigrationSourceId[]): string |
 	// category carries the sources' `env` entries, and a user with a key in
 	// another CLI should not have to find that out by reading the plan's file
 	// list. The count-less phrasing stays true whether or not a source holds one.
-	return `Import from ${names}? Settings (including API keys), MCP servers, skills and agents. You will see the full plan before anything is written.`;
+	return `Import from ${names}? Settings (including API keys), MCP servers, skills and agents. Existing API keys are kept — import only fills missing values. You will see the full plan before anything is written.`;
 }
 
 type Ask = (question: string) => Promise<string>;
@@ -303,18 +303,32 @@ export async function askChoice(
 	}
 }
 
+const ESCAPE = String.fromCharCode(27);
+const TERMINAL_SEQUENCE = new RegExp(`${ESCAPE}\\[[0-9;?]*[ -/]*[@-~]`, "g");
+
+function stripTerminalSequences(text: string): string {
+	return text.replace(TERMINAL_SEQUENCE, "");
+}
+
+export function normalizeApiKeyInput(raw: string): { value: string; error?: string } {
+	const value = stripTerminalSequences(raw)
+		.replace(/[\uFEFF\u200B\u200C\u200D]/g, "")
+		.trim();
+	if (/\s/.test(value)) {
+		return { value, error: "API keys cannot contain whitespace — check the paste and try again (Ctrl+C cancels)." };
+	}
+	return { value };
+}
+
 async function readMasked(prompt: string): Promise<string> {
-	// Raw-mode single-line reader echoing asterisks. Restores the terminal on
-	// every exit path — a leaked raw mode would leave the REPL deaf to keys.
 	return new Promise((resolve, reject) => {
 		const { stdin, stdout } = process;
 		if (!stdin.isTTY || typeof stdin.setRawMode !== "function") {
-			// No TTY: visible readline fallback (shouldRunWizard gates this in practice).
 			const rl = createInterface({ input: stdin });
 			void rl.question(prompt).then((answer) => {
 				stdout.write("\n");
 				rl.close();
-				resolve(answer);
+				resolve(normalizeApiKeyInput(answer).value);
 			});
 			return;
 		}
@@ -322,33 +336,76 @@ async function readMasked(prompt: string): Promise<string> {
 		stdin.resume();
 		stdout.write(prompt);
 		let buffer = "";
-		const onData = (ch: Buffer) => {
-			const key = ch.toString("utf8");
-			if (key === "\r" || key === "\n") {
-				cleanup();
-				stdout.write("\n");
-				resolve(buffer);
-			} else if (key === "\x03") {
-				// Ctrl+C cancels the setup rather than answering the secret prompt
-				// with "". An empty key here used to mean "carry on", so the user
-				// who pressed the key to stop watched the wizard keep asking —
-				// and got a settings file naming a model it had no key for.
-				cleanup();
-				stdout.write("\n");
-				reject(new Error("setup cancelled at the API key prompt"));
-			} else if (key === "\x7f" || key === "\b") {
-				buffer = buffer.slice(0, -1);
-				stdout.write("\b \b");
-			} else if (key >= " ") {
-				buffer += key;
-				stdout.write("*");
-			}
+		const glyphCount = (text: string): number => [...text].length;
+		const erase = (count: number): void => {
+			if (count > 0) stdout.write("\b \b".repeat(count));
 		};
-		function cleanup(): void {
+		const cleanup = (): void => {
 			stdin.removeListener("data", onData);
 			if (typeof stdin.setRawMode === "function") stdin.setRawMode(false);
 			stdin.pause();
-		}
+		};
+		const submit = (): void => {
+			const result = normalizeApiKeyInput(buffer);
+			if (result.error) {
+				buffer = "";
+				stdout.write("\n");
+				stdout.write(`  ${result.error}\n`);
+				stdout.write(prompt);
+				return;
+			}
+			cleanup();
+			stdout.write("\n");
+			resolve(result.value);
+		};
+		const onData = (ch: Buffer) => {
+			const text = stripTerminalSequences(ch.toString("utf8"));
+			if (text === "") return;
+			if (text === ESCAPE) {
+				cleanup();
+				stdout.write("\n");
+				resolve("");
+				return;
+			}
+			let submitted = false;
+			for (const char of text) {
+				if (char === "\x03") {
+					cleanup();
+					stdout.write("\n");
+					reject(new Error("setup cancelled at the API key prompt"));
+					return;
+				}
+				if (char === "\x7f" || char === "\b") {
+					const chars = [...buffer];
+					if (chars.length > 0) {
+						chars.pop();
+						buffer = chars.join("");
+						erase(1);
+					}
+					continue;
+				}
+				if (char === "\x15") {
+					erase(glyphCount(buffer));
+					buffer = "";
+					continue;
+				}
+				if (char === "\x17") {
+					const next = buffer.replace(/\s*\S+\s*$/u, "");
+					erase(glyphCount(buffer) - glyphCount(next));
+					buffer = next;
+					continue;
+				}
+				if (char === "\r" || char === "\n") {
+					submitted = true;
+					break;
+				}
+				if (char >= " ") {
+					buffer += char;
+					stdout.write("*");
+				}
+			}
+			if (submitted) submit();
+		};
 		stdin.on("data", onData);
 	});
 }
@@ -604,7 +661,9 @@ export async function runWizard(cwd: string, home = homedir()): Promise<void> {
 				// the old wording promised a fallback that this branch had already
 				// ruled out, and a user who pressed Enter on that promise wrote a
 				// settings file with no key for the model it named.
-				const pasted = await withTerminal(() => readMasked("API key (Enter to skip; export it yourself later): "));
+				const pasted = await withTerminal(() =>
+					readMasked("API key (Enter to skip; paste or type; export it yourself later): "),
+				);
 				apiKey = pasted.trim() === "" ? null : pasted.trim();
 			}
 		} else {

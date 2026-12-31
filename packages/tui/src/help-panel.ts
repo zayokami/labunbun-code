@@ -51,8 +51,23 @@ export const EMACS_KEYS_HELP = `  emacs: C-a/e ends · C-f/b char · M-f/b word 
  * Help text built from the command table the REPL was given, so a command added
  * to the registry cannot go missing from `/help`.
  */
-export function helpText(commandSuggestions?: Array<[string, string]>, editor: EditorKind = "none"): string {
-	const rows = suggestionTable(commandSuggestions);
+function matchesQuery(name: string, description: string, query: string): boolean {
+	const needle = query.trim().toLowerCase();
+	if (!needle) return true;
+	return `${name} ${description}`.toLowerCase().includes(needle);
+}
+
+export function helpText(
+	commandSuggestions?: Array<[string, string]>,
+	editor: EditorKind = "none",
+	query = "",
+): string {
+	const all = suggestionTable(commandSuggestions);
+	const trimmed = query.trim();
+	const rows = trimmed ? all.filter(([name, description]) => matchesQuery(name, description, trimmed)) : all;
+	if (trimmed && rows.length === 0) {
+		return `No commands match "${trimmed}". Try /help to list every command.`;
+	}
 	const width = Math.max(...rows.map(([name]) => name.length));
 	const lines = rows.map(([name, description]) => `  ${name.padEnd(width)}  ${description}`);
 	// One line per editor, never both, and none at all when there is no editor:
@@ -64,7 +79,45 @@ export function helpText(commandSuggestions?: Array<[string, string]>, editor: E
 			: editor === "emacs"
 				? `${KEYS_HELP}\n${EMACS_KEYS_HELP}`
 				: KEYS_HELP;
-	return `Commands:\n${lines.join("\n")}\n\n${keys}`;
+	const heading = trimmed ? `Commands matching "${trimmed}":` : "Commands:";
+	return `${heading}\n${lines.join("\n")}\n\n${keys}`;
+}
+
+function editDistance(a: string, b: string): number {
+	const rows = a.length + 1;
+	const cols = b.length + 1;
+	const dp: number[] = new Array(cols);
+	for (let j = 0; j < cols; j++) dp[j] = j;
+	for (let i = 1; i < rows; i++) {
+		let previous = dp[0] ?? 0;
+		dp[0] = i;
+		for (let j = 1; j < cols; j++) {
+			const current = dp[j] ?? 0;
+			const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+			dp[j] = Math.min((dp[j] ?? 0) + 1, (dp[j - 1] ?? 0) + 1, previous + cost);
+			previous = current;
+		}
+	}
+	return dp[cols - 1] ?? 0;
+}
+
+export function suggestCommands(input: string, commands?: Array<[string, string]>, limit = 3): string[] {
+	const target = input.trim().toLowerCase();
+	if (!target) return [];
+	const scored: Array<{ name: string; distance: number }> = [];
+	for (const [name] of suggestionTable(commands)) {
+		const candidate = name.toLowerCase();
+		if (candidate === target) continue;
+		const distance = editDistance(target, candidate);
+		const prefix = candidate.startsWith(target) || target.startsWith(candidate);
+		const threshold = candidate.length >= 6 ? 2 : 1;
+		const prefixMatch = prefix && target.length >= 2 && Math.abs(candidate.length - target.length) <= 12;
+		if (distance <= threshold || prefixMatch) {
+			scored.push({ name, distance: prefixMatch ? 0 : distance });
+		}
+	}
+	scored.sort((a, b) => a.distance - b.distance || a.name.localeCompare(b.name));
+	return scored.slice(0, limit).map((entry) => entry.name);
 }
 
 /** One command row as the structured `/help` panel draws it. */
@@ -92,6 +145,7 @@ export interface HelpPanelData {
 	keys: HelpKeyRow[];
 	editor?: { label: string; what: string };
 	total: number;
+	query?: string;
 }
 
 const HELP_KEY_ROWS: HelpKeyRow[] = [
@@ -224,16 +278,20 @@ export function conciseHelpDescription(text: string): string {
 export function helpPanelData(
 	commandSuggestions?: Array<[string, string]>,
 	editor: EditorKind = "none",
+	query = "",
 ): HelpPanelData {
-	const rows = suggestionTable(commandSuggestions).map(([name, description]) => {
-		const parsed = splitCommandDescription(name, description);
-		return {
-			name,
-			group: helpGroupFor(name),
-			description: conciseHelpDescription(parsed.description),
-			...(parsed.usage ? { usage: parsed.usage } : {}),
-		};
-	});
+	const trimmed = query.trim();
+	const rows = suggestionTable(commandSuggestions)
+		.filter(([name, description]) => matchesQuery(name, description, trimmed))
+		.map(([name, description]) => {
+			const parsed = splitCommandDescription(name, description);
+			return {
+				name,
+				group: helpGroupFor(name),
+				description: conciseHelpDescription(parsed.description),
+				...(parsed.usage ? { usage: parsed.usage } : {}),
+			};
+		});
 	const groups = HELP_GROUP_ORDER.map((title) => ({
 		title,
 		commands: rows
@@ -251,5 +309,6 @@ export function helpPanelData(
 		keys: HELP_KEY_ROWS,
 		...(editorLine ? { editor: editorLine } : {}),
 		total: rows.length,
+		...(trimmed ? { query: trimmed } : {}),
 	};
 }

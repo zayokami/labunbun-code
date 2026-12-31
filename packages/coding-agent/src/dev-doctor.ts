@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { listProposals } from "./dev-distill.ts";
 import { emptyFtrlClassifier, ftrlModelStats } from "./dev-ftrl.ts";
 import { BUILTIN_REGRESSION_CASES, BUILTIN_RULES, loadHeuristicStore, runRegressionCases } from "./dev-heuristics.ts";
-import { buildDevPlaybookPlan, devLearningRoot, loadDevLearning, replayDevEpisodes } from "./dev-learning.ts";
+import {
+	buildDevPlaybookPlan,
+	devLearningRoot,
+	loadDevLearning,
+	replayDevEpisodes,
+	styleRules,
+} from "./dev-learning.ts";
 import { DurableRunStore } from "./dev-runtime.ts";
 import { DEV_SEAT_IDS, devGateEnabled, devSeatSpecs } from "./dev-seats.ts";
 import { checkSqliteIntegrity, sqliteRuleOutcomeStats, sqliteStoreStats } from "./dev-store.ts";
@@ -189,9 +195,46 @@ export function runDevDoctor(home = homedir(), options: { now?: number } = {}): 
 	return { ok: checks.every((check) => check.status !== "fail"), checks };
 }
 
+export function formatDevStatus(home = homedir(), options: { now?: number } = {}): string {
+	const root = devLearningRoot(home);
+	const data = loadDevLearning(home);
+	const store = loadHeuristicStore(root);
+	const active = store.rules.filter((rule) => (rule.status ?? "active") === "active").length;
+	const shadow = store.rules.filter((rule) => rule.status === "shadow").length;
+	const retired = store.rules.filter((rule) => rule.status === "retired").length;
+	const ftrl = ftrlModelStats(data.ftrl ?? emptyFtrlClassifier());
+	const armUpdates = Object.values(data.armFtrl ?? {}).reduce((total, model) => total + (model.updates ?? 0), 0);
+	const sqlite = sqliteStoreStats(root);
+	const integrity = checkSqliteIntegrity(root);
+	const gate = devGateEnabled();
+	const seats = gate ? devSeatSpecs().length : 0;
+	const plan = gate ? buildDevPlaybookPlan("v0", "status", { home, now: options.now }) : undefined;
+	const sqliteLine = !sqlite.exists
+		? "not initialized"
+		: integrity.ok
+			? `ok · episodes=${sqlite.episodes} prefs=${sqlite.prefs} outcomes=${sqlite.ruleOutcomes}`
+			: `integrity failed (${integrity.detail}) · run /dev db repair`;
+	const gateLine = gate
+		? `on (${seats}/${DEV_SEAT_IDS.length} seats${seats === DEV_SEAT_IDS.length ? "" : " · check LBB_DEV_KEY"})`
+		: "off (set LBB_DEV=1)";
+	return [
+		"dev learning status",
+		`  gate      : ${gateLine}`,
+		`  learning  : episodes=${data.episodes.length} · style=${styleRules(data).length} · pitfalls=${Object.keys(data.pitfalls).length} · prefs=${Object.keys(data.prefs).length} · params=${Object.keys(data.params).length}`,
+		`  classifier: naive-bayes docs=${data.classifier.docs} · FTRL docs=${ftrl.docs} weights=${ftrl.weights} · arms=${Object.keys(data.armFtrl ?? {}).length} updates=${armUpdates}`,
+		`  rules     : total=${store.rules.length} active=${active} shadow=${shadow} retired=${retired} · version=${store.version}`,
+		`  playbook  : ${plan ? `items=${plan.items?.length ?? 0} chars=${plan.text.length} arm=${plan.arm ?? "none"}` : "skipped (gate off)"}`,
+		`  sqlite    : ${sqliteLine}`,
+	].join("\n");
+}
+
 export function formatDevDoctor(report: DevDoctorReport): string {
 	const mark: Record<DevDoctorCheck["status"], string> = { ok: "ok", warn: "warn", fail: "FAIL" };
-	const lines = [`dev doctor: ${report.ok ? "healthy" : "issues found"}`];
+	const ok = report.checks.filter((check) => check.status === "ok").length;
+	const warn = report.checks.filter((check) => check.status === "warn").length;
+	const fail = report.checks.filter((check) => check.status === "fail").length;
+	const lines = [`dev doctor: ${report.ok ? "healthy" : "needs attention"} (${ok} ok · ${warn} warn · ${fail} fail)`];
 	for (const check of report.checks) lines.push(`  [${mark[check.status]}] ${check.name}: ${check.detail}`);
+	if (fail > 0) lines.push("  next: fix failing checks above; /dev db repair rebuilds the SQLite mirror.");
 	return lines.join("\n");
 }

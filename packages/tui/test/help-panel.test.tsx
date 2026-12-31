@@ -10,6 +10,7 @@ import {
 	helpPanelData,
 	helpText,
 	splitCommandDescription,
+	suggestCommands,
 	suggestionTable,
 } from "../src/help-panel.ts";
 import { DARK_THEME, ThemeContext } from "../src/theme.ts";
@@ -105,6 +106,37 @@ describe("helpPanelData", () => {
 				expect(plain).toContain(command.name);
 			}
 		}
+	});
+});
+
+describe("help search and command suggestions", () => {
+	test("helpPanelData filters commands by name or description", () => {
+		const data = helpPanelData(suggestions, "none", "model");
+		expect(data.total).toBe(1);
+		expect(data.query).toBe("model");
+		expect(data.groups.flatMap((group) => group.commands.map((command) => command.name))).toEqual(["/model"]);
+		expect(helpText(suggestions, "none", "model")).toContain('Commands matching "model":');
+		expect(helpText(suggestions, "none", "model")).not.toContain("/btw");
+		expect(helpText(suggestions, "none", "zzzz")).toContain('No commands match "zzzz"');
+	});
+
+	test("suggestCommands finds close spellings and prefix matches", () => {
+		expect(suggestCommands("/modle", suggestions)).toContain("/model");
+		expect(suggestCommands("/gam", suggestions)).toContain("/gamepad");
+		expect(suggestCommands("/zzzzzz", suggestions)).toEqual([]);
+		expect(suggestCommands("", suggestions)).toEqual([]);
+	});
+
+	test("HelpView shows the match count for a filtered query", () => {
+		const frame = renderToString(
+			<ThemeContext.Provider value={DARK_THEME}>
+				<HelpView data={helpPanelData(suggestions, "none", "model")} />
+			</ThemeContext.Provider>,
+			{ columns: 100 },
+		);
+		expect(frame).toContain('1 match for "model"');
+		expect(frame).toContain("/model");
+		expect(frame).not.toContain("/gamepad");
 	});
 });
 

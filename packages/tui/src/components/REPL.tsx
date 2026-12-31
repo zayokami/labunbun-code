@@ -9,7 +9,7 @@ import { type EditorKind, resolveEditingMode } from "../editing-mode.ts";
 import { advanceTimer, IDLE_TIMER, type TimerState } from "../elapsed.ts";
 import { formatDoneLine } from "../flavor.ts";
 import { footerStatusText } from "../footer-status.ts";
-import { helpPanelData, helpText, suggestionTable } from "../help-panel.ts";
+import { helpPanelData, helpText, suggestCommands, suggestionTable } from "../help-panel.ts";
 import { useTurnTimer } from "../hooks/useTurnTimer.ts";
 import { type LastNotification, type NotifyKind, notificationSequence, shouldNotify } from "../notify.ts";
 import { type PadPromptHandle, type PadPromptRef, usePadAction, usePadStatus } from "../pad.ts";
@@ -1931,16 +1931,23 @@ export function handleCommand(
 	},
 ): void {
 	const { store, onExit, commandSuggestions } = context;
-	const [command] = text.split(/\s+/);
+	const [command, ...args] = text.trim().split(/\s+/);
 
 	switch (command) {
 		// A bare slash asks the question /help answers: someone who typed it was
 		// reaching for the command list, and "Unknown command: /" is a refusal to a
 		// request they did not make.
 		case "/":
-		case "/help":
-			pushInfo(store, helpText(commandSuggestions, context.editor), helpPanelData(commandSuggestions, context.editor));
+		case "/help": {
+			const query = args.join(" ").trim();
+			const panel = helpPanelData(commandSuggestions, context.editor, query);
+			if (query && panel.total === 0) {
+				pushInfo(store, helpText(commandSuggestions, context.editor, query));
+				break;
+			}
+			pushInfo(store, helpText(commandSuggestions, context.editor, query), panel);
 			break;
+		}
 		case "/clear":
 			// Display-only: the persisted session and the model context survive.
 			// So does everything that is not the transcript — the theme, the model
@@ -1961,8 +1968,14 @@ export function handleCommand(
 		case "/quit":
 			onExit();
 			break;
-		default:
-			pushInfo(store, `Unknown command: ${command} — try /help`);
+		default: {
+			const suggestions = suggestCommands(command, commandSuggestions);
+			const message =
+				suggestions.length > 0
+					? `Unknown command: ${command} — did you mean ${suggestions.join(" or ")}? · /help lists all`
+					: `Unknown command: ${command} — try /help`;
+			pushInfo(store, message);
+		}
 	}
 }
 

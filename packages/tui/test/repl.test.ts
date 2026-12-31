@@ -197,6 +197,40 @@ describe("a bare slash", () => {
 
 		expect(infoText(store)).toContain("Unknown command: /modle");
 	});
+
+	test("a misspelled command suggests the closest command when one exists", () => {
+		const store = createStore<UiState>(initialUiState(true));
+		handleCommand("/modle", {
+			store,
+			modelName: "m",
+			onExit: () => {},
+			commandSuggestions: [["/model", "Switch model"]],
+		});
+		expect(infoText(store)).toContain("Unknown command: /modle");
+		expect(infoText(store)).toContain("did you mean /model?");
+	});
+
+	test("/help with a query returns only matching commands and their panel", () => {
+		const store = createStore<UiState>(initialUiState(true));
+		handleCommand("/help model", {
+			store,
+			modelName: "m",
+			onExit: () => {},
+			commandSuggestions: [
+				["/model", "Switch model: /model [provider/id]"],
+				["/btw", "Ask a side question: /btw [question]"],
+			],
+		});
+		expect(infoText(store)).toContain('Commands matching "model":');
+		expect(infoText(store)).toContain("/model");
+		expect(infoText(store)).not.toContain("/btw");
+		const entry = store.get().entries.at(-1);
+		expect(entry?.kind).toBe("info");
+		if (entry?.kind === "info") {
+			expect(entry.help?.query).toBe("model");
+			expect(entry.help?.total).toBe(1);
+		}
+	});
 });
 
 /**

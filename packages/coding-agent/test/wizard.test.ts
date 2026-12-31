@@ -17,6 +17,7 @@ import {
 	buildWizardSettings,
 	firstRunRecord,
 	importOfferLine,
+	normalizeApiKeyInput,
 	shouldRunWizard,
 	userSettingsPath,
 	WIZARD_CHATGPT_MODEL,
@@ -319,6 +320,15 @@ describe("importOfferLine", () => {
 		// History is the one category the first-run offer leaves out; the question
 		// must not promise the conversations its own plan will not count.
 		expect(line).not.toContain("conversation");
+		expect(line).toContain("Existing API keys are kept");
+	});
+
+	test("pasted key normalization trims noise, strips markers and rejects whitespace", () => {
+		expect(normalizeApiKeyInput("  sk-test-key-123  ")).toEqual({ value: "sk-test-key-123" });
+		expect(normalizeApiKeyInput("\uFEFF\u200Bsk-test-key-123\u200B")).toEqual({ value: "sk-test-key-123" });
+		expect(normalizeApiKeyInput("\x1b[200~sk-test-key-123\x1b[201~")).toEqual({ value: "sk-test-key-123" });
+		const bad = normalizeApiKeyInput("sk-test key");
+		expect(bad.error).toContain("cannot contain whitespace");
 	});
 });
 

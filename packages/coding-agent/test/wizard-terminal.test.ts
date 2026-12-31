@@ -189,6 +189,49 @@ describe("the wizard on a terminal", () => {
 		await settles(run);
 	});
 
+	test("a bracketed paste at the API-key step is stored without marker noise", async () => {
+		const term = fakeTerminal();
+		const run = startWizard(term);
+		await term.answer("How do you want to use labunbun?", "3");
+		await term.waitFor("API key (Enter to skip");
+		term.stdin.write(`\x1b[200~${KEY}\x1b[201~`);
+		term.stdin.write("\r");
+		await term.answer("Theme (", "auto");
+		await term.answer("Editing model (", "none");
+		await declineImportOffer(term, run);
+		await settles(run);
+		expect(savedSettings()).toMatchObject({ env: { ANTHROPIC_API_KEY: KEY } });
+		expect(term.screen()).not.toContain(KEY);
+	});
+
+	test("a pasted key containing whitespace is rejected inline and can be retyped", async () => {
+		const term = fakeTerminal();
+		const run = startWizard(term);
+		await term.answer("How do you want to use labunbun?", "3");
+		await term.waitFor("API key (Enter to skip");
+		term.stdin.write("\x1b[200~sk bad key\x1b[201~\r");
+		await term.waitFor("cannot contain whitespace");
+		await term.answer("API key (Enter to skip", KEY);
+		await term.answer("Theme (", "auto");
+		await term.answer("Editing model (", "none");
+		await declineImportOffer(term, run);
+		await settles(run);
+		expect(savedSettings()).toMatchObject({ env: { ANTHROPIC_API_KEY: KEY } });
+	});
+
+	test("Esc at the API-key step skips saving a key and continues setup", async () => {
+		const term = fakeTerminal();
+		const run = startWizard(term);
+		await term.answer("How do you want to use labunbun?", "3");
+		await term.waitFor("API key (Enter to skip");
+		term.stdin.write("\x1b");
+		await term.answer("Theme (", "auto");
+		await term.answer("Editing model (", "none");
+		await declineImportOffer(term, run);
+		await settles(run);
+		expect(savedSettings()).not.toHaveProperty("env");
+	});
+
 	test("the openai-compatible key step (row 4) also hands the terminal back to the theme question", async () => {
 		const term = fakeTerminal();
 		const run = startWizard(term);

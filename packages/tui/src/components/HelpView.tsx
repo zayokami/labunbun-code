@@ -28,7 +28,7 @@ export function HelpView({ data }: { data: HelpPanelData }) {
 			<Text>
 				<Text {...resolveTextStyle("title", "accent", theme, terminal)}>Commands</Text>
 				<Text {...resolveTextStyle("hint", "default", theme, terminal)}>
-					{`  ${data.total} commands · Tab completes · ? shortcuts`}
+					{`  ${data.total} ${data.query ? `match${data.total === 1 ? "" : "es"} for "${data.query}"` : "commands"} · Tab completes · ? shortcuts`}
 				</Text>
 			</Text>
 			{data.groups.map((group) => (

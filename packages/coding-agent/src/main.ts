@@ -377,6 +377,12 @@ Options:
       --terminal-type <p>      Terminal emulation: ${TERMINAL_PROFILE_HELP}
   -h, --help                   Show this help
 
+Examples:
+  labunbun "explain this repository"
+  labunbun --model openai/gpt-6.3-astra "add a health check endpoint"
+  labunbun -p "fix the failing test" --output-format json
+  labunbun -c                  Resume the most recent session
+
 yoshi options:
       --from <sources>         ${MIGRATION_SOURCE_IDS.join(" | ")} | all (default all)
       --only <categories>      settings | assets | history | all (default all)

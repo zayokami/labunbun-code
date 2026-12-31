@@ -227,22 +227,24 @@ export function formatDecisionTree(node: DecisionTreeNode, limit = 40): string {
 		if (lines.length >= limit) return;
 		if (current.kind === "leaf") {
 			const pct = Math.round(current.purity * 100);
-			lines.push(`${indent}${edge}=> ${current.label} (n=${current.samples}, ${pct}%)`);
+			const prefix = edge ? `${edge} => ` : "=> ";
+			lines.push(`${indent}${prefix}${current.label} (n=${current.samples}, ${pct}%)`);
 			return;
 		}
-		const test =
-			current.operator === "lte" ? `${current.feature} <= ${String(current.value)}` : `${current.feature} == <value>`;
-		lines.push(`${indent}${edge}${test} (n=${current.samples}, gain=${current.gain.toFixed(3)})`);
 		if (current.operator === "lte") {
+			lines.push(
+				`${indent}${edge}${current.feature} <= ${String(current.value)} (n=${current.samples}, gain=${current.gain.toFixed(3)})`,
+			);
 			const left = current.children.true;
 			const right = current.children.false;
-			if (left) visit(left, `${indent}  `, "yes: ");
-			if (right) visit(right, `${indent}  `, "no: ");
+			if (left) visit(left, `${indent}  `, "yes");
+			if (right) visit(right, `${indent}  `, "no");
 			return;
 		}
+		lines.push(`${indent}${edge}${current.feature} (n=${current.samples}, gain=${current.gain.toFixed(3)})`);
 		for (const key of Object.keys(current.children).sort()) {
 			const child = current.children[key];
-			if (child) visit(child, `${indent}  `, `${key}: `);
+			if (child) visit(child, `${indent}  `, key);
 		}
 	};
 	visit(node, "", "");

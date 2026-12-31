@@ -390,6 +390,13 @@ export async function distillWithModel(options: {
 
 export function formatProposal(proposal: DevProposal): string {
 	const lines = [`${proposal.id} [${proposal.status}] (${proposal.source}) ${proposal.summary}`];
-	for (const rule of proposal.rules) lines.push(`  - ${rule.kind}: ${rule.text}`);
+	for (const rule of proposal.rules) {
+		lines.push(`  - ${rule.kind}: ${rule.text}`);
+		if (rule.evidence && rule.evidence.length > 0) {
+			lines.push(`    evidence: ${rule.evidence.map((item) => JSON.stringify(item.slice(0, 90))).join(", ")}`);
+		}
+	}
+	if (proposal.status === "open") lines.push(`  next: /dev adopt ${proposal.id} · /dev reject ${proposal.id}`);
+	else if (proposal.status === "rejected") lines.push("  rejected proposals are remembered and not regenerated.");
 	return lines.join("\n");
 }
