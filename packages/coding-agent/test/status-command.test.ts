@@ -82,7 +82,7 @@ describe("/status", () => {
 		// first eight characters are the same for every session this month.
 		expect(card?.session).toBe("23456789");
 		expect(card?.context).toEqual({ usedTokens: 42_000, threshold: 200_000 });
-		expect(card?.details.map(([label]) => label)).toEqual(["Cost", "Cache", "Thinking", "Theme", "MCP"]);
+		expect(card?.details.map(([label]) => label)).toEqual(["Cost", "Cache", "Thinking", "Theme", "Language", "MCP"]);
 		// Both totals on one row: a single number here would be read as whichever of
 		// the two the reader assumed, and the two differ by an order of magnitude.
 		expect(card?.details[0]?.[1]).toContain("$0.0567 this session");
