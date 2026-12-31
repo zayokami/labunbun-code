@@ -666,9 +666,22 @@ function pathMatches(filePath: string, specifier: string, cwd: string, cache?: M
 		: file.startsWith(normalizedCwd);
 	if (underCwd) addCandidate(file.slice(normalizedCwd.length));
 	// ~ expansion.
-	const home = normalizePathSpec(process.env.USERPROFILE ?? process.env.HOME ?? "");
-	const underHome = foldCase ? file.toLowerCase().startsWith(`${home.toLowerCase()}/`) : file.startsWith(`${home}/`);
-	if (home && underHome) addCandidate(`~${file.slice(home.length)}`);
+	const rawHome = normalizePathSpec(process.env.USERPROFILE ?? process.env.HOME ?? "").replace(/\/+$/, "");
+	if (rawHome) {
+		const homes = new Set([rawHome]);
+		try {
+			const canonicalHome = resolveCanonical(rawHome, rawHome).replace(/\/+$/, "");
+			if (canonicalHome) homes.add(canonicalHome);
+		} catch {
+			void 0;
+		}
+		for (const home of homes) {
+			const underHome = foldCase
+				? file.toLowerCase().startsWith(`${home.toLowerCase()}/`)
+				: file.startsWith(`${home}/`);
+			if (underHome) addCandidate(`~${file.slice(home.length)}`);
+		}
+	}
 
 	const regex = specifierToRegExp(foldCase ? spec.toLowerCase() : spec);
 	for (const candidate of candidates) {

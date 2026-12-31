@@ -70,7 +70,7 @@ describe("migration source safety", () => {
 		if (!canSymlinkDirs) return;
 		const home = mkdtempSync(join(tmpdir(), "lbb-migrate-security-"));
 		const outside = mkdtempSync(join(tmpdir(), "lbb-migrate-outside-"));
-		const releaseSourceEnv = borrowSourceEnv();
+		const releaseSourceEnv = borrowSourceEnv(["HOME", "USERPROFILE"]);
 		try {
 			writeFileSync(join(outside, "settings.json"), JSON.stringify({ model: "opus" }));
 			symlinkSync(outside, join(home, ".claude"), "junction");

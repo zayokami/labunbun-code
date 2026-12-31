@@ -1313,8 +1313,14 @@ export class CompactionManager {
 			let retained = retainedRequests(prefix, budgets.retainedRequestTokens);
 			let tail = suffix;
 			const transcriptPath = this.#deps.store?.path;
+			const boundaryTimestamp = Date.now();
 			const buildBoundary = () =>
-				compactionBoundary(summary, { reinjected, retainedRequests: retained, transcriptPath });
+				compactionBoundary(summary, {
+					reinjected,
+					retainedRequests: retained,
+					transcriptPath,
+					timestamp: boundaryTimestamp,
+				});
 			let rebuilt = [buildBoundary(), ...tail];
 			let postTokens = estimateContextUsage({ ...context, messages: rebuilt });
 			const hard = hardContextLimit(this.#config);
