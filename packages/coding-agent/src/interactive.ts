@@ -234,7 +234,20 @@ import {
 	proposeLocal,
 	rejectProposal,
 } from "./dev-distill.ts";
-import { BUILTIN_RULES, compileHeuristicModule, loadHeuristicStore, promotePitfallRules } from "./dev-heuristics.ts";
+import { formatDevDoctor, runDevDoctor } from "./dev-doctor.ts";
+import {
+	BUILTIN_REGRESSION_CASES,
+	BUILTIN_RULES,
+	compileHeuristicModule,
+	explainRuleMatch,
+	formatRuleExplanation,
+	formatRuleReplay,
+	loadHeuristicStore,
+	promotePitfallRules,
+	recordRuleOutcome,
+	replayRuleSuite,
+	setRuleStatus,
+} from "./dev-heuristics.ts";
 import {
 	buildDevPlaybook,
 	classifyDevText,
@@ -242,8 +255,10 @@ import {
 	createDevSessionRecorder,
 	devLearningRoot,
 	devLearningSummary,
+	formatDevReplay,
 	loadDevLearning,
 	recordDevUserMessage,
+	replayDevEpisodes,
 	styleRules,
 } from "./dev-learning.ts";
 import { minePrinciples } from "./dev-mining.ts";
@@ -4493,10 +4508,81 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	if (sub === "rules") {
 		const store = loadHeuristicStore(devLearningRoot(devHome));
 		const rules = [...BUILTIN_RULES, ...store.rules];
-		const lines = rules
-			.slice(0, 60)
-			.map((rule) => `${rule.id} [${rule.kind}] ${rule.action.type} c=${rule.confidence.toFixed(2)}`);
+		const lines = rules.slice(0, 80).map((rule) => {
+			const status = rule.status ?? "active";
+			const scope = [
+				rule.scope?.tools?.length ? `tools=${rule.scope.tools.join(",")}` : "",
+				rule.scope?.agents?.length ? `agents=${rule.scope.agents.join(",")}` : "",
+			]
+				.filter(Boolean)
+				.join(" ");
+			const outcome = `ok=${rule.successes ?? 0} fail=${rule.failures ?? 0}`;
+			return `${rule.id} [${rule.kind}/${status}] ${rule.action.type} c=${rule.confidence.toFixed(2)} ${outcome}${scope ? ` ${scope}` : ""}`;
+		});
 		pushInfo(ctx.handle, `Heuristic rules (${rules.length}, version ${store.version}):\n${lines.join("\n")}`);
+		return;
+	}
+	if (sub === "activate" || sub === "shadow" || sub === "retire") {
+		if (!target) {
+			pushInfo(ctx.handle, `Usage: /dev ${sub} <rule-id>`);
+			return;
+		}
+		const status = sub === "activate" ? "active" : sub === "shadow" ? "shadow" : "retired";
+		const result = setRuleStatus(devLearningRoot(devHome), target, status, { now: Date.now() });
+		pushInfo(
+			ctx.handle,
+			result.ok
+				? `Rule ${target} -> ${status} (version ${result.store?.version ?? "?"})`
+				: `Cannot set ${target} to ${status}: ${result.reason ?? "unknown error"}`,
+		);
+		return;
+	}
+	if (sub === "feedback") {
+		const outcome = rest[0];
+		if (!target || (outcome !== "success" && outcome !== "failure")) {
+			pushInfo(ctx.handle, "Usage: /dev feedback <rule-id> <success|failure>");
+			return;
+		}
+		const result = recordRuleOutcome(devLearningRoot(devHome), target, outcome, Date.now());
+		if (!result.ok) {
+			pushInfo(ctx.handle, `Cannot record outcome for ${target}: ${result.reason ?? "unknown error"}`);
+			return;
+		}
+		const change = result.demoted ? " demoted to shadow" : result.promoted ? " promoted to active" : "";
+		pushInfo(
+			ctx.handle,
+			`Rule ${target}: ok=${result.rule?.successes ?? 0} fail=${result.rule?.failures ?? 0} status=${result.rule?.status ?? "active"}${change}`,
+		);
+		return;
+	}
+	if (sub === "explain") {
+		const text = [target, ...rest].filter(Boolean).join(" ").trim();
+		if (!text) {
+			pushInfo(ctx.handle, "Usage: /dev explain <text-or-command>");
+			return;
+		}
+		const store = loadHeuristicStore(devLearningRoot(devHome));
+		const rules = [...BUILTIN_RULES, ...store.rules];
+		const explanation = explainRuleMatch(
+			rules,
+			{ output: text, prompt: text, command: text },
+			{ includeShadow: true, includeRetired: true },
+		);
+		pushInfo(ctx.handle, formatRuleExplanation(explanation));
+		return;
+	}
+	if (sub === "replay") {
+		const root = devLearningRoot(devHome);
+		const store = loadHeuristicStore(root);
+		const rules = [...BUILTIN_RULES, ...store.rules];
+		const cases = [...BUILTIN_REGRESSION_CASES, ...store.regressionCases];
+		const ruleReport = replayRuleSuite(rules, cases);
+		const episodeReport = replayDevEpisodes(loadDevLearning(devHome));
+		pushInfo(ctx.handle, `${formatRuleReplay(ruleReport)}\n${formatDevReplay(episodeReport)}`);
+		return;
+	}
+	if (sub === "doctor") {
+		pushInfo(ctx.handle, formatDevDoctor(runDevDoctor(devHome)));
 		return;
 	}
 	if (sub === "compile") {
@@ -4579,7 +4665,7 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	}
 	pushInfo(
 		ctx.handle,
-		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|rules|compile|classify|forget|mine|learn|distill|proposals|adopt|reject",
+		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|rules|activate|shadow|retire|feedback|explain|replay|doctor|compile|classify|forget|mine|learn|distill|proposals|adopt|reject",
 	);
 }
 

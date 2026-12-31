@@ -20,6 +20,7 @@ import {
 	extractParamObservations,
 	labelUserSegment,
 	type NaiveBayesModel,
+	tokenize,
 	trainClassifier,
 } from "./dev-heuristics.ts";
 import { devGateEnabled } from "./dev-seats.ts";
@@ -32,6 +33,8 @@ export interface DevEpisode {
 	report: string;
 	reason: string;
 	signals: string[];
+	arm?: string;
+	ok?: boolean;
 }
 
 export interface StyleCell {
@@ -276,6 +279,10 @@ export function loadDevLearning(home = homedir()): DevLearningData {
 					signals: Array.isArray(entry.signals)
 						? entry.signals.filter((signal): signal is string => typeof signal === "string").slice(0, 50)
 						: [],
+					...(typeof entry.arm === "string" && (DEV_STRATEGY_ARMS as readonly string[]).includes(entry.arm)
+						? { arm: entry.arm }
+						: {}),
+					...(typeof entry.ok === "boolean" ? { ok: entry.ok } : {}),
 				}))
 		: [];
 	const cleanStyle: DevLearningData["style"] = {};
@@ -555,7 +562,7 @@ export function extractPromptPrefs(data: DevLearningData, text: string, now = Da
 		.map((part) => part.replace(/\s+/g, " ").trim())
 		.filter((part) => part.length >= 4 && part.length <= 160);
 	const persistent =
-		/(\b(?:always|never|prefer|remember|avoid|must|don't|do not|from now on|from now on|by default|unless i ask)\b|以后|今后|永远|总是|不要|别用|别再|记住|必须|优先|避免|默认|除非我)/iu;
+		/(\b(?:always|never|prefer|remember|avoid|must|don't|do not|from now on|by default|unless i ask)\b|以后|今后|永远|总是|不要|别用|别再|记住|必须|优先|避免|默认|除非我)/iu;
 	const oneOff = /^(?:please\s+)?(?:fix|debug|check|review|run|open|show|explain|帮我|请|麻烦)(?:\s|$)/iu;
 	for (const part of parts) {
 		if (!persistent.test(part)) continue;
@@ -576,7 +583,23 @@ export function extractPromptPrefs(data: DevLearningData, text: string, now = Da
 			existing.lastSeen = now;
 			existing.text = textOut;
 		} else {
-			data.prefs[key] = { text: textOut, count: 1, lastSeen: now };
+			const incoming = new Set(tokenize(textOut));
+			let merged = false;
+			for (const pref of Object.values(data.prefs)) {
+				if (!pref || typeof pref.text !== "string") continue;
+				const current = new Set(tokenize(pref.text));
+				if (current.size === 0 || incoming.size === 0) continue;
+				let hit = 0;
+				for (const token of incoming) if (current.has(token)) hit++;
+				const similarity = hit / (incoming.size + current.size - hit);
+				if (similarity < 0.82) continue;
+				pref.count += 1;
+				pref.lastSeen = now;
+				pref.text = textOut;
+				merged = true;
+				break;
+			}
+			if (!merged) data.prefs[key] = { text: textOut, count: 1, lastSeen: now };
 		}
 	}
 	for (const [key, pref] of Object.entries(data.prefs)) {
@@ -696,51 +719,120 @@ export function rewardStrategy(data: DevLearningData, prompt: string, arm: DevSt
 }
 
 function tokenOverlap(a: string, b: string): number {
-	const left = new Set(a.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+	const left = new Set(tokenize(a));
 	if (left.size === 0) return 0;
-	const right = new Set(b.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+	const right = new Set(tokenize(b));
 	let hit = 0;
 	for (const token of left) if (right.has(token)) hit++;
 	return hit / Math.sqrt(left.size * Math.max(1, right.size));
 }
 
+const PARAM_HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
+const RECENCY_HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface RankedParam {
+	value: string;
+	count: number;
+	lastSeen: number;
+	score: number;
+}
+
+export function rankParamValues(table: Record<string, ParamEntry>, now = Date.now()): RankedParam[] {
+	const out: RankedParam[] = [];
+	for (const [value, entry] of Object.entries(table)) {
+		if (!entry || !Number.isFinite(entry.count) || entry.count <= 0) continue;
+		const age = Math.max(0, now - (Number.isFinite(entry.lastSeen) ? entry.lastSeen : 0));
+		const decay = 0.5 ** (age / PARAM_HALF_LIFE_MS);
+		out.push({
+			value,
+			count: entry.count,
+			lastSeen: entry.lastSeen,
+			score: entry.count * decay + entry.count * 0.001,
+		});
+	}
+	out.sort(
+		(a, b) =>
+			b.score - a.score ||
+			b.count - a.count ||
+			b.lastSeen - a.lastSeen ||
+			(a.value < b.value ? -1 : a.value > b.value ? 1 : 0),
+	);
+	return out;
+}
+
+export type DevPlaybookKind = "rule" | "style" | "preference" | "pitfall" | "param" | "arm";
+
+export interface DevPlaybookItem {
+	kind: DevPlaybookKind;
+	line: string;
+	score: number;
+	relevance: number;
+}
+
 export interface DevPlaybookPlan {
 	text: string;
 	arm: DevStrategyArm | undefined;
+	items?: DevPlaybookItem[];
 }
 
-export function buildDevPlaybookPlan(
-	agent: string,
+const PLAYBOOK_KIND_ORDER: Record<DevPlaybookKind, number> = {
+	rule: 0,
+	style: 1,
+	preference: 2,
+	pitfall: 3,
+	param: 4,
+	arm: 5,
+};
+
+export function rankPlaybookItems(
+	data: DevLearningData,
 	query: string,
-	options: { home?: string; budgetChars?: number } = {},
-): DevPlaybookPlan {
-	if (!devGateEnabled()) return { text: "", arm: undefined };
-	const data = loadDevLearning(options.home ?? homedir());
-	const budget = Math.max(0, options.budgetChars ?? 900);
-	const lines: string[] = [];
-	const header = "# Internal playbook\n";
-	let used = 0;
-	const push = (line: string): boolean => {
-		const extra = line.length + (lines.length > 0 ? 1 : header.length);
-		if (used + extra > budget) return false;
-		lines.push(line);
-		used += extra;
-		return true;
-	};
+	options: { now?: number } = {},
+): DevPlaybookItem[] {
+	const now = options.now ?? Date.now();
+	const recency = (lastSeen: number): number =>
+		Number.isFinite(lastSeen) ? 0.5 ** (Math.max(0, now - lastSeen) / RECENCY_HALF_LIFE_MS) : 0;
+	const items: DevPlaybookItem[] = [];
 	for (const rule of data.pinnedRules) {
 		if (!isSafeLearnedText(rule.text)) continue;
-		if (!push(`- rule (${rule.kind}): ${rule.text}`)) break;
+		const relevance = tokenOverlap(rule.text, query);
+		items.push({
+			kind: "rule",
+			line: `- rule (${rule.kind}): ${rule.text}`,
+			score: 1000 + relevance * 50,
+			relevance,
+		});
 	}
 	for (const rule of styleRules(data)) {
-		if (!push(`- style: ${rule}`)) break;
+		const relevance = tokenOverlap(rule, query);
+		items.push({
+			kind: "style",
+			line: `- style: ${rule}`,
+			score: 500 + relevance * 40,
+			relevance,
+		});
 	}
-	const pitfalls = Object.values(data.pitfalls)
-		.sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
-		.slice(0, 24);
-	for (const entry of pitfalls) {
-		if (!isSafeLearnedText(entry.signature)) continue;
-		if (entry.count < 2 && tokenOverlap(entry.signature, query) <= 0.08) continue;
-		push(`- pitfall (${entry.count}x): when "${entry.signature}" appears, check the prior fix before retrying.`);
+	for (const pref of Object.values(data.prefs)) {
+		if (!pref || !isSafeLearnedText(pref.text)) continue;
+		const relevance = tokenOverlap(pref.text, query);
+		if (pref.count < 2 && relevance <= 0.08) continue;
+		items.push({
+			kind: "preference",
+			line: `- user preference: ${pref.text}`,
+			score: 400 + relevance * 150 + Math.min(20, pref.count) * 4 + recency(pref.lastSeen) * 15,
+			relevance,
+		});
+	}
+	for (const entry of Object.values(data.pitfalls)) {
+		if (!entry || !isSafeLearnedText(entry.signature)) continue;
+		const relevance = tokenOverlap(entry.signature, query);
+		if (entry.count < 2 && relevance <= 0.08) continue;
+		items.push({
+			kind: "pitfall",
+			line: `- pitfall (${entry.count}x): when "${entry.signature}" appears, check the prior fix before retrying.`,
+			score: 300 + relevance * 120 + Math.min(20, entry.count) * 3 + recency(entry.lastSeen) * 10,
+			relevance,
+		});
 	}
 	const avoided = new Map<string, Set<string>>();
 	for (const [key, table] of Object.entries(data.params)) {
@@ -750,41 +842,82 @@ export function buildDevPlaybookPlan(
 		const positiveKey = first ? first.toLowerCase() + base.slice(1) : base;
 		const values = avoided.get(positiveKey) ?? new Set<string>();
 		for (const [value, entry] of Object.entries(table)) {
-			if (entry.count >= 2) values.add(value.toLowerCase());
+			if (entry && entry.count >= 2) values.add(value.toLowerCase());
 		}
 		avoided.set(positiveKey, values);
 	}
 	for (const [key, table] of Object.entries(data.params)) {
-		const ranked = Object.entries(table).sort((a, b) => b[1].count - a[1].count || b[1].lastSeen - a[1].lastSeen);
+		const ranked = rankParamValues(table, now);
 		const top = ranked[0];
 		const second = ranked[1];
-		if (!top || top[1].count < 2) continue;
-		if (second && second[1].count >= top[1].count) continue;
-		if (avoided.get(key)?.has(top[0].toLowerCase())) continue;
-		if (!isSafeLearnedText(`${key}:${top[0]}`)) continue;
+		if (!top || top.count < 2) continue;
+		if (second && Math.abs(second.score - top.score) < 1e-9) continue;
+		if (avoided.get(key)?.has(top.value.toLowerCase())) continue;
+		if (!isSafeLearnedText(`${key}:${top.value}`)) continue;
 		const avoid = /^avoid/i.test(key);
 		const label = avoid
 			? `- avoid ${key.replace(/^avoid/i, "").replace(/^[A-Z]/, (c) => c.toLowerCase())}`
 			: `- param ${key}`;
-		push(`${label}: ${top[0]} (${top[1].count}x)`);
+		const relevance = tokenOverlap(`${key} ${top.value}`, query);
+		items.push({
+			kind: "param",
+			line: `${label}: ${top.value} (${top.count}x)`,
+			score: 200 + relevance * 80 + Math.min(20, top.score) * 5 + Math.min(20, top.count) * 2,
+			relevance,
+		});
 	}
-	const prefs = Object.values(data.prefs)
-		.sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen)
-		.slice(0, 40);
-	for (const pref of prefs) {
-		if (!isSafeLearnedText(pref.text)) continue;
-		if (pref.count < 2 && tokenOverlap(pref.text, query) <= 0.08) continue;
-		push(`- user preference: ${pref.text}`);
-	}
+	items.sort(
+		(a, b) =>
+			b.score - a.score ||
+			PLAYBOOK_KIND_ORDER[a.kind] - PLAYBOOK_KIND_ORDER[b.kind] ||
+			(a.line < b.line ? -1 : a.line > b.line ? 1 : 0),
+	);
+	return items;
+}
+
+export function buildDevPlaybookPlan(
+	agent: string,
+	query: string,
+	options: { home?: string; budgetChars?: number; now?: number } = {},
+): DevPlaybookPlan {
+	if (!devGateEnabled()) return { text: "", arm: undefined };
+	const data = loadDevLearning(options.home ?? homedir());
+	const budget = Math.max(0, options.budgetChars ?? 900);
+	const now = options.now ?? Date.now();
 	const ctx = keyFor(armForContext(query));
 	const table = data.bandit[ctx];
 	let arm: DevStrategyArm | undefined;
 	if (table && Object.values(table).some((cell) => armTrials(cell) >= WARMUP_TRIALS)) {
 		arm = selectStrategy(data, query, `${agent}:${query.slice(0, 64)}`);
-		if (arm) push(`- preferred approach for this context: ${arm}`);
 	}
-	if (lines.length === 0) return { text: "", arm: undefined };
-	return { text: `${header}${lines.join("\n")}`, arm };
+	const candidates = rankPlaybookItems(data, query, { now });
+	if (arm) {
+		candidates.push({
+			kind: "arm",
+			line: `- preferred approach for this context: ${arm}`,
+			score: 450,
+			relevance: 0,
+		});
+		candidates.sort(
+			(a, b) =>
+				b.score - a.score ||
+				PLAYBOOK_KIND_ORDER[a.kind] - PLAYBOOK_KIND_ORDER[b.kind] ||
+				(a.line < b.line ? -1 : a.line > b.line ? 1 : 0),
+		);
+	}
+	const header = "# Internal playbook\n";
+	const lines: string[] = [];
+	const selected: DevPlaybookItem[] = [];
+	let used = 0;
+	for (const item of candidates) {
+		const extra = item.line.length + (lines.length > 0 ? 1 : header.length);
+		if (used + extra > budget) continue;
+		lines.push(item.line);
+		selected.push(item);
+		used += extra;
+	}
+	if (lines.length === 0) return { text: "", arm: undefined, items: [] };
+	return { text: `${header}${lines.join("\n")}`, arm, items: selected };
 }
 
 export function buildDevPlaybook(
@@ -847,6 +980,8 @@ export function recordDevRun(input: {
 			report,
 			reason: input.reason,
 			signals,
+			...(arm ? { arm } : {}),
+			ok,
 		});
 		pruneLearning(data, Date.now());
 		saveDevLearning(data, home);
@@ -876,6 +1011,90 @@ export function classifyDevText(home: string, text: string): { category: string;
 	const data = loadDevLearning(home);
 	const result = classifyText(data.classifier, text);
 	return { category: result.category, confidence: result.confidence };
+}
+
+export interface DevArmReplayStat {
+	trials: number;
+	successes: number;
+	rate: number;
+}
+
+export interface DevEpisodeReplay {
+	outcomeEpisodes: number;
+	arms: Record<string, DevArmReplayStat>;
+	loggedReward: number;
+	bestFixedArm?: string;
+	bestFixedReward: number;
+	regret: number;
+	dev: { episodes: number; reward: number; rate: number };
+	sealed: { episodes: number; reward: number; rate: number };
+	drift: number;
+}
+
+export function replayDevEpisodes(data: DevLearningData): DevEpisodeReplay {
+	const rows = data.episodes.filter(
+		(episode): episode is DevEpisode & { arm: string; ok: boolean } =>
+			typeof episode.arm === "string" && typeof episode.ok === "boolean",
+	);
+	const arms: Record<string, DevArmReplayStat> = {};
+	let loggedReward = 0;
+	for (const row of rows) {
+		const stat = arms[row.arm] ?? { trials: 0, successes: 0, rate: 0 };
+		stat.trials += 1;
+		stat.successes += row.ok ? 1 : 0;
+		stat.rate = stat.successes / stat.trials;
+		arms[row.arm] = stat;
+		if (row.ok) loggedReward += 1;
+	}
+	let bestFixedArm: string | undefined;
+	let bestFixedReward = 0;
+	const n = rows.length;
+	for (const arm of Object.keys(arms).sort()) {
+		const stat = arms[arm];
+		if (!stat) continue;
+		const reward = stat.rate * n;
+		if (bestFixedArm === undefined || reward > bestFixedReward + 1e-9) {
+			bestFixedArm = arm;
+			bestFixedReward = reward;
+		}
+	}
+	const devCount = Math.ceil(n * 0.6);
+	let devReward = 0;
+	let sealedReward = 0;
+	for (let i = 0; i < n; i++) {
+		const row = rows[i];
+		if (!row?.ok) continue;
+		if (i < devCount) devReward++;
+		else sealedReward++;
+	}
+	const sealedCount = n - devCount;
+	const devRate = devCount > 0 ? devReward / devCount : 0;
+	const sealedRate = sealedCount > 0 ? sealedReward / sealedCount : 0;
+	return {
+		outcomeEpisodes: n,
+		arms,
+		loggedReward,
+		bestFixedArm,
+		bestFixedReward,
+		regret: Math.max(0, bestFixedReward - loggedReward),
+		dev: { episodes: devCount, reward: devReward, rate: devRate },
+		sealed: { episodes: sealedCount, reward: sealedReward, rate: sealedRate },
+		drift: sealedCount > 0 && devCount > 0 ? sealedRate - devRate : 0,
+	};
+}
+
+export function formatDevReplay(report: DevEpisodeReplay): string {
+	if (report.outcomeEpisodes === 0) return "No episodes with recorded strategy outcomes.";
+	const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
+	const arms = Object.entries(report.arms)
+		.sort((a, b) => b[1].rate - a[1].rate || b[1].trials - a[1].trials || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+		.map(([arm, stat]) => `${arm} ${stat.successes}/${stat.trials} (${pct(stat.rate)})`);
+	const lines = [
+		`episodes: ${report.outcomeEpisodes} · logged reward: ${report.loggedReward} · best fixed: ${report.bestFixedArm ?? "none"} ${report.bestFixedReward.toFixed(2)} · regret: ${report.regret.toFixed(2)}`,
+		`dev: ${report.dev.reward}/${report.dev.episodes} (${pct(report.dev.rate)}) · sealed: ${report.sealed.reward}/${report.sealed.episodes} (${pct(report.sealed.rate)}) · drift: ${(report.drift * 100).toFixed(1)}pp`,
+		`arms: ${arms.join(" · ")}`,
+	];
+	return lines.join("\n");
 }
 
 export function devLearningSummary(home = homedir()): string {

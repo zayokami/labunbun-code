@@ -39,6 +39,13 @@ export interface RegressionCase {
 	expectedAction?: string;
 }
 
+export type HeuristicRuleStatus = "shadow" | "active" | "retired";
+
+export interface HeuristicRuleScope {
+	tools?: string[];
+	agents?: string[];
+}
+
 export interface HeuristicRule {
 	id: string;
 	kind: "command" | "path" | "error" | "prompt" | "style" | "param";
@@ -48,6 +55,78 @@ export interface HeuristicRule {
 	evidence: number;
 	createdAt: number;
 	cases?: Array<{ context: Record<string, unknown>; expected: boolean }>;
+	status?: HeuristicRuleStatus;
+	scope?: HeuristicRuleScope;
+	source?: string;
+	updatedAt?: number;
+	successes?: number;
+	failures?: number;
+	lastMatchedAt?: number;
+}
+
+export interface RuleMatchOptions {
+	includeShadow?: boolean;
+	includeRetired?: boolean;
+	tool?: string;
+	agent?: string;
+	kind?: HeuristicRule["kind"];
+}
+
+export interface RuleTrace {
+	ruleId: string;
+	kind: HeuristicRule["kind"];
+	status: HeuristicRuleStatus;
+	inScope: boolean;
+	conditionMatched: boolean;
+	selected: boolean;
+	confidence: number;
+	action: string;
+}
+
+export interface RuleExplanation {
+	matched?: HeuristicRule;
+	traces: RuleTrace[];
+}
+
+const RULE_STATUSES = new Set(["shadow", "active", "retired"]);
+
+function ruleStatus(rule: HeuristicRule): HeuristicRuleStatus {
+	return rule.status && RULE_STATUSES.has(rule.status) ? rule.status : "active";
+}
+
+function validateScope(scope: unknown): string | undefined {
+	if (scope === undefined) return undefined;
+	if (scope === null || typeof scope !== "object" || Array.isArray(scope)) return "scope must be an object";
+	const record = scope as Record<string, unknown>;
+	for (const key of ["tools", "agents"]) {
+		const value = record[key];
+		if (value === undefined) continue;
+		if (!Array.isArray(value) || value.length === 0 || value.length > 50) return `invalid scope ${key}`;
+		for (const item of value) {
+			if (typeof item !== "string" || item.length === 0 || item.length > 64) return `invalid scope ${key}`;
+		}
+	}
+	return undefined;
+}
+
+function scopeAllows(
+	scope: HeuristicRuleScope | undefined,
+	context: Record<string, unknown>,
+	options: RuleMatchOptions,
+): boolean {
+	if (!scope) return true;
+	const tool = options.tool ?? (typeof context.tool === "string" ? context.tool : undefined);
+	if (scope.tools && scope.tools.length > 0 && (!tool || !scope.tools.includes(tool))) return false;
+	const agent = options.agent ?? (typeof context.agent === "string" ? context.agent : undefined);
+	if (scope.agents && scope.agents.length > 0 && (!agent || !scope.agents.includes(agent))) return false;
+	return true;
+}
+
+function ruleAvailable(rule: HeuristicRule, options: RuleMatchOptions): boolean {
+	const status = ruleStatus(rule);
+	if (status === "active") return true;
+	if (status === "shadow") return options.includeShadow === true;
+	return options.includeRetired === true;
 }
 
 const CONDITION_KINDS = new Set([
@@ -162,12 +241,106 @@ function codepointCompare(a: string, b: string): number {
 	return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function sortedRules(rules: readonly HeuristicRule[]): HeuristicRule[] {
+	return [...rules].sort((a, b) => b.confidence - a.confidence || codepointCompare(a.id, b.id));
+}
+
 export function matchRules(
 	rules: readonly HeuristicRule[],
 	context: Record<string, unknown>,
+	options: RuleMatchOptions = {},
 ): HeuristicRule | undefined {
-	const sorted = [...rules].sort((a, b) => b.confidence - a.confidence || codepointCompare(a.id, b.id));
-	return sorted.find((rule) => evaluateCondition(rule.when, context));
+	for (const rule of sortedRules(rules)) {
+		if (options.kind && rule.kind !== options.kind) continue;
+		if (!ruleAvailable(rule, options)) continue;
+		if (!scopeAllows(rule.scope, context, options)) continue;
+		if (evaluateCondition(rule.when, context)) return rule;
+	}
+	return undefined;
+}
+
+export interface RuleIndex {
+	sorted: readonly HeuristicRule[];
+	active: readonly HeuristicRule[];
+	shadow: readonly HeuristicRule[];
+	retired: readonly HeuristicRule[];
+}
+
+export function buildRuleIndex(rules: readonly HeuristicRule[]): RuleIndex {
+	const sorted = sortedRules(rules);
+	const active: HeuristicRule[] = [];
+	const shadow: HeuristicRule[] = [];
+	const retired: HeuristicRule[] = [];
+	for (const rule of sorted) {
+		const status = ruleStatus(rule);
+		if (status === "active") active.push(rule);
+		else if (status === "shadow") shadow.push(rule);
+		else retired.push(rule);
+	}
+	return { sorted, active, shadow, retired };
+}
+
+export function matchIndexedRule(
+	index: RuleIndex,
+	context: Record<string, unknown>,
+	options: RuleMatchOptions = {},
+): HeuristicRule | undefined {
+	let candidates: readonly HeuristicRule[];
+	if (options.includeRetired) candidates = index.sorted;
+	else if (options.includeShadow) candidates = index.sorted.filter((rule) => ruleStatus(rule) !== "retired");
+	else candidates = index.active;
+	for (const rule of candidates) {
+		if (options.kind && rule.kind !== options.kind) continue;
+		if (!scopeAllows(rule.scope, context, options)) continue;
+		if (evaluateCondition(rule.when, context)) return rule;
+	}
+	return undefined;
+}
+
+export function explainRuleMatch(
+	rules: readonly HeuristicRule[],
+	context: Record<string, unknown>,
+	options: RuleMatchOptions = {},
+): RuleExplanation {
+	const traces: RuleTrace[] = [];
+	let matched: HeuristicRule | undefined;
+	for (const rule of sortedRules(rules)) {
+		if (options.kind && rule.kind !== options.kind) continue;
+		const status = ruleStatus(rule);
+		const inScope = scopeAllows(rule.scope, context, options);
+		const conditionMatched = evaluateCondition(rule.when, context);
+		const selected = !matched && ruleAvailable(rule, options) && inScope && conditionMatched;
+		if (selected) matched = rule;
+		traces.push({
+			ruleId: rule.id,
+			kind: rule.kind,
+			status,
+			inScope,
+			conditionMatched,
+			selected,
+			confidence: rule.confidence,
+			action: rule.action.type,
+		});
+	}
+	return { matched, traces };
+}
+
+export function formatRuleExplanation(explanation: RuleExplanation, limit = 12): string {
+	const lines = [`matched: ${explanation.matched?.id ?? "none"} (${explanation.matched?.action.type ?? "noop"})`];
+	const interesting = explanation.traces.filter((trace) => trace.conditionMatched || trace.selected);
+	const source = interesting.length > 0 ? interesting : explanation.traces.slice(0, limit);
+	for (const trace of source.slice(0, limit)) {
+		const marks = [
+			trace.selected ? "selected" : trace.conditionMatched ? "blocked" : "no-match",
+			trace.status,
+			trace.inScope ? "in-scope" : "out-of-scope",
+			`c=${trace.confidence.toFixed(2)}`,
+			trace.action,
+		].join(" ");
+		lines.push(`  ${trace.ruleId}: ${marks}`);
+	}
+	if (explanation.traces.length > source.length) lines.push(`  ... ${explanation.traces.length - source.length} more`);
+	return lines.join("\n");
 }
 
 export const BUILTIN_RULES: readonly HeuristicRule[] = [
@@ -1145,6 +1318,15 @@ export function loadHeuristicStore(root: string): HeuristicRuleStore {
 					}
 				}
 			}
+			if (candidate.status !== undefined && !RULE_STATUSES.has(candidate.status)) return false;
+			if (validateScope(candidate.scope) !== undefined) return false;
+			for (const field of ["updatedAt", "successes", "failures", "lastMatchedAt"] as const) {
+				const value = candidate[field];
+				if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) return false;
+			}
+			if (candidate.source !== undefined && (typeof candidate.source !== "string" || candidate.source.length > 80)) {
+				return false;
+			}
 			return true;
 		});
 		const regressionCases = parsed.regressionCases.filter((item): item is RegressionCase => {
@@ -1181,6 +1363,9 @@ export function addLearnedRule(
 		evidence: number;
 		cases?: Array<{ context: Record<string, unknown>; expected: boolean }>;
 		createdAt?: number;
+		status?: HeuristicRuleStatus;
+		scope?: HeuristicRuleScope;
+		source?: string;
 	},
 ): { ok: boolean; reason?: string; store?: HeuristicRuleStore; updated?: boolean } {
 	if (!/^[a-zA-Z0-9._-]{3,80}$/.test(input.id)) return { ok: false, reason: "invalid rule id" };
@@ -1192,6 +1377,10 @@ export function addLearnedRule(
 	}
 	const conditionError = validateCondition(input.when);
 	if (conditionError) return { ok: false, reason: `invalid condition: ${conditionError}` };
+	const scopeError = validateScope(input.scope);
+	if (scopeError) return { ok: false, reason: scopeError };
+	if (input.status !== undefined && !RULE_STATUSES.has(input.status))
+		return { ok: false, reason: "invalid rule status" };
 	if (!Number.isFinite(input.evidence) || input.evidence < 0) return { ok: false, reason: "invalid evidence" };
 	const cases = input.cases ?? [];
 	if (cases.length === 0) return { ok: false, reason: "rule requires positive and negative regression cases" };
@@ -1225,6 +1414,11 @@ export function addLearnedRule(
 		evidence: Math.max(0, Math.floor(input.evidence)),
 		createdAt: input.createdAt ?? Date.now(),
 		cases,
+		status: input.status ?? "active",
+		scope: input.scope,
+		source: input.source,
+		successes: 0,
+		failures: 0,
 	};
 	for (const item of cases) {
 		if (evaluateCondition(rule.when, item.context) !== item.expected) {
@@ -1273,9 +1467,27 @@ export function evaluateCondition(condition, context) {
     return false;
   }
 }
-export function matchRule(context) {
+function ruleStatus(rule) {
+  return rule.status === "shadow" || rule.status === "retired" ? rule.status : "active";
+}
+function ruleAvailable(rule, options) {
+  const status = ruleStatus(rule);
+  if (status === "active") return true;
+  if (status === "shadow") return options.includeShadow === true;
+  return options.includeRetired === true;
+}
+function scopeAllows(rule, context, options) {
+  const scope = rule.scope;
+  if (!scope) return true;
+  const tool = options.tool ?? (typeof context.tool === "string" ? context.tool : undefined);
+  if (scope.tools && scope.tools.length > 0 && (!tool || !scope.tools.includes(tool))) return false;
+  const agent = options.agent ?? (typeof context.agent === "string" ? context.agent : undefined);
+  if (scope.agents && scope.agents.length > 0 && (!agent || !scope.agents.includes(agent))) return false;
+  return true;
+}
+export function matchRule(context, options = {}) {
   const sorted = [...RULES].sort((a, b) => b.confidence - a.confidence || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return sorted.find((rule) => evaluateCondition(rule.when, context));
+  return sorted.find((rule) => (!options.kind || rule.kind === options.kind) && ruleAvailable(rule, options) && scopeAllows(rule, context, options) && evaluateCondition(rule.when, context));
 }`;
 }
 
@@ -1396,4 +1608,240 @@ export function promotePitfallRules(
 		else if (!result.ok) skipped++;
 	}
 	return { added, skipped, store: loadHeuristicStore(root) };
+}
+
+const PROMOTION_MIN_EVIDENCE = 3;
+const PROMOTION_MIN_CONFIDENCE = 0.85;
+const DRIFT_MIN_FAILURES = 3;
+const AUTO_PROMOTE_SUCCESSES = 5;
+
+function ownCasesSatisfied(rule: HeuristicRule): boolean {
+	const cases = rule.cases ?? [];
+	if (cases.length === 0) return false;
+	let positives = 0;
+	let negatives = 0;
+	for (const item of cases) {
+		if (!item || typeof item.context !== "object" || item.context === null || typeof item.expected !== "boolean") {
+			return false;
+		}
+		if (item.expected) positives++;
+		else negatives++;
+		if (evaluateCondition(rule.when, item.context) !== item.expected) return false;
+	}
+	return positives >= 1 && negatives >= 1;
+}
+
+function activationGate(rule: HeuristicRule): string | undefined {
+	if (validateCondition(rule.when) !== undefined) return "invalid condition";
+	if (!Number.isFinite(rule.confidence) || rule.confidence < PROMOTION_MIN_CONFIDENCE) {
+		return `confidence below activation threshold (${PROMOTION_MIN_CONFIDENCE})`;
+	}
+	if (!Number.isFinite(rule.evidence) || rule.evidence < PROMOTION_MIN_EVIDENCE) {
+		return `evidence below activation threshold (${PROMOTION_MIN_EVIDENCE})`;
+	}
+	if (!ownCasesSatisfied(rule)) return "positive and negative regression cases must pass";
+	return undefined;
+}
+
+export function setRuleStatus(
+	root: string,
+	id: string,
+	status: HeuristicRuleStatus,
+	options: { now?: number } = {},
+): { ok: boolean; reason?: string; rule?: HeuristicRule; store?: HeuristicRuleStore } {
+	if (!RULE_STATUSES.has(status)) return { ok: false, reason: "invalid rule status" };
+	const store = loadHeuristicStore(root);
+	const rule = store.rules.find((entry) => entry.id === id);
+	if (!rule) return { ok: false, reason: "unknown rule" };
+	const current = ruleStatus(rule);
+	if (current === status) return { ok: true, rule, store };
+	if (status === "active") {
+		const gate = activationGate(rule);
+		if (gate) return { ok: false, reason: gate };
+	}
+	rule.status = status;
+	rule.updatedAt = options.now ?? Date.now();
+	const next: HeuristicRuleStore = { ...store, version: store.version + 1, rules: store.rules };
+	if (status === "active") {
+		const suite = runRegressionCases(
+			[...BUILTIN_RULES, ...next.rules],
+			[...BUILTIN_REGRESSION_CASES, ...next.regressionCases],
+		);
+		if (suite.failed.length > 0) {
+			rule.status = current;
+			return { ok: false, reason: `regression suite failed: ${suite.failed.join(", ")}` };
+		}
+	}
+	saveHeuristicStore(root, next);
+	return { ok: true, rule, store: next };
+}
+
+export function recordRuleOutcome(
+	root: string,
+	id: string,
+	outcome: "success" | "failure",
+	now = Date.now(),
+): {
+	ok: boolean;
+	reason?: string;
+	rule?: HeuristicRule;
+	store?: HeuristicRuleStore;
+	demoted?: boolean;
+	promoted?: boolean;
+} {
+	if (outcome !== "success" && outcome !== "failure") return { ok: false, reason: "invalid outcome" };
+	const store = loadHeuristicStore(root);
+	const rule = store.rules.find((entry) => entry.id === id);
+	if (!rule) return { ok: false, reason: "unknown rule" };
+	rule.successes = (rule.successes ?? 0) + (outcome === "success" ? 1 : 0);
+	rule.failures = (rule.failures ?? 0) + (outcome === "failure" ? 1 : 0);
+	rule.lastMatchedAt = now;
+	rule.updatedAt = now;
+	let status = ruleStatus(rule);
+	let demoted = false;
+	let promoted = false;
+	const successes = rule.successes;
+	const failures = rule.failures;
+	if (status === "active" && failures >= DRIFT_MIN_FAILURES && failures > successes * 2) {
+		status = "shadow";
+		demoted = true;
+	}
+	if (
+		status === "shadow" &&
+		successes >= AUTO_PROMOTE_SUCCESSES &&
+		failures <= 1 &&
+		activationGate(rule) === undefined
+	) {
+		status = "active";
+		promoted = true;
+	}
+	rule.status = status;
+	const next: HeuristicRuleStore = { ...store, version: store.version + 1, rules: store.rules };
+	if (promoted) {
+		const suite = runRegressionCases(
+			[...BUILTIN_RULES, ...next.rules],
+			[...BUILTIN_REGRESSION_CASES, ...next.regressionCases],
+		);
+		if (suite.failed.length > 0) {
+			rule.status = "shadow";
+			promoted = false;
+		}
+	}
+	saveHeuristicStore(root, next);
+	return { ok: true, rule, store: next, demoted, promoted };
+}
+
+export interface RuleReplayMetrics {
+	total: number;
+	passed: number;
+	failed: string[];
+	accuracy: number;
+}
+
+export interface RuleAblationEntry {
+	ruleId: string;
+	hits: number;
+	uniqueHits: number;
+	brokenCases: string[];
+	devBroken: string[];
+	sealedBroken: string[];
+}
+
+export interface RuleReplayReport {
+	baseline: RuleReplayMetrics;
+	dev: RuleReplayMetrics;
+	sealed: RuleReplayMetrics;
+	ablations: RuleAblationEntry[];
+}
+
+function casePass(index: RuleIndex, item: RegressionCase): { pass: boolean; ruleId?: string } {
+	const rule = matchIndexedRule(index, item.context);
+	const matched = rule !== undefined;
+	const expectedRule = item.expectedRuleId === undefined || rule?.id === item.expectedRuleId;
+	const expectedAction = item.expectedAction === undefined || rule?.action.type === item.expectedAction;
+	return { pass: matched === item.expectedMatch && expectedRule && expectedAction, ruleId: rule?.id };
+}
+
+function isSealedCase(id: string, seed: string, sealedShare: number): boolean {
+	const digest = createHash("sha256").update(`${seed}:${id}`).digest();
+	const value = digest.readUInt32BE(0) / 0xffffffff;
+	return value < sealedShare;
+}
+
+function metricsFor(
+	index: RuleIndex,
+	cases: readonly RegressionCase[],
+	filter: (item: RegressionCase) => boolean,
+): { metrics: RuleReplayMetrics; passedIds: Set<string>; matched: Map<string, string | undefined> } {
+	const failed: string[] = [];
+	const passedIds = new Set<string>();
+	const matched = new Map<string, string | undefined>();
+	let total = 0;
+	for (const item of cases) {
+		if (!filter(item)) continue;
+		total++;
+		const result = casePass(index, item);
+		matched.set(item.id, result.ruleId);
+		if (result.pass) passedIds.add(item.id);
+		else failed.push(item.id);
+	}
+	return {
+		metrics: { total, passed: passedIds.size, failed, accuracy: total === 0 ? 1 : passedIds.size / total },
+		passedIds,
+		matched,
+	};
+}
+
+export function replayRuleSuite(
+	rules: readonly HeuristicRule[],
+	cases: readonly RegressionCase[],
+	options: { seed?: string; sealedShare?: number } = {},
+): RuleReplayReport {
+	const seed = options.seed ?? "heuristic-replay-v1";
+	const sealedShare = Math.max(0, Math.min(1, options.sealedShare ?? 0.3));
+	const fullIndex = buildRuleIndex(rules);
+	const all = metricsFor(fullIndex, cases, () => true);
+	const dev = metricsFor(fullIndex, cases, (item) => !isSealedCase(item.id, seed, sealedShare));
+	const sealed = metricsFor(fullIndex, cases, (item) => isSealedCase(item.id, seed, sealedShare));
+	const ablations: RuleAblationEntry[] = [];
+	for (const rule of rules) {
+		const reduced = buildRuleIndex(rules.filter((entry) => entry !== rule));
+		const brokenCases: string[] = [];
+		const devBroken: string[] = [];
+		const sealedBroken: string[] = [];
+		let hits = 0;
+		for (const item of cases) {
+			const base = casePass(fullIndex, item);
+			if (base.ruleId === rule.id) hits++;
+			if (!base.pass) continue;
+			if (casePass(reduced, item).pass) continue;
+			brokenCases.push(item.id);
+			if (isSealedCase(item.id, seed, sealedShare)) sealedBroken.push(item.id);
+			else devBroken.push(item.id);
+		}
+		ablations.push({
+			ruleId: rule.id,
+			hits,
+			uniqueHits: brokenCases.length,
+			brokenCases,
+			devBroken,
+			sealedBroken,
+		});
+	}
+	return { baseline: all.metrics, dev: dev.metrics, sealed: sealed.metrics, ablations };
+}
+
+export function formatRuleReplay(report: RuleReplayReport, limit = 12): string {
+	const pct = (value: number) => `${(value * 100).toFixed(1)}%`;
+	const lines = [
+		`baseline ${report.baseline.passed}/${report.baseline.total} (${pct(report.baseline.accuracy)}) · dev ${report.dev.passed}/${report.dev.total} (${pct(report.dev.accuracy)}) · sealed ${report.sealed.passed}/${report.sealed.total} (${pct(report.sealed.accuracy)})`,
+	];
+	const impactful = report.ablations.filter((entry) => entry.hits > 0 || entry.brokenCases.length > 0);
+	for (const entry of impactful.slice(0, limit)) {
+		lines.push(
+			`  ${entry.ruleId}: hits=${entry.hits} unique=${entry.uniqueHits}${entry.brokenCases.length > 0 ? ` breaks=${entry.brokenCases.slice(0, 6).join(",")}` : ""}`,
+		);
+	}
+	if (report.baseline.failed.length > 0) lines.push(`failed: ${report.baseline.failed.join(", ")}`);
+	return lines.join("\n");
 }
