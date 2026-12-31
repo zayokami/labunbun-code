@@ -1719,15 +1719,21 @@ export function recordRuleOutcome(
 	const store = loadHeuristicStore(root);
 	const rule = store.rules.find((entry) => entry.id === id);
 	if (!rule) return { ok: false, reason: "unknown rule" };
-	rule.successes = (rule.successes ?? 0) + (outcome === "success" ? 1 : 0);
-	rule.failures = (rule.failures ?? 0) + (outcome === "failure" ? 1 : 0);
+	if (outcome === "success") {
+		rule.successes = (rule.successes ?? 0) + 1;
+		rule.evidence = Math.min(1000, (rule.evidence ?? 0) + 1);
+		rule.confidence = Math.min(0.99, rule.confidence + 0.01);
+	} else {
+		rule.failures = (rule.failures ?? 0) + 1;
+		rule.confidence = Math.max(0.5, rule.confidence - 0.02);
+	}
 	rule.lastMatchedAt = now;
 	rule.updatedAt = now;
 	let status = ruleStatus(rule);
 	let demoted = false;
 	let promoted = false;
-	const successes = rule.successes;
-	const failures = rule.failures;
+	const successes = rule.successes ?? 0;
+	const failures = rule.failures ?? 0;
 	if (status === "active" && failures >= DRIFT_MIN_FAILURES && failures > successes * 2) {
 		status = "shadow";
 		demoted = true;

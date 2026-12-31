@@ -117,11 +117,16 @@ export function sqliteStoreExists(root: string): boolean {
 function openWritable(root: string): Database {
 	mkdirSync(root, { recursive: true });
 	const db = new Database(sqliteStorePath(root));
-	db.exec("PRAGMA journal_mode = WAL;");
-	db.exec("PRAGMA synchronous = NORMAL;");
-	db.exec("PRAGMA busy_timeout = 2000;");
-	db.exec(SCHEMA);
-	return db;
+	try {
+		db.exec("PRAGMA journal_mode = WAL;");
+		db.exec("PRAGMA synchronous = NORMAL;");
+		db.exec("PRAGMA busy_timeout = 2000;");
+		db.exec(SCHEMA);
+		return db;
+	} catch (error) {
+		closeQuietly(db);
+		throw error;
+	}
 }
 
 function openReadonly(root: string): Database | undefined {

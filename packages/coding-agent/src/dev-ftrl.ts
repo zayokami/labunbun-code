@@ -222,6 +222,41 @@ export function ftrlClassify(
 	return { category: top[0], confidence, scores };
 }
 
+export function normalizeFtrlModel(raw: unknown): FtrlModel | undefined {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const entry = raw as Record<string, unknown>;
+	if (entry.version !== 1 || !finite(entry.updates) || entry.updates < 0) return undefined;
+	const config = clampConfig({
+		alpha: finite(entry.alpha) ? entry.alpha : undefined,
+		beta: finite(entry.beta) ? entry.beta : undefined,
+		l1: finite(entry.l1) ? entry.l1 : undefined,
+		l2: finite(entry.l2) ? entry.l2 : undefined,
+	});
+	const weights: Record<string, FtrlWeight> = {};
+	const rawWeights = entry.weights;
+	if (rawWeights !== null && typeof rawWeights === "object" && !Array.isArray(rawWeights)) {
+		let count = 0;
+		for (const [feature, weightRaw] of Object.entries(rawWeights as Record<string, unknown>)) {
+			if (count >= config.maxFeatures) break;
+			if (feature.length === 0 || feature.length > MAX_FEATURE_LENGTH + 16) continue;
+			if (weightRaw === null || typeof weightRaw !== "object") continue;
+			const weight = weightRaw as { z?: unknown; n?: unknown };
+			if (!finite(weight.z) || !finite(weight.n) || weight.n < 0) continue;
+			weights[feature] = { z: weight.z, n: weight.n };
+			count++;
+		}
+	}
+	return {
+		version: 1,
+		alpha: config.alpha,
+		beta: config.beta,
+		l1: config.l1,
+		l2: config.l2,
+		updates: Math.floor(entry.updates),
+		weights,
+	};
+}
+
 export function normalizeFtrlClassifier(value: unknown): FtrlMulticlass {
 	const empty = emptyFtrlClassifier();
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return empty;
@@ -232,38 +267,8 @@ export function normalizeFtrlClassifier(value: unknown): FtrlMulticlass {
 	const models: Record<string, FtrlModel> = {};
 	for (const [category, raw] of Object.entries(rawModels as Record<string, unknown>)) {
 		if (category.length === 0 || category.length > 40) continue;
-		if (raw === null || typeof raw !== "object" || Array.isArray(raw)) continue;
-		const entry = raw as Record<string, unknown>;
-		if (entry.version !== 1 || !finite(entry.updates) || entry.updates < 0) continue;
-		const config = clampConfig({
-			alpha: finite(entry.alpha) ? entry.alpha : undefined,
-			beta: finite(entry.beta) ? entry.beta : undefined,
-			l1: finite(entry.l1) ? entry.l1 : undefined,
-			l2: finite(entry.l2) ? entry.l2 : undefined,
-		});
-		const weights: Record<string, FtrlWeight> = {};
-		const rawWeights = entry.weights;
-		if (rawWeights !== null && typeof rawWeights === "object" && !Array.isArray(rawWeights)) {
-			let count = 0;
-			for (const [feature, weightRaw] of Object.entries(rawWeights as Record<string, unknown>)) {
-				if (count >= config.maxFeatures) break;
-				if (feature.length === 0 || feature.length > MAX_FEATURE_LENGTH + 16) continue;
-				if (weightRaw === null || typeof weightRaw !== "object") continue;
-				const weight = weightRaw as { z?: unknown; n?: unknown };
-				if (!finite(weight.z) || !finite(weight.n) || weight.n < 0) continue;
-				weights[feature] = { z: weight.z, n: weight.n };
-				count++;
-			}
-		}
-		models[category] = {
-			version: 1,
-			alpha: config.alpha,
-			beta: config.beta,
-			l1: config.l1,
-			l2: config.l2,
-			updates: Math.floor(entry.updates),
-			weights,
-		};
+		const normalized = normalizeFtrlModel(raw);
+		if (normalized) models[category] = normalized;
 	}
 	return { version: 1, docs, models };
 }

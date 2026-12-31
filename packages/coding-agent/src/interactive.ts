@@ -250,6 +250,7 @@ import {
 } from "./dev-heuristics.ts";
 import {
 	buildDevPlaybook,
+	buildDevPlaybookPlan,
 	classifyDevText,
 	classifyDevTextFtrl,
 	clearDevLearning,
@@ -259,6 +260,7 @@ import {
 	formatDevReplay,
 	loadDevLearning,
 	recordDevUserMessage,
+	repairDevSqliteMirror,
 	replayDevEpisodes,
 	styleRules,
 } from "./dev-learning.ts";
@@ -266,7 +268,7 @@ import { minePrinciples } from "./dev-mining.ts";
 import { DurableRunStore, DurableWorker } from "./dev-runtime.ts";
 import { DEV_SEAT_IDS, devGateEnabled, isDevSeatId } from "./dev-seats.ts";
 import { checkSqliteIntegrity, querySqliteEpisodes, sqliteStoreStats } from "./dev-store.ts";
-import { formatDecisionTree, mineTreeRulesFromEpisodes } from "./dev-tree.ts";
+import { formatDecisionTree, ingestTreeRules, mineTreeRulesFromEpisodes } from "./dev-tree.ts";
 import { errorRemedy } from "./error-remedy.ts";
 import { createExitGuard } from "./exit-guard.ts";
 import { sessionToMarkdown } from "./export-session.ts";
@@ -4571,7 +4573,15 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 			{ output: text, prompt: text, command: text },
 			{ includeShadow: true, includeRetired: true },
 		);
-		pushInfo(ctx.handle, formatRuleExplanation(explanation));
+		const plan = buildDevPlaybookPlan("v0", text, { home: devHome });
+		const ranked = (plan.items ?? [])
+			.slice(0, 6)
+			.map(
+				(item) =>
+					`  ${item.kind} score=${item.score.toFixed(1)} relevance=${item.relevance.toFixed(2)}: ${item.line.slice(2)}`,
+			);
+		const playbookPart = ranked.length > 0 ? `\nplaybook ranking:\n${ranked.join("\n")}` : "";
+		pushInfo(ctx.handle, `${formatRuleExplanation(explanation)}${playbookPart}`);
 		return;
 	}
 	if (sub === "replay") {
@@ -4615,6 +4625,18 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	}
 	if (sub === "tree") {
 		const data = loadDevLearning(devHome);
+		const save = target === "save" || rest.includes("save");
+		if (save) {
+			const ingested = ingestTreeRules(devLearningRoot(devHome), data.episodes, {});
+			if (ingested.samples.length === 0) {
+				pushInfo(ctx.handle, "No outcome episodes to mine.");
+				return;
+			}
+			const summary = `\ntree rules: added=${ingested.added.length} updated=${ingested.updated.length} skipped=${ingested.skipped}`;
+			const ids = ingested.rules.length > 0 ? `\nmined rules: ${ingested.rules.map((rule) => rule.id).join(", ")}` : "";
+			pushInfo(ctx.handle, `${formatDecisionTree(ingested.tree)}${ids}${summary}`);
+			return;
+		}
 		const mined = mineTreeRulesFromEpisodes(data.episodes, {});
 		if (mined.samples.length === 0) {
 			pushInfo(ctx.handle, "No outcome episodes to mine.");
@@ -4639,8 +4661,13 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 		return;
 	}
 	if (sub === "db") {
-		const stats = sqliteStoreStats(devLearningRoot(devHome));
-		const integrity = checkSqliteIntegrity(devLearningRoot(devHome));
+		const root = devLearningRoot(devHome);
+		if (target === "repair") {
+			repairDevSqliteMirror(devHome);
+			pushInfo(ctx.handle, "SQLite mirror rebuilt from the JSON learning store.");
+		}
+		const stats = sqliteStoreStats(root);
+		const integrity = checkSqliteIntegrity(root);
 		pushInfo(
 			ctx.handle,
 			`sqlite: exists=${stats.exists} schema=${stats.schemaVersion} episodes=${stats.episodes} prefs=${stats.prefs} pitfalls=${stats.pitfalls} params=${stats.params} bandit=${stats.bandit} rules=${stats.pinnedRules} outcomes=${stats.ruleOutcomes} integrity=${integrity.ok ? "ok" : integrity.detail}`,
@@ -4706,7 +4733,7 @@ function handleDevCommand(arg: string, ctx: AppCommandContext): void {
 	}
 	pushInfo(
 		ctx.handle,
-		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|rules|activate|shadow|retire|feedback|explain|replay|doctor|compile|classify|tree|episodes|db|forget|mine|learn|distill|proposals|adopt|reject",
+		"Usage: /dev run|runs|resume|status|profile|pitfalls|playbook|rules|activate|shadow|retire|feedback|explain|replay|doctor|compile|classify|tree [save]|episodes|db [repair]|forget|mine|learn|distill|proposals|adopt|reject",
 	);
 }
 

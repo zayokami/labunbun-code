@@ -1,7 +1,17 @@
 import { existsSync, readdirSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { AnyTool } from "@labunbun/agent";
-import { applyCommonBuildFix, correctCommand, damerauLevenshtein, withinWorkspace } from "./dev-heuristics.ts";
+import {
+	applyCommonBuildFix,
+	BUILTIN_RULES,
+	correctCommand,
+	damerauLevenshtein,
+	evaluateCondition,
+	loadHeuristicStore,
+	matchRules,
+	recordRuleOutcome,
+	withinWorkspace,
+} from "./dev-heuristics.ts";
 
 export type IntentDecision = "execute" | "correct" | "ask";
 
@@ -160,7 +170,14 @@ function resultText(result: { content?: Array<{ type?: string; text?: string }> 
 export interface WrapIntentOptions {
 	cwd: string;
 	allowWrite?: (path: string) => boolean;
+	root?: string;
+	agent?: string;
 }
+
+const RULE_FIX_KINDS: Record<string, string> = {
+	"fix-json-trailing-comma": "json-trailing-comma",
+	"fix-import-path": "import-path-typo",
+};
 
 export function wrapIntentTools(tools: readonly AnyTool[], options: WrapIntentOptions): AnyTool[] {
 	return tools.map((tool) => {
@@ -182,18 +199,79 @@ export function wrapIntentTools(tools: readonly AnyTool[], options: WrapIntentOp
 				call: async (input: unknown, ctx: Parameters<AnyTool["call"]>[1]) => {
 					const result = await tool.call(input, ctx);
 					if (result.isError !== true) return result;
+					const output = resultText(result);
 					const applied = applyCommonBuildFix({
 						cwd: options.cwd,
-						output: resultText(result),
+						output,
 						allowWrite: options.allowWrite,
 					});
-					if (!applied) return result;
+					const notes: string[] = [];
+					if (applied) notes.push(`[local heuristic] ${applied.note}; rerun the check.`);
+					if (options.root) {
+						const feedback: Array<{ id: string; ok: boolean }> = [];
+						try {
+							const store = loadHeuristicStore(options.root);
+							const rules = [...BUILTIN_RULES, ...store.rules];
+							const context: Record<string, unknown> = { output, tool: "Bash" };
+							if (options.agent) context.agent = options.agent;
+							const matchOptions = {
+								tool: "Bash",
+								...(options.agent ? { agent: options.agent } : {}),
+								kind: "error" as const,
+							};
+							const active = matchRules(rules, context, matchOptions);
+							const activeLearned = active && store.rules.some((rule) => rule.id === active.id) ? active : undefined;
+							if (activeLearned) {
+								const expectedKind = RULE_FIX_KINDS[activeLearned.action.type];
+								if (expectedKind) {
+									feedback.push({ id: activeLearned.id, ok: applied?.kind === expectedKind });
+								} else if (activeLearned.action.type === "check-pitfall") {
+									feedback.push({ id: activeLearned.id, ok: true });
+									notes.push(
+										`[local heuristic] ${activeLearned.id}: known pitfall${
+											typeof activeLearned.action.value === "string" ? ` — ${activeLearned.action.value}` : ""
+										}`,
+									);
+								} else if (activeLearned.action.type === "predict-outcome") {
+									const predicted = String(activeLearned.action.value ?? "");
+									feedback.push({ id: activeLearned.id, ok: predicted === "fail" });
+									if (predicted === "fail") {
+										notes.push(`[local heuristic] ${activeLearned.id} predicts failure; check known regressions.`);
+									}
+								} else {
+									notes.push(`[local heuristic] matched rule ${activeLearned.id} (${activeLearned.action.type})`);
+								}
+							}
+							for (const rule of store.rules) {
+								if (rule.status !== "shadow" || rule.kind !== "error") continue;
+								if (!evaluateCondition(rule.when, context)) continue;
+								if (rule.action.type === "check-pitfall") {
+									feedback.push({ id: rule.id, ok: true });
+								} else if (rule.action.type === "predict-outcome") {
+									const predicted = String(rule.action.value ?? "");
+									if (predicted === "fail" || predicted === "ok") {
+										feedback.push({ id: rule.id, ok: predicted === "fail" });
+									}
+								} else {
+									const expectedKind = RULE_FIX_KINDS[rule.action.type];
+									if (expectedKind) feedback.push({ id: rule.id, ok: applied?.kind === expectedKind });
+								}
+							}
+						} catch {
+							void 0;
+						}
+						for (const item of feedback) {
+							try {
+								recordRuleOutcome(options.root, item.id, item.ok ? "success" : "failure");
+							} catch {
+								void 0;
+							}
+						}
+					}
+					if (notes.length === 0) return result;
 					return {
 						...result,
-						content: [
-							...result.content,
-							{ type: "text" as const, text: `[local heuristic] ${applied.note}; rerun the check.` },
-						],
+						content: [...result.content, ...notes.map((note) => ({ type: "text" as const, text: note }))],
 					};
 				},
 			};

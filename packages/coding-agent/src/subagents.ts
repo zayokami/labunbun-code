@@ -31,7 +31,7 @@ import { z } from "zod";
 import { type CompactionTuning, createCompactionWiring } from "./compaction-wiring.ts";
 import type { UsageSeat } from "./cost-tracker.ts";
 import { wrapIntentTools } from "./dev-intent.ts";
-import { buildDevPlaybookPlan, recordDevRun } from "./dev-learning.ts";
+import { buildDevPlaybookPlan, devLearningRoot, recordDevRun } from "./dev-learning.ts";
 import { devSeatDefinitions } from "./dev-seats.ts";
 import type { RoleName } from "./model-roles.ts";
 import { supportsOutputSchema } from "./output-schema.ts";
@@ -762,10 +762,13 @@ export function createSubagentTools(ctx: TaskToolContext): [AnyTool, AnyTool, An
 		const subagentPathRules = ctx.pathRulesFor?.(runCwd);
 		const allTools = ctx.toolsForCwd ? ctx.toolsForCwd(runCwd) : ctx.allTools();
 		const selectedTools = definition.tools ? allTools.filter((t) => definition.tools?.includes(t.name)) : allTools;
+		const devHome = ctx.home ?? definition.home;
 		const tools =
 			definition.source === "hidden"
 				? wrapIntentTools(selectedTools, {
 						cwd: runCwd,
+						root: devHome ? devLearningRoot(devHome) : undefined,
+						agent: definition.agentType,
 						allowWrite: (path) => {
 							const mode = ctx.permissionMode?.();
 							if (!mode) return false;

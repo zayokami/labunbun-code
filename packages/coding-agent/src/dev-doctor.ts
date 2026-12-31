@@ -77,18 +77,23 @@ export function runDevDoctor(home = homedir(), options: { now?: number } = {}): 
 	guard("ftrl", () => {
 		const current = data ?? loadDevLearning(home);
 		const stats = ftrlModelStats(current.ftrl ?? emptyFtrlClassifier());
+		const armUpdates = Object.values(current.armFtrl ?? {}).reduce((total, model) => total + (model.updates ?? 0), 0);
 		if (stats.docs === 0) {
-			add("ftrl", "ok", "online linear model not trained yet");
+			add("ftrl", "ok", `online linear model not trained yet; arm_updates=${armUpdates}`);
 		} else if (stats.categories === 0) {
-			add("ftrl", "warn", `docs=${stats.docs} but no category models`);
+			add("ftrl", "warn", `docs=${stats.docs} but no category models; arm_updates=${armUpdates}`);
 		} else {
-			add("ftrl", "ok", `docs=${stats.docs} categories=${stats.categories} weights=${stats.weights}`);
+			add(
+				"ftrl",
+				"ok",
+				`docs=${stats.docs} categories=${stats.categories} weights=${stats.weights} arm_updates=${armUpdates}`,
+			);
 		}
 	});
 	guard("sqlite", () => {
 		const integrity = checkSqliteIntegrity(root);
 		if (!integrity.ok) {
-			add("sqlite", "fail", `integrity check failed: ${integrity.detail}`);
+			add("sqlite", "fail", `integrity check failed: ${integrity.detail}; run /dev db repair`);
 			return;
 		}
 		const stats = sqliteStoreStats(root);

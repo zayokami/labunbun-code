@@ -16,23 +16,33 @@ import { dirname, join } from "node:path";
 import { redactSecrets } from "@labunbun/ai";
 import {
 	emptyFtrlClassifier,
+	emptyFtrlModel,
+	type FtrlModel,
 	type FtrlMulticlass,
 	ftrlClassify,
+	ftrlFeatures,
 	ftrlModelStats,
+	ftrlPredict,
 	ftrlTrain,
+	ftrlUpdate,
 	normalizeFtrlClassifier,
+	normalizeFtrlModel,
 } from "./dev-ftrl.ts";
 import {
 	classifyText,
 	emptyClassifier,
+	evaluateCondition,
 	extractParamObservations,
 	labelUserSegment,
+	loadHeuristicStore,
 	type NaiveBayesModel,
+	recordRuleOutcome,
 	tokenize,
 	trainClassifier,
 } from "./dev-heuristics.ts";
 import { devGateEnabled } from "./dev-seats.ts";
 import { removeSqliteStore, type SqliteSyncSection, sqliteStoreExists, syncLearningToSqlite } from "./dev-store.ts";
+import { episodeFeatures } from "./dev-tree.ts";
 
 export interface DevEpisode {
 	id: string;
@@ -44,6 +54,8 @@ export interface DevEpisode {
 	signals: string[];
 	arm?: string;
 	ok?: boolean;
+	durationMs?: number;
+	tokens?: number;
 }
 
 export interface StyleCell {
@@ -82,6 +94,18 @@ export interface ParamEntry {
 	lastSeen: number;
 }
 
+export type DevLearningSection =
+	| "episodes"
+	| "style"
+	| "pitfalls"
+	| "prefs"
+	| "bandit"
+	| "pinnedRules"
+	| "params"
+	| "classifier"
+	| "ftrl"
+	| "armFtrl";
+
 export interface DevLearningData {
 	episodes: DevEpisode[];
 	style: Record<string, Record<string, StyleCell>>;
@@ -92,6 +116,7 @@ export interface DevLearningData {
 	params: Record<string, Record<string, ParamEntry>>;
 	classifier: NaiveBayesModel;
 	ftrl: FtrlMulticlass;
+	armFtrl: Record<string, FtrlModel>;
 }
 
 export const DEV_STRATEGY_ARMS = ["minimal", "explore", "plan", "test-first", "verify-loop"] as const;
@@ -261,20 +286,36 @@ function atomicWrite(path: string, text: string): void {
 export interface LoadDevLearningOptions {
 	episodes?: boolean;
 	classifier?: boolean;
+	sections?: readonly DevLearningSection[];
 }
 
 export function loadDevLearning(home = homedir(), options: LoadDevLearningOptions = {}): DevLearningData {
-	const includeEpisodes = options.episodes !== false;
-	const includeClassifier = options.classifier !== false;
+	const includeSection = (section: DevLearningSection): boolean =>
+		!options.sections || options.sections.includes(section);
+	const includeEpisodes = includeSection("episodes") && options.episodes !== false;
+	const includeClassifier = includeSection("classifier") && options.classifier !== false;
+	const includeFtrl = includeSection("ftrl") && options.classifier !== false;
 	const isArray = (value: unknown) => Array.isArray(value);
 	const isObject = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
 	const episodes = includeEpisodes ? safeReadJson<DevEpisode[]>(storePath(home, "episodes.json"), [], isArray) : [];
-	const style = safeReadJson<DevLearningData["style"]>(storePath(home, "style.json"), {}, isObject);
-	const pitfalls = safeReadJson<DevLearningData["pitfalls"]>(storePath(home, "pitfalls.json"), {}, isObject);
-	const prefs = safeReadJson<DevLearningData["prefs"]>(storePath(home, "prefs.json"), {}, isObject);
-	const bandit = safeReadJson<DevLearningData["bandit"]>(storePath(home, "bandit.json"), {}, isObject);
-	const pinnedRules = safeReadJson<PinnedRule[]>(storePath(home, "rules.json"), [], isArray);
-	const params = safeReadJson<DevLearningData["params"]>(storePath(home, "params.json"), {}, isObject);
+	const style = includeSection("style")
+		? safeReadJson<DevLearningData["style"]>(storePath(home, "style.json"), {}, isObject)
+		: {};
+	const pitfalls = includeSection("pitfalls")
+		? safeReadJson<DevLearningData["pitfalls"]>(storePath(home, "pitfalls.json"), {}, isObject)
+		: {};
+	const prefs = includeSection("prefs")
+		? safeReadJson<DevLearningData["prefs"]>(storePath(home, "prefs.json"), {}, isObject)
+		: {};
+	const bandit = includeSection("bandit")
+		? safeReadJson<DevLearningData["bandit"]>(storePath(home, "bandit.json"), {}, isObject)
+		: {};
+	const pinnedRules = includeSection("pinnedRules")
+		? safeReadJson<PinnedRule[]>(storePath(home, "rules.json"), [], isArray)
+		: [];
+	const params = includeSection("params")
+		? safeReadJson<DevLearningData["params"]>(storePath(home, "params.json"), {}, isObject)
+		: {};
 	const classifier = includeClassifier
 		? safeReadJson<NaiveBayesModel>(
 				storePath(home, "classifier.json"),
@@ -285,9 +326,20 @@ export function loadDevLearning(home = homedir(), options: LoadDevLearningOption
 					isObject((value as { categories?: unknown }).categories),
 			)
 		: emptyClassifier();
-	const ftrl = includeClassifier
+	const ftrl = includeFtrl
 		? safeReadJson<FtrlMulticlass>(storePath(home, "ftrl.json"), emptyFtrlClassifier(), isObject)
 		: emptyFtrlClassifier();
+	const armFtrlRaw =
+		includeSection("armFtrl") && options.classifier !== false
+			? safeReadJson<Record<string, unknown>>(storePath(home, "arm-ftrl.json"), {}, isObject)
+			: {};
+	const cleanArmFtrl: Record<string, FtrlModel> = {};
+	if (isObject(armFtrlRaw)) {
+		for (const arm of DEV_STRATEGY_ARMS) {
+			const normalized = normalizeFtrlModel(armFtrlRaw[arm]);
+			if (normalized) cleanArmFtrl[arm] = normalized;
+		}
+	}
 	const isRecord = (value: unknown): value is Record<string, unknown> =>
 		value !== null && typeof value === "object" && !Array.isArray(value);
 	const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -308,6 +360,8 @@ export function loadDevLearning(home = homedir(), options: LoadDevLearningOption
 						? { arm: entry.arm }
 						: {}),
 					...(typeof entry.ok === "boolean" ? { ok: entry.ok } : {}),
+					...(finite(entry.durationMs) && entry.durationMs >= 0 ? { durationMs: entry.durationMs } : {}),
+					...(finite(entry.tokens) && entry.tokens >= 0 ? { tokens: entry.tokens } : {}),
 				}))
 		: [];
 	const cleanStyle: DevLearningData["style"] = {};
@@ -409,19 +463,9 @@ export function loadDevLearning(home = homedir(), options: LoadDevLearningOption
 		params: cleanParams,
 		classifier: cleanClassifier,
 		ftrl: normalizeFtrlClassifier(ftrl),
+		armFtrl: cleanArmFtrl,
 	};
 }
-
-export type DevLearningSection =
-	| "episodes"
-	| "style"
-	| "pitfalls"
-	| "prefs"
-	| "bandit"
-	| "pinnedRules"
-	| "params"
-	| "classifier"
-	| "ftrl";
 
 const SQLITE_SECTIONS = new Set<DevLearningSection>([
 	"episodes",
@@ -453,6 +497,7 @@ export function saveDevLearning(
 	write("params", "params.json", () => JSON.stringify(data.params));
 	write("classifier", "classifier.json", () => JSON.stringify(data.classifier));
 	write("ftrl", "ftrl.json", () => JSON.stringify(data.ftrl ?? emptyFtrlClassifier()));
+	write("armFtrl", "arm-ftrl.json", () => JSON.stringify(data.armFtrl ?? {}));
 	const sqliteSections = only
 		? ([...only].filter((section) => SQLITE_SECTIONS.has(section)) as SqliteSyncSection[])
 		: undefined;
@@ -466,9 +511,33 @@ export function saveDevLearning(
 			ftrlDocs: data.ftrl?.docs ?? 0,
 		};
 		syncLearningToSqlite(root, snapshot, existing && sqliteSections ? { only: sqliteSections } : undefined);
-	} catch {
-		void 0;
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (!/not a database|malformed|SQLITE_NOTADB|unsupported file format|file is encrypted/i.test(message)) return;
+		try {
+			removeSqliteStore(root);
+			const full = loadDevLearning(home);
+			syncLearningToSqlite(root, {
+				...full,
+				classifierDocs: full.classifier?.docs ?? 0,
+				ftrlDocs: full.ftrl?.docs ?? 0,
+			});
+		} catch {
+			void 0;
+		}
 	}
+}
+
+export function repairDevSqliteMirror(home = homedir()): boolean {
+	const root = devLearningRoot(home);
+	const full = loadDevLearning(home);
+	removeSqliteStore(root);
+	syncLearningToSqlite(root, {
+		...full,
+		classifierDocs: full.classifier?.docs ?? 0,
+		ftrlDocs: full.ftrl?.docs ?? 0,
+	});
+	return true;
 }
 
 export function clearDevLearning(home = homedir()): void {
@@ -484,6 +553,7 @@ export function clearDevLearning(home = homedir()): void {
 			"params.json",
 			"classifier.json",
 			"ftrl.json",
+			"arm-ftrl.json",
 		]) {
 			const path = join(root, name);
 			if (existsSync(path)) {
@@ -721,6 +791,26 @@ function armTrials(cell: BanditCell): number {
 	return Math.max(0, cell.alpha + cell.beta - 2);
 }
 
+const ARM_FTRL_MIN_UPDATES = 3;
+const ARM_FTRL_WEIGHT = 0.35;
+
+function armFeatures(prompt: string): string[] {
+	const context = armForContext(prompt);
+	const features = [`ctx:${context}`];
+	for (const feature of ftrlFeatures(prompt, "arm")) {
+		if (feature === "~bias") continue;
+		features.push(feature);
+	}
+	return features;
+}
+
+export function observeStrategyOutcome(data: DevLearningData, prompt: string, arm: DevStrategyArm, ok: boolean): void {
+	if (!data.armFtrl || typeof data.armFtrl !== "object") data.armFtrl = {};
+	const model = data.armFtrl[arm] ?? emptyFtrlModel();
+	ftrlUpdate(model, armFeatures(prompt), ok ? 1 : 0);
+	data.armFtrl[arm] = model;
+}
+
 export function selectStrategy(data: DevLearningData, prompt: string, seed: string): DevStrategyArm {
 	const ctx = keyFor(armForContext(prompt));
 	let table = data.bandit[ctx];
@@ -728,7 +818,9 @@ export function selectStrategy(data: DevLearningData, prompt: string, seed: stri
 		table = {};
 		data.bandit[ctx] = table;
 	}
-	const cells: Array<{ arm: DevStrategyArm; cell: BanditCell; mean: number; trials: number }> = [];
+	const armModels = data.armFtrl && typeof data.armFtrl === "object" ? data.armFtrl : {};
+	let features: string[] | undefined;
+	const cells: Array<{ arm: DevStrategyArm; cell: BanditCell; mean: number; score: number; trials: number }> = [];
 	for (let i = 0; i < DEV_STRATEGY_ARMS.length; i++) {
 		const arm = DEV_STRATEGY_ARMS[i] as DevStrategyArm;
 		let cell = table[arm];
@@ -736,17 +828,25 @@ export function selectStrategy(data: DevLearningData, prompt: string, seed: stri
 			cell = { alpha: 1, beta: 1 };
 			table[arm] = cell;
 		}
-		cells.push({ arm, cell, mean: armMean(cell), trials: armTrials(cell) });
+		const mean = armMean(cell);
+		const model = armModels[arm];
+		let score = mean;
+		if (model && model.updates >= ARM_FTRL_MIN_UPDATES) {
+			features ??= armFeatures(prompt);
+			const predicted = ftrlPredict(model, features);
+			score = mean * (1 - ARM_FTRL_WEIGHT) + predicted * ARM_FTRL_WEIGHT;
+		}
+		cells.push({ arm, cell, mean, score, trials: armTrials(cell) });
 	}
 	let leader = cells[0] as (typeof cells)[number];
 	for (const entry of cells) {
-		const entryScore = entry.mean - (entry.trials < WARMUP_TRIALS ? 0.25 : 0);
-		const leaderScore = leader.mean - (leader.trials < WARMUP_TRIALS ? 0.25 : 0);
+		const entryScore = entry.score - (entry.trials < WARMUP_TRIALS ? 0.25 : 0);
+		const leaderScore = leader.score - (leader.trials < WARMUP_TRIALS ? 0.25 : 0);
 		if (entryScore > leaderScore) leader = entry;
 	}
 	for (const entry of cells) {
 		if (entry === leader) continue;
-		const challengerUsable = entry.trials >= WARMUP_TRIALS && entry.mean > leader.mean + SWITCH_MARGIN;
+		const challengerUsable = entry.trials >= WARMUP_TRIALS && entry.score > leader.score + SWITCH_MARGIN;
 		if (challengerUsable) {
 			leader = entry;
 			break;
@@ -763,7 +863,7 @@ export function selectStrategy(data: DevLearningData, prompt: string, seed: stri
 		} else if (entry.trials < WARMUP_TRIALS) {
 			weight = 2;
 		} else {
-			const ratio = Math.max(1, leader.mean / Math.max(0.05, entry.mean));
+			const ratio = Math.max(1, leader.score / Math.max(0.05, entry.score));
 			const backoff = Math.min(PROBE_MAX_BACKOFF, ratio);
 			weight = PROBE_BASE_RATE / backoff;
 		}
@@ -959,7 +1059,9 @@ export function buildDevPlaybookPlan(
 	options: { home?: string; budgetChars?: number; now?: number } = {},
 ): DevPlaybookPlan {
 	if (!devGateEnabled()) return { text: "", arm: undefined };
-	const data = loadDevLearning(options.home ?? homedir(), { episodes: false, classifier: false });
+	const data = loadDevLearning(options.home ?? homedir(), {
+		sections: ["style", "pitfalls", "prefs", "bandit", "pinnedRules", "params"],
+	});
 	const budget = Math.max(0, options.budgetChars ?? 900);
 	const now = options.now ?? Date.now();
 	const ctx = keyFor(armForContext(query));
@@ -1018,6 +1120,8 @@ export function recordDevRun(input: {
 	trackPrefs?: boolean;
 	styleSamples?: Array<{ lang: string; text: string }>;
 	failureTexts?: string[];
+	durationMs?: number;
+	tokens?: number;
 }): { recorded: boolean; arm?: DevStrategyArm } {
 	if (!devGateEnabled()) return { recorded: false };
 	const home = input.home ?? homedir();
@@ -1035,6 +1139,7 @@ export function recordDevRun(input: {
 				? selectStrategy(data, prompt, `${input.agent}:${data.episodes.length}:${prompt.slice(0, 64)}`)
 				: undefined);
 		if (trackStrategy && arm) rewardStrategy(data, input.prompt, arm, ok ? 1 : 0.15);
+		if (arm) observeStrategyOutcome(data, prompt, arm, ok);
 		for (const sample of input.styleSamples ?? []) {
 			observeStyle(data, sample.lang, detectStyleFeatures(sample.text));
 		}
@@ -1054,7 +1159,7 @@ export function recordDevRun(input: {
 			observeParams(data, prompt, Date.now());
 			observeClassifier(data, prompt);
 		}
-		data.episodes.push({
+		const episode: DevEpisode = {
 			id: `e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
 			at: new Date().toISOString(),
 			agent: input.agent,
@@ -1064,11 +1169,35 @@ export function recordDevRun(input: {
 			signals,
 			...(arm ? { arm } : {}),
 			ok,
-		});
+			...(typeof input.durationMs === "number" && Number.isFinite(input.durationMs) && input.durationMs >= 0
+				? { durationMs: input.durationMs }
+				: {}),
+			...(typeof input.tokens === "number" && Number.isFinite(input.tokens) && input.tokens >= 0
+				? { tokens: input.tokens }
+				: {}),
+		};
+		data.episodes.push(episode);
 		pruneLearning(data, Date.now());
 		saveDevLearning(data, home, {
-			only: ["episodes", "style", "pitfalls", "prefs", "bandit", "params", "classifier", "ftrl"],
+			only: ["episodes", "style", "pitfalls", "prefs", "bandit", "params", "classifier", "ftrl", "armFtrl"],
 		});
+		const storeRoot = devLearningRoot(home);
+		try {
+			const store = loadHeuristicStore(storeRoot);
+			if (store.rules.length > 0) {
+				const features = episodeFeatures(episode);
+				const actual = ok ? "ok" : "fail";
+				for (const rule of store.rules) {
+					if (rule.action.type !== "predict-outcome" || rule.status === "retired") continue;
+					if (typeof rule.action.value !== "string") continue;
+					if (rule.action.value !== "ok" && rule.action.value !== "fail") continue;
+					if (!evaluateCondition(rule.when, features)) continue;
+					recordRuleOutcome(storeRoot, rule.id, rule.action.value === actual ? "success" : "failure", Date.now());
+				}
+			}
+		} catch {
+			void 0;
+		}
 		return { recorded: true, arm };
 	});
 }
@@ -1079,7 +1208,9 @@ export function recordDevUserMessage(home: string | undefined, text: string): vo
 	try {
 		withDevLearningLock(root, () => {
 			const hasSqlite = sqliteStoreExists(devLearningRoot(root));
-			const data = loadDevLearning(root, { episodes: !hasSqlite });
+			const data = hasSqlite
+				? loadDevLearning(root, { sections: ["prefs", "params", "classifier", "ftrl"] })
+				: loadDevLearning(root);
 			const safe = cleanEpisodeText(text, 4000);
 			extractPromptPrefs(data, safe);
 			observeParams(data, safe, Date.now());
@@ -1093,21 +1224,24 @@ export function recordDevUserMessage(home: string | undefined, text: string): vo
 }
 
 export function classifyDevText(home: string, text: string): { category: string; confidence: number } {
-	const data = loadDevLearning(home);
+	const data = loadDevLearning(home, { sections: ["classifier"] });
 	const result = classifyText(data.classifier, text);
 	return { category: result.category, confidence: result.confidence };
 }
 
 export function classifyDevTextFtrl(home: string, text: string): { category: string; confidence: number } {
-	const data = loadDevLearning(home);
+	const data = loadDevLearning(home, { sections: ["ftrl"] });
 	const result = ftrlClassify(data.ftrl ?? emptyFtrlClassifier(), text);
 	return { category: result.category, confidence: result.confidence };
 }
 
 export function devFtrlSummary(home = homedir()): string {
-	const data = loadDevLearning(home);
+	const data = loadDevLearning(home, { sections: ["ftrl", "armFtrl"] });
 	const stats = ftrlModelStats(data.ftrl ?? emptyFtrlClassifier());
-	return `ftrl docs=${stats.docs} categories=${stats.categories} weights=${stats.weights}`;
+	const arms = Object.entries(data.armFtrl ?? {})
+		.map(([arm, model]) => `${arm}:${model.updates}`)
+		.join(",");
+	return `ftrl docs=${stats.docs} categories=${stats.categories} weights=${stats.weights} armModels=${arms || "none"}`;
 }
 
 export interface DevArmReplayStat {
@@ -1126,6 +1260,10 @@ export interface DevEpisodeReplay {
 	dev: { episodes: number; reward: number; rate: number };
 	sealed: { episodes: number; reward: number; rate: number };
 	drift: number;
+	totalDurationMs: number;
+	avgDurationMs: number;
+	totalTokens: number;
+	tokensPerSuccess: number;
 }
 
 export function replayDevEpisodes(data: DevLearningData): DevEpisodeReplay {
@@ -1135,6 +1273,8 @@ export function replayDevEpisodes(data: DevLearningData): DevEpisodeReplay {
 	);
 	const arms: Record<string, DevArmReplayStat> = {};
 	let loggedReward = 0;
+	let totalDurationMs = 0;
+	let totalTokens = 0;
 	for (const row of rows) {
 		const stat = arms[row.arm] ?? { trials: 0, successes: 0, rate: 0 };
 		stat.trials += 1;
@@ -1142,6 +1282,8 @@ export function replayDevEpisodes(data: DevLearningData): DevEpisodeReplay {
 		stat.rate = stat.successes / stat.trials;
 		arms[row.arm] = stat;
 		if (row.ok) loggedReward += 1;
+		if (typeof row.durationMs === "number" && Number.isFinite(row.durationMs)) totalDurationMs += row.durationMs;
+		if (typeof row.tokens === "number" && Number.isFinite(row.tokens)) totalTokens += row.tokens;
 	}
 	let bestFixedArm: string | undefined;
 	let bestFixedReward = 0;
@@ -1177,6 +1319,10 @@ export function replayDevEpisodes(data: DevLearningData): DevEpisodeReplay {
 		dev: { episodes: devCount, reward: devReward, rate: devRate },
 		sealed: { episodes: sealedCount, reward: sealedReward, rate: sealedRate },
 		drift: sealedCount > 0 && devCount > 0 ? sealedRate - devRate : 0,
+		totalDurationMs,
+		avgDurationMs: n > 0 ? totalDurationMs / n : 0,
+		totalTokens,
+		tokensPerSuccess: loggedReward > 0 ? totalTokens / loggedReward : 0,
 	};
 }
 
@@ -1191,6 +1337,11 @@ export function formatDevReplay(report: DevEpisodeReplay): string {
 		`dev: ${report.dev.reward}/${report.dev.episodes} (${pct(report.dev.rate)}) · sealed: ${report.sealed.reward}/${report.sealed.episodes} (${pct(report.sealed.rate)}) · drift: ${(report.drift * 100).toFixed(1)}pp`,
 		`arms: ${arms.join(" · ")}`,
 	];
+	if (report.totalDurationMs > 0 || report.totalTokens > 0) {
+		lines.push(
+			`metrics: avg ${report.avgDurationMs.toFixed(1)}ms/episode · ${report.totalTokens} tokens · ${report.tokensPerSuccess.toFixed(1)} tokens/success`,
+		);
+	}
 	return lines.join("\n");
 }
 

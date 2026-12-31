@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type Condition, evaluateCondition, type HeuristicAction } from "./dev-heuristics.ts";
+import { addLearnedRule, type Condition, evaluateCondition, type HeuristicAction } from "./dev-heuristics.ts";
 
 export type TreeFeatureValue = string | number | boolean;
 
@@ -389,4 +389,29 @@ export function mineTreeRulesFromEpisodes(
 	const samples = episodeSamples(episodes);
 	const tree = trainDecisionTree(samples, options);
 	return { tree, samples, rules: extractTreeRules(tree, samples, options) };
+}
+
+export function ingestTreeRules(
+	root: string,
+	episodes: readonly EpisodeLike[],
+	options: MineTreeOptions = {},
+): {
+	tree: DecisionTreeNode;
+	samples: DecisionTreeSample[];
+	rules: MinedTreeRule[];
+	added: string[];
+	updated: string[];
+	skipped: number;
+} {
+	const mined = mineTreeRulesFromEpisodes(episodes, options);
+	const added: string[] = [];
+	const updated: string[] = [];
+	let skipped = 0;
+	for (const rule of mined.rules) {
+		const result = addLearnedRule(root, rule);
+		if (!result.ok) skipped++;
+		else if (result.updated) updated.push(rule.id);
+		else added.push(rule.id);
+	}
+	return { ...mined, added, updated, skipped };
 }
