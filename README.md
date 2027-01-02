@@ -134,9 +134,9 @@ The ETH and SOL routes also accept stablecoins: **USDT** and **USDC** on Ethereu
 
 ## License
 
-MIT © 2026 zayoka. Read [LICENSE](./LICENSE).
+MIT © 2027 zayoka. Read [LICENSE](./LICENSE).
 
-LaBunbun Code's source code and text documentation are free software licensed under the MIT License. The LaBunbun name, wordmarks, and logo artwork (`docs/assets/labunbun-logo.png`) are not covered by the MIT License and remain © 2026 zayoka, all rights reserved. See [TRADEMARKS.md](./TRADEMARKS.md) for the brand and trademark policy.
+LaBunbun Code's source code and text documentation are free software licensed under the MIT License. The LaBunbun name, wordmarks, and logo artwork (`docs/assets/labunbun-logo.png`) are not covered by the MIT License and remain © 2027 zayoka, all rights reserved. See [TRADEMARKS.md](./TRADEMARKS.md) for the brand and trademark policy.
 
 ## Contact
 

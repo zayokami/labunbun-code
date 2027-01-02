@@ -10,7 +10,7 @@ project and every official distribution of it.
 
 The LaBunbun Marks are project branding owned by the LaBunbun Code project and
 its maintainer, **zayoka**. Copyright in the logo artwork and branding visual
-assets (including `docs/assets/labunbun-logo.png`) is © 2026 zayoka. All rights
+assets (including `docs/assets/labunbun-logo.png`) is © 2027 zayoka. All rights
 reserved. LaBunbun Code asserts common-law rights in the LaBunbun name and
 wordmarks as source identifiers; this policy does not claim that any mark is
 registered.
